@@ -113,6 +113,7 @@ flowchart LR
 - **Exact Question-Number Search & Image Path Filtering**: Enter `#123` to find displayed question 123 exactly; plain numbers match both displayed numbers and text. Searches exclude image file paths in stems, solutions, and teacher reviews while keeping image descriptions searchable. Teacher-review images are preserved across saves, drafts, and full backups.
 
 ### 3. AI Paper Selection & PDF Diagnostics
+- **Build a paper with the keyboard** (current source). Press Tab to reach a question’s move-up or move-down button, then press Enter to move it within its question type. Focus follows the question. On a narrow screen, focus **选题** (Select Questions) or **卷面预览** (Paper Preview) and use the Left and Right arrow keys to switch tabs.
 - **Jump to a question list page** (current source): In the paper workspace, enter a page number at the bottom of the All Questions or Selected Questions list, then press Enter or click **跳转** (Go). The field appears when the list has more than one page.
 - **AI Selection with Gaokao References & Curriculum Standards**: In **AI 选题** (1–30 questions; explicit counts in your prompt take priority), selection respects your current filters, excludes questions already in the draft, optionally references recent complete Gaokao papers in your bank for style and difficulty progression, and automatically attaches matched excerpts from the bundled curriculum standards with clause and page citations.
 - **On-Demand Full Reading for Finalists**: Initial screening retains sub-question outlines, and long or illustrated finalists can receive one additional full-stem read with the same model. Missing images, budget overflow, or unavailable AI fall back to clearly labeled local selection rules for teacher review.
@@ -129,14 +130,14 @@ flowchart LR
 
 ## 🚀 Quick Start
 
-**Version and downloads (verified 2026-11-17)**: Source version **3.1.0** adds PDF import recovery and optional MinerU figure localization, TikZ geometry checks, include/exclude keyword filters, and confirmation for repeated ZIP imports. It also improves Word equations and lists. The latest official GitHub portable download is [**V3.1.0**](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.0), published on **November 17, 2026** (China Standard Time).
+**Version and downloads (verified 2026-11-28).** The latest official portable download is **V3.1.1**, published on **November 23, 2026** (China Standard Time). It fixes where screenshots are pasted in solutions and improves TikZ redrawing of 3D figures. [Release notes](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.1)
 
 ### 📦 Option 1: Download Portable Package (Recommended for Teachers)
 
-If you are unfamiliar with command line or Python environments, open the [**V3.1.0 release page**](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.0), choose the ZIP asset for your platform under Assets, and **extract the complete archive**:
+Download the ZIP for your platform and **extract the complete archive**.
 
-* **Windows Users**: Use Windows 10/11 x64 and download [`MathBank-Windows-x64.zip`](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.0/MathBank-Windows-x64.zip) (includes complete Python 3.10 and app-local VC++ runtimes; no separate installation required), extract it, and double-click **`启动题库系统.bat`**.
-* **macOS Users**: Download [`MathBank-macOS.zip`](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.0/MathBank-macOS.zip). **The macOS package does not include Python, so confirm that Python 3.10 or newer is installed on your Mac before launching MathBank.** Keep network access enabled when the launcher first creates or repairs the isolated `venv`, then double-click **`启动题库系统.command`**.
+* **Windows users** need Windows 10/11 x64. The ZIP includes Python 3.10 and the VC++ runtime. After extraction, double-click **`启动题库系统.bat`**. [MathBank-Windows-x64.zip](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-Windows-x64.zip)
+* **macOS users** need Python 3.10 or newer installed on their Mac. After extraction, double-click **`启动题库系统.command`**. Keep network access enabled when the launcher first creates or repairs `venv`. [MathBank-macOS.zip](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-macOS.zip)
 
 Both launchers check Python and required packages, and open an already-running MathBank service directly without restarting it. Port conflicts and startup failures display the specific error and service log.
 

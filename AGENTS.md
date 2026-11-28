@@ -471,6 +471,7 @@
 - **不可信内容渲染**：题干、答案、来源、标签、AI/OCR/导入结果及图片属性都视为不可信输入；写入 `innerHTML` 前必须统一经 `MathBankSafe` 与 DOMPurify 白名单净化。可展示图片仅允许同源 `static/uploads/` 下的被动光栅格式，修改请求的 `X-Local-Token` 只能附加到同源 `/api/` 请求。
 - **可访问性与移动端**：375px 宽度下编辑器、侧栏和弹窗必须可操作；主要触控目标至少 44px。统一弹窗应支持焦点陷阱、`Esc` 关闭、背景不可聚焦和关闭后焦点恢复；打开时默认将程序化焦点放在 `aria-labelledby` 标题或弹窗语境容器上，不得自动选中关闭按钮或第一个操作控件，只有显式 `autofocus` / `initialFocus` 才聚焦具体控件。加载按钮同步 `disabled` / `aria-busy`，并尊重 `prefers-reduced-motion`。
 - **统计弹窗焦点**：通过关闭按钮或 Esc 关闭时，`MathBankModal` 将焦点还给当前可见的入口。窄屏回到「更多工具」的 `summary`，桌面回到侧栏「数据统计」。专项为 `tests/test_preview_browser.py::test_stats_modal_returns_focus_to_visible_entry`。
+- **键盘操作与工作区语义**：顶栏主题和工作台入口由 `workspace.js` 统一作为普通展开控件管理，收起时选项不进入 Tab 顺序。展开后用 Tab 浏览，Esc 或选中时焦点回入口。系统设置中每种任务的供应商、模型名称与推理强度分别提供可读名称。组卷窄屏的选题与卷面预览支持方向键及 Home/End，桌面保留双栏。卷面的移题按钮聚焦时可见，重排后按稳定题目 ID 找回操作按钮，抵达边界时聚焦反向按钮。导入步骤通过 `aria-current="step"` 与当前界面同步。键盘和窄屏专项纳入 `tests/test_preview_browser.py`。
 - **题库编辑弹窗层级**：编辑器使用 `z-index: 49`，高于主导航的 45、低于共享确认框的 50；未保存修改与分类缺失提示必须显示在编辑器上方，并保留现有背景隔离、取消和 `Esc` 恢复流程。通过 `MATHBANK_TEST_BROWSER=1 python3 -m pytest --noconftest tests/test_preview_browser.py -k editor_confirmations` 在桌面与 375px 视口验证实际遮挡、返回编辑、取消保存和放弃修改。
 - **题库与草稿箱页码**：跳转输入框按总页数的位数预留宽度（至少三位），包含内边距和边框，数字完整显示且宽度不随当前页变化；保留回车跳转和上一页、下一页操作。
 - **组卷试题列表页码**：全库试题和已选试题各自保留页码。多页时可在列表底部输入有效整数页码，按回车或点击「跳转」；输入框同样按总页数预留数字宽度。跳转复用原分页逻辑，只将试题列表滚回顶部，保留筛选和卷面预览位置。

@@ -1378,6 +1378,10 @@
         function renderModelSelector(typeKey, provider, selectedValue = "") {
             const container = document.getElementById(`${typeKey}ModelValueContainer`);
             if (!container) return;
+            const taskName = document.getElementById(`${typeKey}ModelProvider`).getAttribute('aria-label')
+                .replace(/供应商$/, '');
+            const modelLabel = MathBankSafe.escapeAttribute(`${taskName}名称`);
+            const reasoningLabel = MathBankSafe.escapeAttribute(`${taskName}推理强度`);
             if (provider === 'deepseek') selectedValue = normalizeDeepseekModelName(selectedValue);
             
             const isZhongzhan = provider === 'zhongzhan' || provider === 'zhongzhan_gpt' || provider === 'zhongzhan_claude';
@@ -1412,14 +1416,14 @@
                     <div class="flex items-center space-x-1.5 flex-1 min-w-0">
                         <!-- 70% 宽度：模型名称输入框 -->
                         <div class="w-[68%] min-w-0">
-                            <input type="text" id="settings_${typeKey}_model_input" list="${safeDatalistId}"
+                            <input type="text" id="settings_${typeKey}_model_input" list="${safeDatalistId}" aria-label="${modelLabel}"
                                    placeholder="输入模型名称 (如 gpt-5.6-sol)"
                                    value="${safeRawModel}" class="glass-input w-full px-2.5 py-1.5 rounded-lg text-xs font-mono">
                         </div>
                         <!-- 30% 宽度：推理强度选择框 -->
                         <div class="w-[32%] shrink-0">
-                            <select id="settings_${typeKey}_reasoning_select" class="glass-select w-full px-1.5 py-1.5 rounded-lg text-xs font-mono text-slate-700 dark:text-slate-200" title="选择中转站模型的推理强度 (Reasoning Effort)">
-                                <option value="default" ${reasoningEffort === 'default' ? 'selected' : ''}></option>
+                            <select id="settings_${typeKey}_reasoning_select" aria-label="${reasoningLabel}" class="glass-select w-full px-1.5 py-1.5 rounded-lg text-xs font-mono text-slate-700 dark:text-slate-200" title="选择中转站模型的推理强度 (Reasoning Effort)">
+                                <option value="default" ${reasoningEffort === 'default' ? 'selected' : ''}>默认</option>
                                 <option value="low" ${reasoningEffort === 'low' ? 'selected' : ''}>low</option>
                                 <option value="medium" ${reasoningEffort === 'medium' ? 'selected' : ''}>medium</option>
                                 <option value="high" ${reasoningEffort === 'high' ? 'selected' : ''}>high</option>
@@ -1455,7 +1459,7 @@
                 }).join('');
                 
                 container.innerHTML = `
-                    <select id="${selectId}" class="glass-select flex-1 px-2.5 py-1.5 rounded-lg text-xs min-w-0">
+                    <select id="${selectId}" aria-label="${modelLabel}" class="glass-select flex-1 px-2.5 py-1.5 rounded-lg text-xs min-w-0">
                         ${optionsHtml}
                     </select>
                     <button type="button" onclick="addCustomModelName('${provider}', '${typeKey}')" 
@@ -3349,13 +3353,8 @@
             const themesOnly = ['obsidian', 'violet', 'ocean', 'emerald', 'amber', 'crimson'];
             themesOnly.forEach(t => {
                 const check = document.getElementById(`check-${t}`);
-                if (check) {
-                    if (t === themeName) {
-                        check.classList.remove('hidden');
-                    } else {
-                        check.classList.add('hidden');
-                    }
-                }
+                check?.classList.toggle('hidden', t !== themeName);
+                check?.closest('button')?.setAttribute('aria-pressed', String(t === themeName));
             });
             
             if (save) {
@@ -3366,47 +3365,8 @@
             }
         };
 
-        // Dropdown toggle logic
-        window.toggleThemeDropdown = function(event) {
-            event.stopPropagation();
-            const menu = document.getElementById('themeDropdownMenu');
-            const arrow = document.getElementById('themeDropdownArrow');
-            if (!menu) return;
-            
-            const isOpen = !menu.classList.contains('pointer-events-none');
-            if (isOpen) {
-                closeThemeDropdown();
-            } else {
-                menu.classList.remove('scale-90', 'opacity-0', 'pointer-events-none');
-                menu.classList.add('scale-100', 'opacity-100');
-                const themeDropdownButton = document.getElementById('themeDropdownBtn');
-                if (themeDropdownButton) themeDropdownButton.setAttribute('aria-expanded', 'true');
-                if (arrow) arrow.classList.add('rotate-180');
-                
-                // Add click listener to close when clicking outside
-                document.addEventListener('click', closeThemeDropdownOnce);
-            }
-        };
-        
-        function closeThemeDropdown() {
-            const menu = document.getElementById('themeDropdownMenu');
-            const arrow = document.getElementById('themeDropdownArrow');
-            if (!menu) return;
-            menu.classList.add('scale-90', 'opacity-0', 'pointer-events-none');
-            menu.classList.remove('scale-100', 'opacity-100');
-            const themeDropdownButton = document.getElementById('themeDropdownBtn');
-            if (themeDropdownButton) themeDropdownButton.setAttribute('aria-expanded', 'false');
-            if (arrow) arrow.classList.remove('rotate-180');
-            document.removeEventListener('click', closeThemeDropdownOnce);
-        }
-        
-        function closeThemeDropdownOnce() {
-            closeThemeDropdown();
-        }
-
         window.selectTheme = function(themeName) {
             window.changeTheme(themeName);
-            closeThemeDropdown();
         };
 
         window.toggleDarkMode = function() {

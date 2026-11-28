@@ -382,17 +382,60 @@
         });
     }
 
+    const paperMobileViewport = window.matchMedia('(max-width: 960px)');
+
     window.setPaperMobilePane = function (pane) {
         const target = pane === 'preview' ? 'preview' : 'questions';
-        if (target === 'preview' && window.matchMedia('(max-width: 960px)').matches) {
+        if (target === 'preview' && paperMobileViewport.matches) {
             setPaperFiltersOpen(false);
         }
         const body = document.querySelector('.paper-studio-body');
         body.dataset.mobilePane = target;
         body.closest('.paper-studio-frame').dataset.mobilePane = target;
-        document.querySelectorAll('[data-paper-pane]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.paperPane === target)));
+        document.querySelectorAll('.paper-mobile-switch [role="tab"]').forEach(tab => {
+            const selected = tab.dataset.paperPane === target;
+            tab.setAttribute('aria-selected', String(selected));
+            tab.tabIndex = selected ? 0 : -1;
+        });
         window.dispatchEvent(new Event('resize'));
     };
+
+    function initPaperMobileTabs() {
+        const tablist = document.querySelector('.paper-mobile-switch');
+        if (!tablist) return;
+        const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+
+        function syncPanelRoles() {
+            tabs.forEach(tab => {
+                const panel = document.getElementById(tab.getAttribute('aria-controls'));
+                if (!panel) return;
+                if (paperMobileViewport.matches) {
+                    panel.setAttribute('role', 'tabpanel');
+                    panel.setAttribute('aria-labelledby', tab.id);
+                } else {
+                    panel.removeAttribute('role');
+                    panel.removeAttribute('aria-labelledby');
+                }
+            });
+        }
+
+        tablist.addEventListener('keydown', event => {
+            const index = tabs.indexOf(event.target);
+            if (index < 0) return;
+            const destinations = { Home: 0, End: tabs.length - 1 };
+            const offset = event.key === 'ArrowLeft' ? -1 : 1;
+            const nextIndex = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+                ? (index + offset + tabs.length) % tabs.length : destinations[event.key];
+            if (!Number.isInteger(nextIndex)) return;
+            event.preventDefault();
+            const tab = tabs[nextIndex];
+            window.setPaperMobilePane(tab.dataset.paperPane);
+            tab.focus();
+        });
+        syncPanelRoles();
+        if (paperMobileViewport.addEventListener) paperMobileViewport.addEventListener('change', syncPanelRoles);
+        else paperMobileViewport.addListener(syncPanelRoles);
+    }
 
     function initPaperSplitResizer() {
         const workspaceBody = document.querySelector('.paper-studio-body');
@@ -2237,7 +2280,7 @@
                                     <i class="fa-solid fa-arrows-up-down text-brand-500"></i>
                                     <span>留白:</span>
                                 </span>
-                                <select onchange="window.updateGlobalSolutionSpace(this.value)"
+                                <select aria-label="全卷解答题留白预设" onchange="window.updateGlobalSolutionSpace(this.value)"
                                     class="px-2 py-1 text-xs rounded-xl border border-brand-200/80 bg-brand-50/60 text-brand-900 font-bold focus:ring-2 focus:ring-brand-500 focus:outline-none dark:bg-brand-900/50 dark:border-brand-900 dark:text-brand-200">
                                     ${meta.paper_type === 'exam_19' ? `
                                         <option value="0.0" ${(parseFloat(meta.solution_space_default !== undefined ? meta.solution_space_default : '0.0') === 0.0) ? 'selected' : ''}>0 cm (不留白)</option>
@@ -2920,10 +2963,10 @@
                         <!-- Hover Action Bar: Drag Handle & Quick Move/Remove Buttons -->
                         <div class="paper-canvas-toolbar absolute right-2 top-2 opacity-0 group-hover:opacity-100 transition-opacity flex items-center space-x-1.5 px-2.5 py-1 rounded-lg text-[10px] font-sans select-none z-10">
                             <span class="toolbar-label font-medium mr-0.5"><i class="fa-solid fa-grip-vertical"></i> 按住拖拽排序</span>
-                            <button onclick="event.stopPropagation(); window.movePaperQuestionWithinType(this.closest('[data-qtype]').dataset.qtype, ${subIdx}, 'up')" ${subIdx === 0 ? 'disabled' : ''} class="toolbar-btn p-0.5 disabled:opacity-30" title="上移">
+                            <button type="button" data-paper-move="up" onclick="event.stopPropagation(); window.movePaperQuestionWithinType(this.closest('[data-qtype]').dataset.qtype, ${subIdx}, 'up', this)" ${subIdx === 0 ? 'disabled' : ''} class="toolbar-btn p-0.5 disabled:opacity-30" aria-label="上移第 ${globalQIndex} 题" title="上移">
                                 <i class="fa-solid fa-chevron-up"></i>
                             </button>
-                            <button onclick="event.stopPropagation(); window.movePaperQuestionWithinType(this.closest('[data-qtype]').dataset.qtype, ${subIdx}, 'down')" ${subIdx === items.length - 1 ? 'disabled' : ''} class="toolbar-btn p-0.5 disabled:opacity-30" title="下移">
+                            <button type="button" data-paper-move="down" onclick="event.stopPropagation(); window.movePaperQuestionWithinType(this.closest('[data-qtype]').dataset.qtype, ${subIdx}, 'down', this)" ${subIdx === items.length - 1 ? 'disabled' : ''} class="toolbar-btn p-0.5 disabled:opacity-30" aria-label="下移第 ${globalQIndex} 题" title="下移">
                                 <i class="fa-solid fa-chevron-down"></i>
                             </button>
                             <button onclick="event.stopPropagation(); window.removeFromCart(${q ? q.id : 0})" class="toolbar-btn p-0.5 hover:text-rose-500" title="移出试卷">
@@ -3040,13 +3083,30 @@
     }
 
     // Move Question Order within same question type
-    window.movePaperQuestionWithinType = function (qType, subIndex, direction) {
+    window.movePaperQuestionWithinType = function (qType, subIndex, direction, trigger) {
+        const focusedQuestion = trigger === document.activeElement
+            ? trigger.closest('.paper-q-item')?.dataset.qid : null;
         const cart = window.PaperStore.cart;
         const targetSubIdx = direction === 'up' ? subIndex - 1 : subIndex + 1;
-        window.PaperStore.cart = reorderItemsWithinType(cart, qType, subIndex, targetSubIdx);
+        const reordered = reorderItemsWithinType(cart, qType, subIndex, targetSubIdx);
+        if (reordered === cart) return;
+        window.PaperStore.cart = reordered;
         saveCartToStorage();
         renderPart3QuestionStream();
         window.renderPaperCanvas();
+        if (!focusedQuestion) return;
+
+        const restoreFocus = () => {
+            if (document.activeElement !== document.body) return;
+            const question = Array.from(document.querySelectorAll('#paperCanvasSection .paper-q-item'))
+                .find(item => item.dataset.qid === focusedQuestion);
+            const buttons = Array.from(question?.querySelectorAll('[data-paper-move]:enabled') || []);
+            const button = buttons.find(item => item.dataset.paperMove === direction) || buttons[0];
+            if (!button?.getClientRects().length) return;
+            button.focus({ preventScroll: true });
+            button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        };
+        requestAnimationFrame(restoreFocus);
     };
 
     // Real-Time Dynamic Drag and Drop for A4 Paper Canvas Items (Restricted to same question type)
@@ -5294,6 +5354,7 @@
 
     // Init on DOMContentLoaded
     document.addEventListener('DOMContentLoaded', function () {
+        initPaperMobileTabs();
         initPaperSplitResizer();
         loadStateFromStorage();
         updateCartBadges();

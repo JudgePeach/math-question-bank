@@ -1045,6 +1045,16 @@ html.init-ws-paper #appNavPaper {
     color: #64748b !important;
 }
 
+#paperCanvasSection :is(.paper-canvas-toolbar, .solution-space-controls):focus-within,
+#paperCanvasSection .paper-page-header button.opacity-0:focus-visible {
+    opacity: 1;
+}
+
+.paper-canvas-toolbar .toolbar-btn:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 1px;
+}
+
 .dark .paper-canvas-toolbar {
     background-color: rgba(15, 23, 42, 0.92) !important;
     border-color: rgba(51, 65, 85, 0.9) !important;
@@ -2344,7 +2354,7 @@ main {
         font-size: 1rem;
     }
 
-    #workspaceDropdownBtn > div {
+    #workspaceDropdownBtn > .flex {
         margin-top: 0;
         margin-left: 0.25rem;
     }
@@ -2923,7 +2933,7 @@ td img.mb-inline-image-size-large { max-height: var(--mb-image-table-max-height,
     color: var(--text-primary);
 }
 .qa-workspace-content { max-width: 880px; margin: 0 auto; }
-.qa-heading h2 { margin: 0; font-size: 24px; font-weight: 700; }
+.qa-heading h1 { margin: 0; font-size: 24px; font-weight: 700; }
 .qa-heading p, .qa-empty-state p { margin: 8px 0 0; color: var(--text-secondary); font-size: 14px; line-height: 1.7; }
 .qa-heading .qa-source-note { font-size: 12px; }
 .qa-empty-state {
@@ -4691,13 +4701,13 @@ body.question-editor-open {
     white-space: nowrap;
 }
 
-.import-workspace-steps li.is-current {
+.import-workspace-steps li[aria-current="step"] {
     color: rgb(var(--brand-700-rgb));
     border-color: rgba(var(--brand-500-rgb), 0.28);
     background: rgba(var(--brand-50-rgb), 0.88);
 }
 
-.import-workspace-steps li.is-current > span {
+.import-workspace-steps li[aria-current="step"] > span {
     color: #fff;
     background: rgb(var(--brand-500-rgb));
 }
@@ -5112,11 +5122,11 @@ button[aria-disabled="true"]:hover,
     color: #fda4af;
 }
 
-.dark .import-workspace-heading h3,
+.dark .import-workspace-heading h1,
 .dark .import-config-card label,
 .dark .import-ai-option label,
-.dark #importPlaceholder h4,
-.dark #importLoadingState h4 {
+.dark #importPlaceholder h2,
+.dark #importLoadingState h2 {
     color: #e2e8f0 !important;
 }
 
@@ -5666,7 +5676,7 @@ button[aria-disabled="true"]:hover,
 @media (max-width: 960px) {
     .bank-filter-toggle { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 12px; border: 1px solid var(--apple-glass-border); border-radius: 10px; color: var(--text-primary); }
     #previewSection.bank-detail-panel { display: none !important; }
-    .bank-workspace.bank-detail-open > :not(#previewSection):not(#editorSection) { display: none !important; }
+    .bank-workspace.bank-detail-open > :not(#previewSection, #editorSection, #bankWorkspaceTitle) { display: none !important; }
     .bank-workspace.bank-detail-open #previewSection.bank-detail-panel { display: flex !important; flex: 1; min-height: 0; }
     .bank-detail-back { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; }
     .bank-preview-toolbar { flex-wrap: wrap; gap: 8px; }

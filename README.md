@@ -112,6 +112,7 @@ flowchart LR
 - **精确题号搜索與图片过滤**：搜索框输入 `#123` 可精确查找界面显示的第 123 题；输入纯数字则同时匹配题号与题文。搜索会自动排除题干、解析和教师评析中的图片路径，避免文件名数字造成误命中（图片说明文字仍可搜索）。教师评析中的图片随题目保存、草稿与完整备份一并保留。
 
 ### 3. 智能组卷、AI 选题与 PDF 诊断
+- **键盘组卷**（当前源码）　用 Tab 找到卷面上某道题的上移或下移按钮，按 Enter 可在同题型内调整顺序，焦点会跟着题目移动。窄屏上，聚焦「选题」或「卷面预览」标签后，可用左右方向键切换。
 - **试题列表跳页**（当前源码）：全库试题或已选试题有多页时，在列表底部输入页码，按回车或点击「跳转」。
 - **AI 选题、高考参考与课标匹配**：在组卷工作台展开「AI 选题」，可设置 1–30 题并填写考查要求（明确写出的题数优先），支持参考库内近期完整高考卷或指定参考卷风格，并自动匹配随程序保存的课标选摘，在选题说明中保留条目、页码与题文依据。
 - **长题与图题按需精读**：初筛保留小问纲要，入围长题与带图题按需追加一次同模型全文精读。若超预算、缺图、精读失败或 AI 不可用，会明确标示使用本地规则补选（不冒充完成精读或课标评估，仍需教师检查）。
@@ -128,14 +129,14 @@ flowchart LR
 
 ## 🚀 快速开始
 
-**版本与下载（2026-11-17 核对）**：当前源码版本为 **3.1.0**，新增了 PDF 拆题恢复和可选 MinerU 配图定位、TikZ 几何验算、包含与排除关键词筛选、ZIP 重复导入确认，并改进了 Word 公式与列表导出。GitHub 最新正式便携包为北京时间 **2026 年 11 月 17 日**发布的 [**V3.1.0**](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.0)。
+**版本与下载（2026-11-28 核对）**　GitHub 最新正式便携包是北京时间 **2026 年 11 月 23 日**发布的 **V3.1.1**。这一版修复了解析截图的粘贴位置，并改进了 TikZ 立体图重绘。[发布说明](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.1)
 
 ### 📦 方式一：下载便携包（推荐一线教师使用）
 
-如果您不熟悉命令行或 Python 环境，请直接前往 [**V3.1.0 发布页面**](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.0)，在 Assets 中下载对应系统的 ZIP 附件并**完整解压**：
+请下载对应系统的 ZIP 附件并**完整解压**。
 
-* **Windows 用户**：使用 Windows 10/11 x64，下载 [`MathBank-Windows-x64.zip`](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.0/MathBank-Windows-x64.zip)（内置完整 Python 3.10 与应用本地 VC++ 运行时，无需另行安装），完整解压后双击 **`启动题库系统.bat`**。
-* **macOS 用户**：下载 [`MathBank-macOS.zip`](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.0/MathBank-macOS.zip)。**macOS 包不内置 Python，运行前请先确认本机已安装 Python 3.10 或更高版本**。首次准备或修复项目隔离环境 `venv` 时需保持联网，随后双击 **`启动题库系统.command`**。
+* **Windows 用户**使用 Windows 10/11 x64。安装包内置 Python 3.10 和 VC++ 运行时。解压后双击 **`启动题库系统.bat`**。[MathBank-Windows-x64.zip](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-Windows-x64.zip)
+* **macOS 用户**请先确认本机已有 Python 3.10 或更高版本。解压后双击 **`启动题库系统.command`**，首次创建或修复 `venv` 时需保持联网。[MathBank-macOS.zip](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-macOS.zip)
 
 两个启动器会自动检查 Python 与依赖；若题库服务已在运行，会直接打开网页，无需先关闭再重开。端口冲突或启动失败时会直接显示具体原因与服务日志。
 
