@@ -430,6 +430,7 @@
 - 前端启动 1 秒静默检测，有新版本时设置齿轮亮起红点；提供专属【版本更新】控制台与版本忽略功能。
 
 ## 4. 外部 API 接入规范
+- **通用中转站协议（当前源码）**：中转站A/B复用现有Token/API Key、地址、模型前缀与OCR字段，不提供独立Codex供应商。`ZHONGZHAN_GPT_API_PROTOCOL` / `ZHONGZHAN_CLAUDE_API_PROTOCOL` 为auto/chat_completions/responses；auto仅凭完整/responses地址识别，其余保持原chat协议，不按模型猜测或自动切换重发。文本、OCR、绘图配置冻结相同api_protocol和真实endpoint，显式协议可规范化完整endpoint，不能重复追加路径。`mathbank.ai_responses`统一处理文本/图片、instructions、reasoning、text.format、完整结果与SSE终态；中断、失败、拒答和不一致结果不得冒充完整答案。旧客户端省略协议时保留已存值。专项 `tests/test_ai_responses.py` 使用本地HTTP；`tests/test_docker_runtime.py` 的实际设置浏览器验证用 `MATHBANK_TEST_SETTINGS_BROWSER=1`，显式提供测试机PLAYWRIGHT_MODULE与MATHBANK_BROWSER_EXECUTABLE，不加入产品运行依赖。
 - **Agent 只读取题**：`mathbank.agent_reads.AgentReader` 为 `scripts.search_questions` 与 `GET /api/agent/*` 的共同读取层，独立以 SQLite `mode=ro`、`PRAGMA query_only=ON` 和显式读事务访问现有库；不得调用应用初始化、迁移、目录播种或写回分类。原网页 API 与 CLI 的 `-q/-t/-d/-n/-a/-r` 参数继续兼容，旧 Markdown 默认仍给完整题干，答案按 `-a` 显示，显式 `-n -1` 保留为兼容全量入口；Agent 搜索默认20题、每页最多100题，批量 ID 有界，返回总命中数、分页和 `missing_ids`，不得静默丢弃非法 ID。知识点先以名称、原名、别名发现稳定编码，再按主/辅、any/all与来源、教材路径组合检索；用户自定义难度/题型从只读元数据与实际库发现，不写死旧枚举。`candidate` 用于候选筛选，`teaching` 保留完整题文及教师评析，`evidence` 才展开知识点审核依据；`confirmed` 不代表题文或答案已核验。资产清单区分题干、解析、评析与参考图，沿用受限上传路径校验，报告缺图和尺寸，不返回图像base64；CLI可提供经校验的本地绝对路径，HTTP不暴露本机绝对路径。教材版本查询只读已有镜像，不切换全局设置；稳定ID与动态显示序号分开。使用与字段契约维护于 `docs/AI_DATABASE_GUIDE.md`；专项 `tests/test_agent_reads.py`、`tests/test_search_questions_cli.py`、`tests/test_agent_read_api.py` 必须使用隔离题库，并核对读取前后数据不变。
   - 同页或同批题目的知识点、教材映射和小节、正文引用及来源标签在同一快照内按返回层次批量补载，保留排序、引用状态和内容哈希。CLI 的 Markdown 标题使用 `#题号`，搜索、详情及配图 JSON 默认包含 `seq_num`，按全库顺序计算。用 `--seq-nums` 批量读取详情或配图，按请求顺序返回并报告 `missing_seq_nums`。内部 `id`、`--ids`、`-r` 和旧 Python 元组继续供既有调用使用。`--no-seq-num` 或 Agent HTTP 的 `include_seq_num=false` 省略 JSON 题号，按题号定位时仍需计算映射；引用状态在同一快照确认。
   - CLI 的 `--include [FIELD=]TEXT` 和 `--exclude [FIELD=]TEXT` 可重复传入。在原有筛选基础上，题目须满足全部包含条件并避开全部排除条件，结果先筛选再计数与分页。字段、关键词长度、条件总数和图片地址处理与题库网页的关键词条件一致。
@@ -451,8 +452,11 @@
 
 ## 5. 启动诊断与双平台 Release 构建
 
+- **监听与 Docker（当前源码）**：`mathbank.server_config`统一解析MATHBANK_HOST/PORT，环境优先于.env；桌面默认回环，Docker监听0.0.0.0:8000。`scripts.serve`前台单worker、正常信号关闭及/healthz；`paths.DATA_ROOT`可由进程启动前MATHBANK_DATA_DIR指定，相对路径锚定PROJECT_ROOT，数据库、上传、运行状态、配置及备份从它派生，模板/资源仍从源码读取。Compose持久化/data、UID/GID10001；Dockerfile基于已核对摘要的texlive/texlive full镜像，不混装Debian TeX，构建时以实际运行用户执行TeX Live2026原生smoke并拒绝失败。`.dockerignore`白名单与公开Git/便携ZIP边界分别验证。专项tests/test_server_config.py、tests/test_docker_runtime.py及启动器/存储测试；宿主实编译和公开镜像元数据核对不能冒充Docker构建已验收。
+
 - **便携包覆盖更新**：Windows 先备存旧内嵌 `python/`，再复制新版解压目录的内容到原目录并覆盖同名文件，避免旧原生依赖及其安装元数据与新版混用。macOS 默认用 Finder 分两次复制：第一批复制新版根目录中除 `static/` 外的内容；第二批只把新版 `static/` 中除 `uploads/` 外的内容复制到旧 `static/` 内。旧 `static/uploads/` 保留原位，禁止替换整个旧 `static/`。`/usr/bin/ditto` 合并仅作为备用，参数顺序是新版目录、原题库目录。中英文 README、包内说明和介绍站同步此步骤。审核以合成旧版题库覆盖、原路径重启、系统版本和原数据校验为准。
 - **题号排版盘点工具**：`scripts/audit_subquestion_numbering.py` 可为题号排版盘点导出题文证据，按精确路径留在本机，执行记录和生成报告也仅留本机。
+- **TeX Live2026运行接线**：`mathbank.tex_runtime`以显式MATHBANK_XELATEX_PATH、MATHBANK_TEXLIVE_BIN、PATH及macOS标准目录顺序发现XeLaTeX，不解析符号链接为xetex，不修改全局PATH；子进程补同目录工具路径，统一no-shell-escape、openin_any/openout_any=p、TEXMFOUTPUT及原处理时限。PDF编译暂存捆绑exam-zh全套cls/sty，缓存包含引擎/模板身份；`mathbank.tikz_render`承接原TikZ实现，main保留兼容包装，临时目录按任务隔离且使用Fandol。Word公式PNG回退使用同一环境；三入口均检查完整日志缺字，不交付残缺图。`python -m scripts.check_tex_runtime --require-year 2026 --smoke`只读取TeX发现配置，在独立数据目录编译三模板/答题卡/TikZ/Word回退，可显式--output保留合成证据，不读写正式题库、不调用AI、不安装或升级系统TeX。单元专项tests/test_tex_runtime.py；MATHBANK_TEST_TEXLIVE_NATIVE=1启用真实部署检查，完整TeX Live2026与任意精简scheme/自定义宏的适用范围须分别说明。
 - **启动诊断**：服务启动打印 Python 环境、PDF Inspector、PyMuPDF、XeLaTeX、Pandoc 及数据库状态。
 - **文档与测试打包边界**：Git 忽略规则与 Release 打包规则独立；应用复制使用显式白名单，整个 `docs/`、`tests/` 及测试缓存/产物不得进入发布包。`docs` 与 `tests` 均纳入禁止目录，暂存树与最终 ZIP 两层校验发现误带文件时必须拒绝；专项为 `tests/test_release_hardening.py`。`tests/` 的测试源码、浏览器支持脚本及固定 fixtures 保持 Git 跟踪，仅忽略生成截图、缓存和临时产物，供 CI 和其他开发者复现。
 - **内部工具排除**：按第 2 节“本机工具、公开 Git 与便携包边界”的唯一清单维护，正常产品模块和回归测试继续公开；Git 忽略与发布包排除分别验证，不删除本机工具或改写正式题库。

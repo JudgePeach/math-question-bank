@@ -19,8 +19,10 @@ from pathlib import Path
 
 from mathbank.paths import PROJECT_ROOT, project_instance_id
 from mathbank.storage_access import StorageAccessError, check_startup_storage
+from mathbank.server_config import configured_host, launch_setting, probe_host
 
 PORT = 8000
+HOST = "127.0.0.1"
 BASE_URL = f"http://127.0.0.1:{PORT}"
 ACTIVE_ROOT = PROJECT_ROOT
 MAX_PORT_ATTEMPTS = 20
@@ -44,7 +46,8 @@ class PortBusyError(LauncherError):
 def _set_port(port: int) -> None:
     global PORT, BASE_URL
     PORT = port
-    BASE_URL = f"http://127.0.0.1:{port}"
+    address = probe_host(HOST)
+    BASE_URL = f"http://{'[' + address + ']' if ':' in address else address}:{port}"
 
 
 def _valid_port(value) -> bool:
@@ -53,7 +56,7 @@ def _valid_port(value) -> bool:
 
 def configured_port(root: Path) -> tuple[int, bool]:
     """A remembered port is a preference; an explicit environment port is fixed."""
-    override = os.environ.get("MATHBANK_PORT")
+    override = launch_setting("MATHBANK_PORT", env_file=root / ".env")
     if override is not None:
         if (not 1 <= len(override) <= 5 or not override.isascii()
                 or not override.isdecimal() or not _valid_port(int(override))):
@@ -214,12 +217,12 @@ def port_in_use() -> bool:
     try:
         # Match Uvicorn's bind semantics: POSIX permits restarting after
         # TIME_WAIT. Windows must keep exclusive ownership (no SO_REUSEADDR).
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        with socket.socket(socket.AF_INET6 if ":" in HOST else socket.AF_INET, socket.SOCK_STREAM) as probe:
             if os.name != "nt":
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             elif hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            probe.bind(("127.0.0.1", PORT))
+            probe.bind((HOST, PORT))
         return False
     except OSError:
         return True
@@ -372,7 +375,7 @@ def start_server(root: Path, python: Path) -> None:
     environment = os.environ.copy()
     environment["MATHBANK_LAUNCH_ID"] = launch_id
     command = [str(python), "-u", "-m", "uvicorn", "main:app",
-               "--host", "127.0.0.1", "--port", str(PORT)]
+               "--host", HOST, "--port", str(PORT)]
     options = {}
     if os.name == "nt":
         options["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
@@ -413,9 +416,13 @@ def start_server(root: Path, python: Path) -> None:
 
 
 def run_launcher(root: Path = PROJECT_ROOT) -> None:
-    global ACTIVE_ROOT
+    global ACTIVE_ROOT, HOST
     root = Path(root).resolve()
     ACTIVE_ROOT = root
+    try:
+        HOST = configured_host(env_file=root / ".env")
+    except ValueError as exc:
+        raise LauncherError(str(exc)) from exc
     UNVERIFIED_PORTS.clear()
     preferred, fixed = configured_port(root)
     _set_port(preferred)

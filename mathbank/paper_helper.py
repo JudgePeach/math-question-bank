@@ -32,6 +32,10 @@ from mathbank.question_types import PAPER_TYPE_ORDER, custom_type_labels, is_wri
 from mathbank.latex_diagnostics import build_local_latex_diagnostic, extract_missing_glyphs
 from mathbank.asset_security import AssetSecurityError, resolve_upload_asset
 from mathbank.processing_timeouts import LATEX_EXPORT_TIMEOUT_SECONDS
+from mathbank.tex_runtime import (
+    build_restricted_tex_environment, decode_tex_output, find_xelatex,
+    stage_exam_templates, tex_runtime_signature,
+)
 
 # In-memory LRU cache for compiled PDF bytes
 _PDF_CACHE_LOCK = threading.Lock()
@@ -143,18 +147,6 @@ def _bounded_tikz(
     )
     return rf"\adjustbox{{max width=\linewidth}}{{{bounded}}}"
 
-
-def build_restricted_tex_environment(output_dir: str) -> dict[str, str]:
-    """Build a minimal kpathsea policy for compiling untrusted question TeX."""
-
-    env = os.environ.copy()
-    # ``p`` forbids absolute and parent-directory input/output while keeping
-    # normal TeX tree package lookup available.  TEXMFOUTPUT pins generated
-    # artifacts to the per-request temporary directory.
-    env["openin_any"] = "p"
-    env["openout_any"] = "p"
-    env["TEXMFOUTPUT"] = os.path.abspath(output_dir)
-    return env
 
 # Constants for question type labels
 TYPE_LABELS = {
@@ -1441,11 +1433,11 @@ def _latex_compile_log(processes: list, temp_dir: str) -> str:
     for proc in processes:
         if proc is None:
             continue
-        log_parts.extend((getattr(proc, "stdout", "") or "", getattr(proc, "stderr", "") or ""))
+        log_parts.extend(decode_tex_output(getattr(proc, name, "") or "") for name in ("stdout", "stderr"))
     log_path = os.path.join(temp_dir, "paper.log")
     if os.path.exists(log_path):
-        with open(log_path, "r", encoding="utf-8", errors="ignore") as log_file:
-            log_parts.append(log_file.read())
+        with open(log_path, "rb") as log_file:
+            log_parts.append(decode_tex_output(log_file.read()))
     return "\n".join(part for part in log_parts if part)
 
 
@@ -1519,6 +1511,7 @@ def compile_tex_to_pdf(tex_content: str, image_paths: list = None) -> tuple:
 
     try:
         image_paths = assert_tex_image_files([tex_content], image_paths)
+        runtime_signature = tex_runtime_signature()
     except (OSError, ValueError) as exc:
         return None, str(exc)
 
@@ -1529,7 +1522,7 @@ def compile_tex_to_pdf(tex_content: str, image_paths: list = None) -> tuple:
             img_signatures.append(f"{img_p}:{os.path.getmtime(img_p)}")
     
     source_notice = content_sources_notice()
-    cache_raw_str = f"{_PDF_VALIDATION_POLICY}||{tex_content}||{'|'.join(img_signatures)}||{source_notice}"
+    cache_raw_str = f"{_PDF_VALIDATION_POLICY}||{runtime_signature}||{tex_content}||{'|'.join(img_signatures)}||{source_notice}"
     cache_key = hashlib.md5(cache_raw_str.encode("utf-8")).hexdigest()
 
     # 2. Check LRU Cache
@@ -1554,8 +1547,9 @@ def compile_tex_to_pdf(tex_content: str, image_paths: list = None) -> tuple:
 
         # Try compiling with xelatex (requires 2 passes to resolve \pageref{LastPage} and .aux references)
         try:
+            stage_exam_templates(temp_dir)
             cmd = [
-                "xelatex",
+                find_xelatex() or "xelatex",
                 "-no-shell-escape",
                 "-interaction=nonstopmode",
                 "-halt-on-error",
@@ -1580,6 +1574,7 @@ def compile_tex_to_pdf(tex_content: str, image_paths: list = None) -> tuple:
                     cwd=temp_dir,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8", errors="replace",
                     timeout=LATEX_EXPORT_TIMEOUT_SECONDS,
                     env=build_restricted_tex_environment(temp_dir),
                 )
@@ -1607,6 +1602,7 @@ def compile_tex_to_pdf(tex_content: str, image_paths: list = None) -> tuple:
                     cwd=temp_dir,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8", errors="replace",
                     timeout=LATEX_EXPORT_TIMEOUT_SECONDS,
                     env=build_restricted_tex_environment(temp_dir),
                 )

@@ -44,6 +44,7 @@ from mathbank.word_math import (
 from mathbank.question_assets import _mask_literals, image_reference_spans
 from mathbank.paper_layout import item_solution_space_cm
 from mathbank.processing_timeouts import TIKZ_COMPILE_TIMEOUT_SECONDS, WORD_CONVERSION_TIMEOUT_SECONDS
+from mathbank.tex_runtime import build_restricted_tex_environment, find_xelatex, decode_tex_output
 
 
 MATH_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
@@ -1035,7 +1036,10 @@ def _append_omml(paragraph, xml_bytes: bytes) -> None:
 
 
 def _formula_fallback_png(formula: str) -> bytes | None:
-    xelatex = shutil.which("xelatex")
+    try:
+        xelatex = find_xelatex()
+    except ValueError:
+        return None
     if not xelatex:
         return None
     prepared_formula = _prepare_word_formula(formula)
@@ -1050,7 +1054,9 @@ def _formula_fallback_png(formula: str) -> bytes | None:
         math_source = rf"\begin{{minipage}}{{4.8in}}{display_formula}\end{{minipage}}"
     else:
         math_source = rf"$\displaystyle {prepared_formula}$"
-    tex = rf"""\documentclass[preview,border=2pt]{{standalone}}
+    tex = rf"""\tracinglostchars=3
+\documentclass[preview,border=2pt]{{standalone}}
+\usepackage[fontset=fandol]{{ctex}}
 \usepackage{{amsmath,amssymb,mathtools,cancel,extarrows,yhmath}}
 \begin{{document}}
 {math_source}
@@ -1062,15 +1068,19 @@ def _formula_fallback_png(formula: str) -> bytes | None:
         tex_path.write_text(tex, encoding="utf-8")
         try:
             completed = subprocess.run(
-                [xelatex, "-interaction=nonstopmode", "-halt-on-error", tex_path.name],
+                [xelatex, "-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error", "-file-line-error", tex_path.name],
                 cwd=temp_path,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 timeout=TIKZ_COMPILE_TIMEOUT_SECONDS,
                 check=False,
+                env=build_restricted_tex_environment(temp_dir),
             )
             pdf_path = temp_path / "formula.pdf"
-            if completed.returncode != 0 or not pdf_path.exists() or b"Missing character:" in completed.stdout:
+            log = decode_tex_output(completed.stdout or b"")
+            if (temp_path / "formula.log").is_file():
+                log += decode_tex_output((temp_path / "formula.log").read_bytes())
+            if completed.returncode != 0 or not pdf_path.exists() or "Missing character:" in log:
                 return None
             import pymupdf as fitz
             from PIL import Image, ImageChops

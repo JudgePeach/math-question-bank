@@ -140,6 +140,9 @@ def check_database_write_access(path: Path, *, label: str = "题库数据库") -
 def check_startup_storage(root: Path = PROJECT_ROOT) -> None:
     """Preflight before locks, environment preparation and database startup."""
     root = Path(root)
+    if root == PROJECT_ROOT:
+        from mathbank.paths import DATA_ROOT
+        root = DATA_ROOT
     check_database_write_access(root / "math_question_bank.db", label=f"题库数据库（{root / 'math_question_bank.db'}）")
     for relative, purpose in ((".system_generated", "程序运行目录"),
                               ("static/uploads", "题目图片目录"),

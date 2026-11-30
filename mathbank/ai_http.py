@@ -102,12 +102,16 @@ def post_chat_completion(
     if not provider.chat_completions_url:
         raise ValueError(f"未配置对应的 API Base ({provider.provider_label})")
 
+    is_responses = getattr(provider, "api_protocol", "chat_completions") == "responses"
+    if is_responses:
+        from mathbank.ai_responses import responses_payload
+        payload = responses_payload(payload)
     request_kwargs = {
         "headers": build_bearer_headers(provider.api_key),
         "json": payload,
         "timeout": timeout,
     }
-    if stream:
+    if stream or is_responses:
         request_kwargs["stream"] = True
     if not retry_connection:
         request_kwargs["retry_connection"] = False
@@ -133,7 +137,12 @@ def post_chat_completion(
                 or ""
             )
         suffix = f" (request_id={request_id})" if request_id else ""
+        if is_responses:
+            response.close()
         raise AIProviderHTTPError(
             f"{display_name} 接口错误: HTTP {response.status_code}{suffix}"
         )
+    if is_responses and response.status_code == 200:
+        from mathbank.ai_responses import ResponsesAdapter
+        return ResponsesAdapter(response)
     return response

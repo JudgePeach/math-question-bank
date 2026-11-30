@@ -170,7 +170,38 @@ Both launchers check Python and required packages, and open an already-running M
 
 ---
 
+### LAN Binding and Docker (Current Source)
+
+Set `MATHBANK_HOST=0.0.0.0` and `MATHBANK_PORT=8000` in `.env`, then restart the desktop launcher or run `python -m scripts.serve`. Other devices use `http://SERVER_LAN_IP:8000`; `0.0.0.0` is a bind address. Desktop defaults remain `127.0.0.1`. Direct Uvicorn commands still need `--host 0.0.0.0 --port 8000`. Browser drafts remain stored under their original address.
+
+With Docker Engine / Docker Desktop and Compose installed, run from the source directory:
+
+```bash
+docker compose up -d --build
+docker compose logs -f mathbank
+docker compose down
+```
+
+The container listens on `0.0.0.0:8000`. Open `http://SERVER_IP:8000`. The image uses a verified digest of [texlive/texlive full](https://hub.docker.com/r/texlive/texlive/), adding Python, Pandoc and system fonts without installing a second Debian TeX distribution. Builds must pass a TeX Live 2026 version check and real paper, answer-sheet, TikZ and Word fallback compilation under the actual service user. Initial builds require internet access; full TeX images are large. Override the base using `docker compose build --build-arg TEXLIVE_IMAGE=VERIFIED_IMAGE_REFERENCE`; the same checks still apply. The `mathbank-data` volume preserves the database, images, configuration, backups and tasks across rebuilds. `docker compose down -v` deletes it. Set `MATHBANK_PUBLISH_PORT` to change the host port, or `MATHBANK_PUBLISH_IP=127.0.0.1` for host-only access. Bind mounts must be writable by container UID/GID `10001:10001`.
+
+Configure APIs in the web settings after deployment; they persist in `/data/.env`. Local databases, uploads, credentials and private tools are excluded from the image. Move an existing library using a full backup and restore. The container runs one foreground worker and stops normally through Docker, with no browser or desktop requirement. Source deployments may also set `MATHBANK_DATA_DIR` before starting the process; relative paths resolve from the project root, while bundled resources stay in the source tree. Setting this variable only inside `.env` is insufficient. Visitors can operate the library: use a trusted network or an authenticated reverse proxy for public access.
+
+**TeX Live host checks**: PDF, TikZ and Word formula image fallback share XeLaTeX discovery and restricted compilation. Discovery prefers `MATHBANK_XELATEX_PATH`, then the bin directory in `MATHBANK_TEXLIVE_BIN`, then `PATH`, with `/Library/TeX/texbin` as a macOS fallback. These settings may be saved in `.env`; restart after changing them. Typical bin paths are `C:/texlive/2026/bin/windows` on Windows and `/usr/local/texlive/2026/bin/x86_64-linux` on Linux; use your installation's directory on ARM. The application does not scan the entire disk or run tlmgr installs/updates.
+
+```bash
+# Host: synthetic material only; no library writes or model calls
+python -m scripts.check_tex_runtime --require-year 2026 --smoke
+# Running container: the same actual compilation check
+docker compose exec mathbank python -m scripts.check_tex_runtime --require-year 2026 --smoke
+```
+
+PDF compilation uses the bundled exam-zh class and companion styles; Chinese output uses TeX Live's Fandol fonts. An installed engine alone is insufficient: minimal schemes still need runtime resources including standalone, ctex, pgfplots, unicode-math and XITS. Native editable Word equations additionally require Pandoc. The check covers built-in templates and synthetic samples, not every custom command or font. A separate TeX container is not automatically a host compiler; use this Dockerfile to run the service and TeX in the same environment.
+
+These features describe the current source; check each official Release for portable-package availability.
+
 ## 🔑 API Configuration & LLM Selection Guide
+
+**Generic relays (current source)**: Reuse relay A/B's **Token / API Key** and **Base URL**; no separate Codex provider is needed. All five tasks accept your model names and reasoning effort. The new protocol selector defaults to automatic endpoint detection: a complete `/responses` URL selects Responses; other addresses retain Chat Completions. Either protocol can also be selected explicitly. Base URLs and complete `/chat/completions` or `/responses` endpoints are accepted without guessing `/v1` or inferring the protocol from a model name. Both tokens and API keys use Bearer authentication; image tasks require an image-capable model. Set `ZHONGZHAN_GPT_API_PROTOCOL` / `ZHONGZHAN_CLAUDE_API_PROTOCOL` to `auto`, `chat_completions` or `responses` in `.env`; existing relay credentials and model prefixes remain compatible. Interrupted, refused or incomplete Responses results fail explicitly without switching protocols and resending. See the [OpenAI Responses documentation](https://developers.openai.com/api/reference/resources/responses/methods/create).
 
 The source build can use a MinerU precision API token from **System Settings → API** to prioritize PDF figure locations. Smart PDF import offers per-file choices for MinerU OCR, figure localization and whole-page OCR resolution, plus the API and model used for question splitting. The default is the existing native and visual extraction path. The optional 300 DPI input applies to whole-page model OCR; figure checks still use the 150 DPI page and crops come from the original PDF. Eligible tasks send the original PDF to MinerU when enabled. See the local source build for availability. [MinerU website](https://mineru.net/) · [Precision API documentation](https://mineru.net/apiManage/docs)
 

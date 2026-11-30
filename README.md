@@ -169,7 +169,38 @@ flowchart LR
 
 ---
 
+### 局域网监听与 Docker（当前源码）
+
+在 `.env` 中设置 `MATHBANK_HOST=0.0.0.0`、`MATHBANK_PORT=8000`，重启双击启动器，或运行 `python -m scripts.serve`。其他设备通过 `http://服务器局域网IP:8000` 访问；`0.0.0.0` 是监听地址，浏览器仍使用实际 IP。本地默认只监听 `127.0.0.1`；直接运行 Uvicorn 时仍需显式传入 `--host 0.0.0.0 --port 8000`。访问地址改变后，浏览器草稿仍留在原地址。
+
+安装 Docker Engine / Docker Desktop 和 Compose 后，在源码目录运行：
+
+```bash
+docker compose up -d --build
+docker compose logs -f mathbank
+docker compose down
+```
+
+容器默认监听 `0.0.0.0:8000`，浏览器访问 `http://服务器IP:8000`。镜像以 [texlive/texlive full](https://hub.docker.com/r/texlive/texlive/) 为基础并固定已核对的摘要，另装 Python、Pandoc 和系统字体，不混装 Debian 的另一套 TeX Live。构建会以实际运行用户强制检查 TeX Live 2026 并实编译试卷、答题卡、TikZ 与 Word 公式回退；首次构建需要联网，完整 TeX 镜像较大。需要其他已核实镜像时可用 `docker compose build --build-arg TEXLIVE_IMAGE=镜像引用` 覆盖，但仍须通过同一检查。`compose.yaml` 的 `mathbank-data` 卷保存数据库、图片、配置、备份和任务；重建容器保留数据，`docker compose down -v` 会删除该卷。宿主端口可通过 `MATHBANK_PUBLISH_PORT` 修改，`MATHBANK_PUBLISH_IP=127.0.0.1` 可限制为仅宿主访问。使用绑定目录时，需要为容器 UID/GID `10001:10001` 提供读写权限。
+
+部署后在网页设置 API，配置保存到卷内 `/data/.env`，重启后保留。镜像不会复制本机数据库、上传文件、密钥或内部工具；已有题库须通过完整备份恢复到新实例。容器以前台单进程运行，由 Docker 正常停止，无浏览器或桌面依赖。源码部署也可在启动进程前设置 `MATHBANK_DATA_DIR` 指定独立数据目录；相对路径以项目根目录为准，资源仍从源码目录加载。该变量不能仅写在 `.env` 中。此程序的访问者拥有题库操作权限，局域网部署应使用可信网络，公网访问应先配置反向代理鉴权。
+
+**TeX Live 主机检查**：PDF、TikZ 和 Word 公式图片回退共用 XeLaTeX 发现与编译限制；优先使用 `MATHBANK_XELATEX_PATH` 指定的编译器，其次 `MATHBANK_TEXLIVE_BIN` 指定的 bin 目录，再使用 `PATH`，macOS 另支持 `/Library/TeX/texbin`。环境配置可放在 `.env`，修改后重启。Windows bin 目录通常为 `C:/texlive/2026/bin/windows`，Linux 为 `/usr/local/texlive/2026/bin/x86_64-linux`（ARM 主机以本机安装目录为准）。不自动扫描整个磁盘或运行 tlmgr 安装更新。
+
+```bash
+# 本机：用合成资料实测，不读写正式题库或调用模型
+python -m scripts.check_tex_runtime --require-year 2026 --smoke
+# 已运行容器：同样的实际编译检查
+docker compose exec mathbank python -m scripts.check_tex_runtime --require-year 2026 --smoke
+```
+
+PDF 使用随程序捆绑的 exam-zh 模板，中文统一使用 TeX Live 的 Fandol 字体。只有安装了引擎并不代表宏包齐全：精简 TeX 安装仍需 standalone、ctex、pgfplots、unicode-math、XITS 等运行资源；原生可编辑 Word 公式另需 Pandoc。上面的检查覆盖当前内置模板和合成样例，不能保证任意自定义命令或字体都可编译。独立的另一个 TeX 容器不会自动成为宿主服务的编译器，建议使用本 Dockerfile 让服务和 TeX 位于同一运行环境。
+
+以上为当前源码能力，正式下载包是否包含这些功能，以对应 Release 的内容为准。
+
 ## 🔑 API 配置与大模型选型指南
+
+**通用中转站（当前源码）**：继续使用中转站 A/B 的 **Token / API Key** 和 **Base URL**，不需要单独的 Codex 供应商。五类任务都可以输入自己的模型名并选择推理强度。新增协议选项：默认“按地址识别”，完整 `/responses` 地址使用 Responses，其他地址保持原 Chat Completions；也可显式选择其中一种。支持基础地址或完整 `/chat/completions`、`/responses` 地址，不猜测 `/v1` 或模型的接口类型。Responses 接口的 Token 和原 API Key 都通过 Bearer 鉴权；图像任务仍需要相应的视觉模型。`.env` 可用 `ZHONGZHAN_GPT_API_PROTOCOL` / `ZHONGZHAN_CLAUDE_API_PROTOCOL` 设置 `auto`、`chat_completions` 或 `responses`，其他中转站变量及原模型前缀保持兼容。中断、拒答和未完成的 Responses 结果会报错，不自动换协议重发。协议依据见 [OpenAI Responses 文档](https://developers.openai.com/api/reference/resources/responses/methods/create)。
 
 源码版可在「系统设置 → API」填写 MinerU 精准解析 Token，并按需开启 PDF 配图优先定位。PDF 智能图文提取还可以为本次选用 MinerU OCR、配图定位和整页识图分辨率，拆题继续使用跟随系统或本次选择的 API 与模型。默认沿用原生提取和现有识图，300 DPI 只改变模型整页输入，图框仍用 150 DPI 原页校验并从原 PDF 回裁。启用 MinerU 时符合条件的任务会向 MinerU 提交原 PDF。此项以本地源码版界面为准。 [MinerU 官网](https://mineru.net/) · [精准解析 API 文档](https://mineru.net/apiManage/docs)
 

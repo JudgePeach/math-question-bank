@@ -253,7 +253,7 @@ def _page_chunks(source_pages):
 
 
 def _assets(source_pages, asset_paths, layout_result):
-    from mathbank.paths import PROJECT_ROOT
+    from mathbank.paths import DATA_ROOT
     images = []
     for row in source_pages:
         images.extend(f.get("image_path") for f in row.get("figures", []) if isinstance(f, dict) and f.get("image_path"))
@@ -266,7 +266,7 @@ def _assets(source_pages, asset_paths, layout_result):
     for url in sorted(set(images)):
         if not isinstance(url, str) or not re.fullmatch(r"/static/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp)", url, re.I):
             raise ValueError("source_asset_path_invalid")
-        path = Path((asset_paths or {}).get(url, PROJECT_ROOT / url.lstrip("/")))
+        path = Path((asset_paths or {}).get(url, DATA_ROOT / url.lstrip("/")))
         if not path.is_absolute() or path.is_symlink() or not path.is_file():
             raise ValueError("source_asset_unavailable")
         records.append({"url": url, "path": str(path), "sha256": _sha(path.read_bytes())})
