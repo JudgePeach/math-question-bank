@@ -194,7 +194,7 @@ python -m scripts.check_tex_runtime --require-year 2026 --smoke
 docker compose exec mathbank python -m scripts.check_tex_runtime --require-year 2026 --smoke
 ```
 
-PDF 使用随程序捆绑的 exam-zh 模板，中文统一使用 TeX Live 的 Fandol 字体。只有安装了引擎并不代表宏包齐全：精简 TeX 安装仍需 standalone、ctex、pgfplots、unicode-math、XITS 等运行资源；原生可编辑 Word 公式另需 Pandoc。上面的检查覆盖当前内置模板和合成样例，不能保证任意自定义命令或字体都可编译。独立的另一个 TeX 容器不会自动成为宿主服务的编译器，建议使用本 Dockerfile 让服务和 TeX 位于同一运行环境。
+PDF 使用随程序捆绑的 exam-zh 模板，中文统一使用 TeX Live 的 Fandol 字体。当前西文配置 `font=times` 同时使用 Times New Roman、Arial 和 Courier New；Dockerfile 在非 root 编译检查前启用 Debian contrib，通过 `ttf-mscorefonts-installer` 联网安装这些字体并刷新缓存。字体下载失败会阻断构建，最终仍以实际编译检查为准。只有安装了引擎并不代表宏包齐全：精简 TeX 安装仍需 standalone、ctex、pgfplots、unicode-math、XITS 等运行资源；原生可编辑 Word 公式另需 Pandoc。上面的检查覆盖当前内置模板和合成样例，不能保证任意自定义命令或字体都可编译。独立的另一个 TeX 容器不会自动成为宿主服务的编译器，建议使用本 Dockerfile 让服务和 TeX 位于同一运行环境。
 
 以上为当前源码能力，正式下载包是否包含这些功能，以对应 Release 的内容为准。
 

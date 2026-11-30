@@ -195,7 +195,7 @@ python -m scripts.check_tex_runtime --require-year 2026 --smoke
 docker compose exec mathbank python -m scripts.check_tex_runtime --require-year 2026 --smoke
 ```
 
-PDF compilation uses the bundled exam-zh class and companion styles; Chinese output uses TeX Live's Fandol fonts. An installed engine alone is insufficient: minimal schemes still need runtime resources including standalone, ctex, pgfplots, unicode-math and XITS. Native editable Word equations additionally require Pandoc. The check covers built-in templates and synthetic samples, not every custom command or font. A separate TeX container is not automatically a host compiler; use this Dockerfile to run the service and TeX in the same environment.
+PDF compilation uses the bundled exam-zh class and companion styles; Chinese output uses TeX Live's Fandol fonts. The current `font=times` setting selects Times New Roman, Arial and Courier New. Before the non-root compilation check, the Dockerfile enables Debian contrib, downloads these families through `ttf-mscorefonts-installer`, and refreshes the font cache. Download failures block the build; actual compilation remains the final check. An installed engine alone is insufficient: minimal schemes still need runtime resources including standalone, ctex, pgfplots, unicode-math and XITS. Native editable Word equations additionally require Pandoc. The check covers built-in templates and synthetic samples, not every custom command or font. A separate TeX container is not automatically a host compiler; use this Dockerfile to run the service and TeX in the same environment.
 
 These features describe the current source; check each official Release for portable-package availability.
 

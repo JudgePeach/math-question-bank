@@ -29,6 +29,15 @@ COPY templates/ ./templates/
 COPY scripts/__init__.py scripts/serve.py scripts/check_tex_runtime.py ./scripts/
 RUN mkdir -p /data && chown mathbank:mathbank /data
 
+# exam-zh's font=times selects Times New Roman, Arial and Courier New.
+# Install the actual families before the existing non-root compilation check.
+RUN sed -i '/^Components:/ { /contrib/! s/$/ contrib/; }' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+       fontconfig ttf-mscorefonts-installer \
+    && fc-cache -f \
+    && rm -rf /var/lib/apt/lists/*
+
 USER mathbank
 # Validate with the actual service user, font cache and runtime libraries.
 RUN python -m scripts.check_tex_runtime --require-year 2026 --smoke
