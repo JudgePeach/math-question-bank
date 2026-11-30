@@ -1,6 +1,6 @@
-# Public texlive/texlive full image, verified registry digest (2026-11-29).
-# Override with --build-arg TEXLIVE_IMAGE=<your verified TeX Live image>.
-ARG TEXLIVE_IMAGE=texlive/texlive@sha256:ce355cafd3d8680c7534aee5a55c7218de64570b03dba5ae80f63183cf041999
+# Public texlive/texlive full image; use the latest tag by default.
+# Override TEXLIVE_IMAGE with a specific tag or digest when building.
+ARG TEXLIVE_IMAGE=texlive/texlive:latest
 FROM ${TEXLIVE_IMAGE}
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

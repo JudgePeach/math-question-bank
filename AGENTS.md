@@ -452,7 +452,7 @@
 
 ## 5. 启动诊断与双平台 Release 构建
 
-- **监听与 Docker（当前源码）**：`mathbank.server_config`统一解析MATHBANK_HOST/PORT，环境优先于.env；桌面默认回环，Docker监听0.0.0.0:8000。`scripts.serve`前台单worker、正常信号关闭及/healthz；`paths.DATA_ROOT`可由进程启动前MATHBANK_DATA_DIR指定，相对路径锚定PROJECT_ROOT，数据库、上传、运行状态、配置及备份从它派生，模板/资源仍从源码读取。Compose持久化/data、UID/GID10001；Dockerfile基于已核对摘要的texlive/texlive full镜像，不混装Debian TeX，构建时以实际运行用户执行TeX Live2026原生smoke并拒绝失败。`.dockerignore`白名单与公开Git/便携ZIP边界分别验证。专项tests/test_server_config.py、tests/test_docker_runtime.py及启动器/存储测试；宿主实编译和公开镜像元数据核对不能冒充Docker构建已验收。
+- **监听与 Docker（当前源码）**：`mathbank.server_config`统一解析MATHBANK_HOST/PORT，环境优先于.env；桌面默认回环，Docker监听0.0.0.0:8000。`scripts.serve`前台单worker、正常信号关闭及/healthz；`paths.DATA_ROOT`可由进程启动前MATHBANK_DATA_DIR指定，相对路径锚定PROJECT_ROOT，数据库、上传、运行状态、配置及备份从它派生，模板/资源仍从源码读取。Compose持久化/data、UID/GID10001；Dockerfile默认基于texlive/texlive:latest完整镜像，可用TEXLIVE_IMAGE指定标签或摘要，不混装Debian TeX，构建时以实际运行用户执行TeX Live2026原生smoke并拒绝失败。`.dockerignore`白名单与公开Git/便携ZIP边界分别验证。专项tests/test_server_config.py、tests/test_docker_runtime.py及启动器/存储测试；宿主实编译和公开镜像元数据核对不能冒充Docker构建已验收。
 
 - **便携包覆盖更新**：Windows 先备存旧内嵌 `python/`，再复制新版解压目录的内容到原目录并覆盖同名文件，避免旧原生依赖及其安装元数据与新版混用。macOS 默认用 Finder 分两次复制：第一批复制新版根目录中除 `static/` 外的内容；第二批只把新版 `static/` 中除 `uploads/` 外的内容复制到旧 `static/` 内。旧 `static/uploads/` 保留原位，禁止替换整个旧 `static/`。`/usr/bin/ditto` 合并仅作为备用，参数顺序是新版目录、原题库目录。中英文 README、包内说明和介绍站同步此步骤。审核以合成旧版题库覆盖、原路径重启、系统版本和原数据校验为准。
 - **题号排版盘点工具**：`scripts/audit_subquestion_numbering.py` 可为题号排版盘点导出题文证据，按精确路径留在本机，执行记录和生成报告也仅留本机。

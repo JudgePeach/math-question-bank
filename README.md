@@ -181,7 +181,7 @@ docker compose logs -f mathbank
 docker compose down
 ```
 
-容器默认监听 `0.0.0.0:8000`，浏览器访问 `http://服务器IP:8000`。镜像以 [texlive/texlive full](https://hub.docker.com/r/texlive/texlive/) 为基础并固定已核对的摘要，另装 Python、Pandoc 和系统字体，不混装 Debian 的另一套 TeX Live。构建会以实际运行用户强制检查 TeX Live 2026 并实编译试卷、答题卡、TikZ 与 Word 公式回退；首次构建需要联网，完整 TeX 镜像较大。需要其他已核实镜像时可用 `docker compose build --build-arg TEXLIVE_IMAGE=镜像引用` 覆盖，但仍须通过同一检查。`compose.yaml` 的 `mathbank-data` 卷保存数据库、图片、配置、备份和任务；重建容器保留数据，`docker compose down -v` 会删除该卷。宿主端口可通过 `MATHBANK_PUBLISH_PORT` 修改，`MATHBANK_PUBLISH_IP=127.0.0.1` 可限制为仅宿主访问。使用绑定目录时，需要为容器 UID/GID `10001:10001` 提供读写权限。
+容器默认监听 `0.0.0.0:8000`，浏览器访问 `http://服务器IP:8000`。镜像默认使用 [texlive/texlive full](https://hub.docker.com/r/texlive/texlive/) 的 `latest` 标签，可通过 `TEXLIVE_IMAGE` 指定其他标签或摘要，另装 Python、Pandoc 和系统字体，不混装 Debian 的另一套 TeX Live。构建会以实际运行用户强制检查 TeX Live 2026 并实编译试卷、答题卡、TikZ 与 Word 公式回退；首次构建需要联网，完整 TeX 镜像较大。需要其他已核实镜像时可用 `docker build --build-arg TEXLIVE_IMAGE=镜像引用 -t mathbank:latest .` 覆盖，但仍须通过同一检查。`compose.yaml` 的 `mathbank-data` 卷保存数据库、图片、配置、备份和任务；重建容器保留数据，`docker compose down -v` 会删除该卷。宿主端口可通过 `MATHBANK_PUBLISH_PORT` 修改，`MATHBANK_PUBLISH_IP=127.0.0.1` 可限制为仅宿主访问。使用绑定目录时，需要为容器 UID/GID `10001:10001` 提供读写权限。
 
 部署后在网页设置 API，配置保存到卷内 `/data/.env`，重启后保留。镜像不会复制本机数据库、上传文件、密钥或内部工具；已有题库须通过完整备份恢复到新实例。容器以前台单进程运行，由 Docker 正常停止，无浏览器或桌面依赖。源码部署也可在启动进程前设置 `MATHBANK_DATA_DIR` 指定独立数据目录；相对路径以项目根目录为准，资源仍从源码目录加载。该变量不能仅写在 `.env` 中。此程序的访问者拥有题库操作权限，局域网部署应使用可信网络，公网访问应先配置反向代理鉴权。
 
