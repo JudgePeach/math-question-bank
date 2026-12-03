@@ -8,7 +8,7 @@ from docx import Document
 from docx.enum.text import WD_LINE_SPACING
 import pytest
 
-from mathbank.paper_layout import item_solution_space_cm, normalize_solution_space_cm
+from mathbank.paper_layout import SOLUTION_LINE_BP, SOLUTION_LINE_CM, item_solution_space_cm, normalize_solution_space_cm
 from mathbank.paper_helper import build_latex_document, compile_tex_to_pdf
 from mathbank.word_export_helper import build_word_document
 from test_paper_pagination_regressions import _node, _section
@@ -60,6 +60,23 @@ def test_word_long_space_is_exact_height_paragraphs_without_unbreakable_huge_spa
     assert all(not p.paragraph_format.space_after for p in blanks)
     assert 'QUESTIONMARK1' in '\n'.join(p.text for p in doc.paragraphs)
     assert 'QUESTIONMARK2' in '\n'.join(p.text for p in doc.paragraphs)
+
+
+@pytest.mark.skipif(os.environ.get('MATHBANK_TEST_SPACING_NATIVE')!='1',reason='opt-in native XeLaTeX row height')
+def test_native_pdf_each_added_line_moves_the_next_question_by_the_shared_height():
+    import pymupdf
+    positions = []
+    for lines in (2, 8):
+        first = {**question(1, 30), 'solution_space_lines': lines}
+        assert item_solution_space_cm(first, {}) == pytest.approx(lines * SOLUTION_LINE_CM)
+        tex = build_latex_document('逐行留白检查', '', 'quiz', [first, question(2, 0)],
+                                   show_secret=False, show_notice=False)
+        pdf, log = compile_tex_to_pdf(tex)
+        assert pdf, log
+        with pymupdf.open(stream=pdf, filetype='pdf') as doc:
+            assert len(doc) == 1
+            positions.append(doc[0].search_for("QUESTIONMARK2")[0].y0)
+    assert positions[1] - positions[0] == pytest.approx(6 * SOLUTION_LINE_BP, abs=.05)
 
 
 @pytest.mark.skipif(os.environ.get('MATHBANK_TEST_SPACING_NATIVE')!='1',reason='opt-in native XeLaTeX page validation')

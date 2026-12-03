@@ -4299,7 +4299,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             return text.slice(closing + '-->\n\n'.length);
         }
 
-        function preprocessFormulaForKaTeX(text, imageLayouts = {}) {
+        function preprocessFormulaForKaTeX(text, imageLayouts = {}, { paperParagraphs = false } = {}) {
             if (!text) return "";
 
             text = stripSourceAttributionComment(text);
@@ -4333,6 +4333,36 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             let clean = replaceDelimitedMathForPreview(protectedText, saveStrutMath);
             clean = replaceLatexEnvironmentsForPreview(clean, saveStrutMath);
             clean = clean.replace(/\\vphantom\s*\{\s*[^}]*?\}/g, '').replace(/\\strut\b/g, '');
+            // Keep numbered-list options out of bare-math detection.
+            const enumerateOptions = [];
+            const enumeratePrefix = previewGuardPrefix(protectedText, 'E');
+            clean = clean.replace(/\\begin\{enumerate\}[ \t]*\[([^\]\r\n]+)\]/g, (whole, options, offset, source) => {
+                if (isLatexTokenEscaped(source, offset)) return whole;
+                const labelOption = /(?:^|,)\s*label\s*=\s*(\{[^{}]+\}|[^,]+)\s*(?=,|$)/.exec(options);
+                const label = labelOption?.[1].trim().replace(/^\{([^{}]+)\}$/, '$1');
+                const validLabel = label && /^[^{}\\]*\\(?:arabic|alph|Alph|roman|Roman)\*[^{}\\]*$/.test(label);
+                if (labelOption && !validLabel) return whole;
+                const start = /(?:^|,)\s*start\s*=\s*(\d+)\s*(?=,|$)/.exec(options)?.[1];
+                if (!validLabel && start === undefined) return whole;
+                const marker = enumeratePrefix + enumerateOptions.length + '\uE003';
+                const labelAttr = validLabel ? ` data-enumerate-label="${window.MathBankSafe.escapeAttribute(label)}"` : '';
+                const startAttr = start === undefined ? '' : ` data-enumerate-start="${start}"`;
+                enumerateOptions.push({marker, html: `<ol class="list-decimal pl-4 my-1"${labelAttr}${startAttr}>`});
+                return marker;
+            });
+            const paperIndentMarkers = [];
+            if (paperParagraphs && /\\(?:par|noindent|indent)(?![A-Za-z])/.test(clean)) {
+                const prefix = previewGuardPrefix(protectedText, 'P');
+                clean = replacePreviewLiteralSpans(clean, saveStrutMath);
+                clean = clean.replace(/\\(par|noindent|indent)(?![A-Za-z])(?:\{\})?[ \t]*/g,
+                    (whole, command, offset, source) => {
+                        if (isLatexTokenEscaped(source, offset)) return whole;
+                        if (command === 'par') return '\n\n';
+                        const marker = prefix + paperIndentMarkers.length + '\uE003';
+                        paperIndentMarkers.push({marker, command});
+                        return marker;
+                    });
+            }
             strutGuards.slice().reverse().forEach(({marker, original}) => {
                 clean = clean.split(marker).join(original);
             });
@@ -4394,7 +4424,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             let tempText = clean;
             tempText = replaceDelimitedMathForPreview(tempText, savePlaceholder);
             
-            // Strip HTML tags from non-math parts
+            // Strip author-supplied HTML before generating safe preview markup.
             tempText = tempText.replace(/<[^>]*>/g, '');
 
             // exam-zh defines \paren outside math mode, while KaTeX does not.
@@ -4626,6 +4656,9 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                                .replace(/\\end\{enumerate\}/g, '</li></ol>')
                                .replace(/<ul class="list-disc pl-4 my-1">\s*<\/li>/g, '<ul class="list-disc pl-4 my-1">')
                                .replace(/<ol class="list-decimal pl-4 my-1">\s*<\/li>/g, '<ol class="list-decimal pl-4 my-1">');
+            enumerateOptions.forEach(({marker, html}) => {
+                tempText = tempText.replace(new RegExp(marker + '(?:\\s*</li>)?'), () => html);
+            });
 
             // Process LaTeX bold formatting outside math environments
             tempText = tempText.replace(/\\textbf\s*\{([^{}]*?)\}/g, '<strong>$1</strong>');
@@ -4647,21 +4680,25 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             // A paragraph starts a new line with a short visual gap; two BRs
             // would additionally create a whole empty text line in Word answers.
             const paragraphBreak = '<span class="mb-preview-paragraph-break" aria-hidden="true"></span>';
-            // Keep subquestions on distinct paragraphs without adding a second
-            // gap when the source already has a blank line or a hard break.
-            tempText = tempText.replace(/(?:\r?\n|\s+|([。；;!！\.])\s*)([(（]?(?:[1-9]|10|[ivxIVX]+|[①②③④⑤⑥⑦⑧⑨⑩])[)）\.]|\([1-9]\)|（[1-9]）|\([ivxIVX]+\)|（[ivxIVX]+）)(?=\s*[\u4e00-\u9fa5a-zA-Z\$])/g, function(match, punctuation, marker, offset, source) {
-                const beforeMarker = source.slice(0, offset + match.length - marker.length);
-                // The optional opening bracket must not let a suffix such as
-                // 5) in (6.9.5), or 8. at the end of 2, 4, 6, 8., become a
-                // subquestion. These are continuous prose in the source.
-                if (!/^[(（]/.test(marker)
-                        && /(?:\d[.．]\s*|\d\s*[,，]\s*)$/.test(beforeMarker)) return match;
-                return (punctuation || '') + paragraphBreak + marker + ' ';
-            });
+            if (paperParagraphs) {
+                // Like the TeX exporter, use line-start labels as paragraph
+                // boundaries and leave references within a sentence intact.
+                tempText = tempText.replace(/\r\n?/g, '\n')
+                    .replace(/\n[ \t]*(?=[（(]?[0-9a-zA-Z一二三四五六七八九十]+(?:[）)]|\.(?![0-9]))|[①-⑩【]|(?:注|提示)[:：])/g, '\n\n');
+            } else {
+                // Keep subquestions distinct without doubling a blank line or hard break.
+                tempText = tempText.replace(/(?:\r?\n|\s+|([。；;!！\.])\s*)([(（]?(?:[1-9]|10|[ivxIVX]+|[①②③④⑤⑥⑦⑧⑨⑩])[)）\.]|\([1-9]\)|（[1-9]）|\([ivxIVX]+\)|（[ivxIVX]+）)(?=\s*[\u4e00-\u9fa5a-zA-Z\$])/g, function(match, punctuation, marker, offset, source) {
+                    const beforeMarker = source.slice(0, offset + match.length - marker.length);
+                    // A suffix in (6.9.5) or 2, 4, 6, 8. is still prose.
+                    if (!/^[(（]/.test(marker)
+                            && /(?:\d[.．]\s*|\d\s*[,，]\s*)$/.test(beforeMarker)) return match;
+                    return (punctuation || '') + paragraphBreak + marker + ' ';
+                });
+            }
 
             // 双回车起新段落；单回车仅视为空格；显式 \\\\ 保留为硬换行。
             tempText = tempText.replace(/\r\n/g, '\n')
-                               .replace(/\n\n+/g, paragraphBreak)
+                               .replace(/\n(?:[ \t]*\n)+/g, paragraphBreak)
                                .replace(/\n/g, ' ');
                                
             // 转换 Markdown 题目插图与配图语法 ![](/static/uploads/xxx.png) 为精美自适应预览图
@@ -4683,20 +4720,19 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                 .replace(new RegExp('(?:' + paragraphBreak + '\\s*){2,}', 'g'), paragraphBreak)
                 .replace(new RegExp('(?:<br>\\s*)+' + paragraphBreak, 'g'), paragraphBreak)
                 .replace(new RegExp(paragraphBreak + '(?:\\s*<br>)+', 'g'), paragraphBreak)
-                .replace(new RegExp(paragraphBreak + '\\s*(?=<(?:div|table|ul|ol)\\b)', 'g'), '')
-                .replace(new RegExp('(</(?:div|table|ul|ol)>)\\s*' + paragraphBreak, 'g'), '$1')
                 .replace(new RegExp('^(?:\\s*' + paragraphBreak + ')+|(?:' + paragraphBreak + '\\s*)+$', 'g'), '');
-            placeholders.forEach(({placeholder, original}) => {
-                if (!/^(?:\$\$|\\\[)/.test(original)) return;
+            if (!paperParagraphs) {
                 tempText = tempText
-                    .replace(new RegExp(paragraphBreak + '\\s*' + placeholder, 'g'), placeholder)
-                    .replace(new RegExp(placeholder + '\\s*' + paragraphBreak, 'g'), placeholder);
-            });
-            markdownTables.tables.forEach(({marker}) => {
-                tempText = tempText
-                    .replace(new RegExp(paragraphBreak + '\\s*' + marker, 'g'), marker)
-                    .replace(new RegExp(marker + '\\s*' + paragraphBreak, 'g'), marker);
-            });
+                    .replace(new RegExp(paragraphBreak + '\\s*(?=<(?:div|table|ul|ol)\\b)', 'g'), '')
+                    .replace(new RegExp('(</(?:div|table|ul|ol)>)\\s*' + paragraphBreak, 'g'), '$1');
+                const blockMarkers = placeholders.filter(({original}) => /^(?:\$\$|\\\[)/.test(original))
+                    .map(({placeholder}) => placeholder).concat(markdownTables.tables.map(({marker}) => marker));
+                blockMarkers.forEach(marker => {
+                    tempText = tempText
+                        .replace(new RegExp(paragraphBreak + '\\s*' + marker, 'g'), marker)
+                        .replace(new RegExp(marker + '\\s*' + paragraphBreak, 'g'), marker);
+                });
+            }
                                
             // Restore math blocks with HTML escaping
             function escapeHtml(str) {
@@ -4710,6 +4746,9 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             // the outer placeholder is expanded before its nested token.
             placeholders.slice().reverse().forEach(({ placeholder, original }) => {
                 tempText = tempText.replace(placeholder, () => escapeHtml(original));
+            });
+            paperIndentMarkers.forEach(({marker, command}) => {
+                tempText = tempText.replace(marker, '<span class="paper-' + command + '-marker" aria-hidden="true"></span>');
             });
             literalEntries.forEach(({marker, visible}) => {
                 // DOMPurify allows code, and every KaTeX auto-render entrance
@@ -4899,13 +4938,13 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
         })();
         window.QuestionReferenceTools = QuestionReferenceTools;
 
-        function parseMarkdownWithMath(text, imageLayouts = {}, referenceContext = null) {
+        function parseMarkdownWithMath(text, imageLayouts = {}, referenceContext = null, options) {
             if (!text) return "";
             if (!referenceContext) {
-                return window.MathBankSafe.sanitizeRichHtml(preprocessFormulaForKaTeX(text, imageLayouts));
+                return window.MathBankSafe.sanitizeRichHtml(preprocessFormulaForKaTeX(text, imageLayouts, options));
             }
             const prepared = QuestionReferenceTools.prepare(text, referenceContext);
-            const html = window.MathBankSafe.sanitizeRichHtml(preprocessFormulaForKaTeX(prepared.source, imageLayouts));
+            const html = window.MathBankSafe.sanitizeRichHtml(preprocessFormulaForKaTeX(prepared.source, imageLayouts, options));
             return QuestionReferenceTools.appendControls(html, prepared.entries);
         }
         window.parseMarkdownWithMath = parseMarkdownWithMath;
@@ -4951,6 +4990,22 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             return preparedHtml;
         }
         window.renderQuestionPreviewContent = renderQuestionPreviewContent;
+
+        window.renderReadOnlyQuestionAnswer = function (container, item) {
+            renderQuestionPreviewContent(container, item.answer_markdown, {imageLayouts: item.image_layouts});
+            const safe = window.MathBankSafe.safeImageUrl;
+            const seen = new Set(Array.from(container.querySelectorAll('img'), image => safe(image.getAttribute('src'))));
+            for (const asset of item.answer_tikz_assets || []) {
+                const src = safe(asset?.image_path);
+                if (!src || seen.has(src)) continue;
+                seen.add(src);
+                const image = document.createElement('img');
+                image.alt = '解析配图';
+                image.src = src;
+                container.append(image);
+            }
+        };
+
 
         // Format raw OCR questions by detecting choice options and introducing nice line breaks
         function formatQuestionContent(text) {

@@ -634,8 +634,9 @@
             section_order: normalizeSectionOrder((window.PaperStore.meta || {}).section_order),
             questions: window.PaperStore.cart.map(item => [
             parseInt(item.id, 10) || 0,
-            parseInt(item.score, 10) || 0,
-            item.solution_space === undefined ? null : String(item.solution_space)
+            normalizePaperScore(item.score),
+            item.solution_space === undefined ? null : String(item.solution_space),
+            item.solution_space_lines ?? null
         ])});
     }
 
@@ -1210,6 +1211,7 @@
             window.PaperStore.meta.solution_space_default = newDefault;
             window.PaperStore.cart.forEach(item => {
                 item.solution_space = newDefault;
+                delete item.solution_space_lines;
             });
             saveCartToStorage();
             renderPart2FilterSection();
@@ -2258,6 +2260,8 @@
                         <button type="button" onclick="savePaperToDb()" ${cart.length ? '' : 'disabled'} class="glass-btn-primary" title="保存当前试卷至本地数据库"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i><span>保存试卷</span></button>
                     </div>
                     <div class="paper-export-actions">
+                        <button type="button" onclick="printPaperLayout()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn paper-edit-print" title="打印当前 A4 排版，也可在打印对话框中另存为 PDF"><i class="fa-solid fa-print" aria-hidden="true"></i><span>按卷面打印</span></button>
+                        <button type="button" onclick="printPaperLayout('answers')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn paper-edit-print" title="按卷面题号打印答案与解析，也可在打印对话框中另存为 PDF"><i class="fa-solid fa-file-lines" aria-hidden="true"></i><span>打印答案</span></button>
                         <button type="button" onclick="exportPaperPdf('paper')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="编译并打开试卷 PDF 预览"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i><span>PDF 预览</span></button>
                         <button type="button" onclick="exportPaperWord()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="导出可编辑 Word 试卷正文"><i class="fa-solid fa-file-word" aria-hidden="true"></i><span>Word 导出</span></button>
                         <button type="button" onclick="exportPaperBundle()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="打包导出 LaTeX 源码、插图及编译好的 PDF"><i class="fa-solid fa-box-archive" aria-hidden="true"></i><span>LaTeX 打包</span></button>
@@ -2281,9 +2285,10 @@
             </div>
         `;
 
-        // Render math in A4 sheet
+        // Render math in the editable A4 sheet.
         const sheet = document.getElementById('a4PaperPreviewSheet');
         renderPaperExportPreflightHistory();
+        renderPaperSubquestionNumbers(sheet);
         applyPaperPreviewZoom(sheet);
         if (sheet && typeof renderMathInElement === 'function') {
             try {
@@ -2294,6 +2299,7 @@
                         { left: '\\(', right: '\\)', display: false },
                         { left: '\\[', right: '\\]', display: true }
                     ],
+                    preProcess: formula => '\\displaystyle ' + formula,
                     throwOnError: false
                 });
                 if (typeof window.adaptChoicesGridLayout === 'function') {
@@ -2301,6 +2307,7 @@
                 }
             } catch (e) { }
         }
+        layoutPaperStemParagraphs(sheet);
         initializeAutoFigureSizing(sheet);
         if (sheet && !cartIncomplete) {
             rebalanceA4PaperPages(sheet, meta, totalCount, totalScore);
@@ -2337,7 +2344,8 @@
             if (typeof ResizeObserver !== 'undefined') {
                 resizeObserver = new ResizeObserver(repaginateAfterLayoutChange);
                 resizeObserver.observe(sheet);
-                sheet.querySelectorAll('.paper-page-block').forEach(block => resizeObserver.observe(block));
+                sheet.querySelectorAll('.paper-page-block:not(.paper-question-continuation)')
+                    .forEach(block => resizeObserver.observe(block));
                 const header = sheet.querySelector('.paper-page-header');
                 if (header) resizeObserver.observe(header);
                 window.activeA4PaginationResizeObserver = resizeObserver;
@@ -2349,7 +2357,10 @@
                 }
             });
             if (document.fonts && document.fonts.ready) {
-                document.fonts.ready.then(repaginateAfterLayoutChange).catch(() => {});
+                document.fonts.ready.then(() => {
+                    if (!sheet.isConnected) return;
+                    repaginateAfterLayoutChange();
+                }).catch(() => {});
             }
         }
 
@@ -2371,6 +2382,152 @@
             requestAnimationFrame(restoreScroll);
         }
     };
+
+    function paperSubquestionCounter(number, format) {
+        if (format === 'arabic' || number < 1) return String(number);
+        if (format === 'alph' || format === 'Alph') {
+            if (number > 26) return String(number);
+            return String.fromCharCode((format === 'Alph' ? 64 : 96) + number);
+        }
+        if (number > 3999) return String(number);
+        let numeral = '';
+        for (const [value, letter] of [
+            [1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'],
+            [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'],
+            [5, 'v'], [4, 'iv'], [1, 'i']
+        ]) {
+            const count = Math.floor(number / value);
+            numeral += letter.repeat(count);
+            number %= value;
+        }
+        return format === 'Roman' ? numeral.toUpperCase() : numeral;
+    }
+
+    const paperClosingMark = /^[，、；：）]$/;
+
+    function layoutPaperStemParagraphs(sheet) {
+        const containers = '.paper-question-content, .paper-stem-fragment, .paper-choice-stem-text, .paper-subquestion';
+        const block = 'address, blockquote, div, figure, h1, h2, h3, h4, h5, h6, hr, ol, p, pre, table, ul, .katex-display';
+        for (const stem of sheet.querySelectorAll(containers)) {
+            let paragraph = null;
+            let indent = !stem.classList.contains('paper-side-figure-stem');
+            let explicitIndent = false;
+            for (const node of Array.from(stem.childNodes)) {
+                if (node.matches?.('.mb-preview-paragraph-break')) {
+                    paragraph = null;
+                    indent = true;
+                    explicitIndent = false;
+                    node.remove();
+                    continue;
+                }
+                if (node.matches?.(block) || node.firstElementChild?.matches('.katex-display')) {
+                    // Text immediately following a display continues the same
+                    // paragraph. A real paragraph marker re-enables indentation.
+                    paragraph = null;
+                    indent = false;
+                    explicitIndent = false;
+                    continue;
+                }
+                if (!paragraph && node.matches?.('.paper-noindent-marker, .paper-indent-marker')) {
+                    indent = false;
+                    explicitIndent = node.matches('.paper-indent-marker');
+                    node.remove();
+                    continue;
+                }
+                if (node.nodeType === Node.COMMENT_NODE) continue;
+                if (!paragraph) {
+                    if (node.nodeType === Node.TEXT_NODE && !node.data.trim()) continue;
+                    paragraph = document.createElement('div');
+                    paragraph.className = 'paper-stem-paragraph';
+                    if (indent && !stem.classList.contains('paper-subquestion')) paragraph.classList.add('paper-paragraph-start');
+                    if (explicitIndent) paragraph.classList.add('paper-explicit-indent');
+                    stem.insertBefore(paragraph, node);
+                }
+                paragraph.append(node);
+            }
+        }
+        sheet.querySelectorAll('.paper-stem-paragraph').forEach(layoutPaperProsePunctuation);
+    }
+
+    function layoutPaperProsePunctuation(prose) {
+        for (const formula of prose.querySelectorAll('.katex')) {
+            if (formula.closest('.katex-display')) continue;
+            const parent = formula.parentElement;
+            const inline = parent.localName === 'span' && parent.childNodes.length === 1 ? parent : formula;
+            const next = inline.nextSibling;
+            if (next?.nodeType !== Node.TEXT_NODE) continue;
+            const punctuation = /^[ \t\r\n]*([，、。；：！？．）】》〉」』]+|[,.!?;:]+(?=\s|$))/.exec(next.data);
+            if (!punctuation) continue;
+            // Keep the trailing mark with the last KaTeX base. The internal
+            // math spans still wrap at their own allowed breakpoints.
+            const ending = document.createElement('span');
+            ending.className = 'paper-math-ending';
+            inline.before(ending);
+            ending.append(inline, punctuation[1]);
+            next.deleteData(0, punctuation[0].length);
+        }
+
+        const textNodes = [];
+        const walker = document.createTreeWalker(prose, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (/[（，、。；：！？．）]/.test(node.data)
+                && !node.parentElement.closest('.katex, .katex-error, .paper-subquestion-number, code, pre, a')) {
+                textNodes.push(node);
+            }
+        }
+        for (const node of textNodes) {
+            const fragment = document.createDocumentFragment();
+            const inMathEnding = node.parentElement.classList.contains('paper-math-ending');
+            let atParagraphStart = node === prose.firstChild;
+            for (const text of node.data.split(/([（，、。；：！？．）])/)) {
+                const opening = atParagraphStart && text === '（';
+                const closing = paperClosingMark.test(text) || (inMathEnding && /^[。！？．]$/.test(text));
+                if (text.trim()) atParagraphStart = false;
+                if (!opening && !closing) {
+                    fragment.append(text);
+                    continue;
+                }
+                const mark = document.createElement('span');
+                mark.className = opening ? 'paper-opening-mark' : 'paper-closing-mark';
+                mark.textContent = text;
+                fragment.append(mark);
+            }
+            node.replaceWith(fragment);
+        }
+    }
+
+    function renderPaperSubquestionNumbers(sheet) {
+        const selector = ':is(.paper-question-content, .paper-print-answer-content) ol.list-decimal.pl-4';
+        // The generated exam-zh PDF uses these actual labels for enumerate.
+        const defaults = ['（\\arabic*）', '（\\alph*）', '（\\roman*）', '\\Alph*.'];
+        const labelPattern = /^([^{}\\]*)\\(arabic|alph|Alph|roman|Roman)\*([^{}\\]*)$/;
+        const lists = sheet.querySelectorAll(selector);
+        lists.forEach(list => {
+            let depth = 0;
+            for (let parent = list.parentElement.closest(selector); parent; parent = parent.parentElement.closest(selector)) {
+                depth++;
+            }
+            const defaultLabel = defaults[Math.min(depth, defaults.length - 1)];
+            const [, prefix, format, suffix] = labelPattern.exec(list.dataset.enumerateLabel || '')
+                || labelPattern.exec(defaultLabel);
+            list.classList.add('paper-subquestion-list');
+            list.setAttribute('role', 'list');
+            const start = Number(list.dataset.enumerateStart ?? 1);
+            let number = (Number.isSafeInteger(start) && start >= 0 ? start : 1) - 1;
+            for (const item of list.children) {
+                if (item.localName !== 'li' || item.classList.contains('list-none')) continue;
+                const label = document.createElement('span');
+                label.className = 'paper-subquestion-number';
+                label.textContent = prefix + paperSubquestionCounter(++number, format) + suffix;
+                item.classList.add('paper-subquestion');
+                if (item.firstChild?.nodeType === Node.TEXT_NODE) {
+                    item.firstChild.data = item.firstChild.data.trimStart();
+                }
+                item.prepend(label);
+            }
+        });
+    }
 
     function renderA4Header(meta, totalCount, totalScore, totalPages) {
         const isExamType = (meta.paper_type === 'exam' || meta.paper_type === 'exam_19');
@@ -2404,15 +2561,15 @@
                     onblur="saveMetaToStorage()"
                     title="点击直接在试卷上修改主标题"
                     placeholder="+ 点击在此直接添加主标题"
-                    class="canvas-meta-title text-2xl font-bold tracking-normal text-slate-900 font-serif mb-1.5 outline-none hover:bg-amber-50/60 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-3 py-0.5 transition-all cursor-text inline-block min-w-[200px]"
+                    class="canvas-meta-title font-bold tracking-normal text-slate-900 font-serif outline-none hover:bg-amber-50/60 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-3 transition-all cursor-text inline-block min-w-[200px]"
                     spellcheck="false">${(meta.title && meta.title.trim()) ? escapeHtml(meta.title) : ''}</h1>
-                <div class="text-xl font-bold text-slate-900 font-serif my-2 select-none">数 学</div>
+                <div class="paper-subject text-slate-900 font-serif select-none">数 学</div>
                 <div contenteditable="true"
                      oninput="updatePaperMeta('subtitle', this.innerText)"
                      onblur="saveMetaToStorage()"
                      title="点击直接在试卷上修改副标题/备注"
                      placeholder="+ 点击在此直接添加副标题 / 备注"
-                     class="canvas-meta-subtitle text-sm font-bold font-serif text-slate-900 my-1.5 outline-none hover:bg-amber-50/60 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-3 py-0.5 transition-all cursor-text min-w-[140px] inline-block"
+                     class="canvas-meta-subtitle font-serif text-slate-900 outline-none hover:bg-amber-50/60 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-3 transition-all cursor-text min-w-[140px] inline-block"
                      spellcheck="false">${(meta.subtitle && meta.subtitle.trim()) ? escapeHtml(meta.subtitle) : ''}</div>
             </div>
 
@@ -2455,6 +2612,8 @@
         let currentHeight = 0;
         const minimumHeight = block => block.spaceHeight > 0
             ? block.height - block.spaceHeight + (block.minimumFirstSpaceHeight || 0) : block.height;
+        const leadingBefore = (block, previous) => !previous || previous.afterTextSolutionSpace
+            ? block.topLeading || 0 : 0;
         const finishPage = () => {
             pages.push(currentPage);
             currentPage = [];
@@ -2464,13 +2623,16 @@
         blocks.forEach((block, index) => {
             let pageLimit = pages.length === 0 ? firstPageLimit : laterPageLimit;
             const nextBlock = blocks[index + 1];
+            const previous = currentPage[currentPage.length - 1];
+            const minimumAdvance = minimumHeight(block) - leadingBefore(block, previous);
+            const minimumAtPageEnd = minimumAdvance - (block.bottomLeading || 0);
             const keepWithNextHeight = (
                 block.type === 'section_title'
                 && nextBlock
                 && nextBlock.type === 'question'
                 && nextBlock.qType === block.qType
-            ) ? block.height + minimumHeight(nextBlock) : minimumHeight(block);
-            const wouldOverflow = currentHeight + minimumHeight(block) > pageLimit;
+            ) ? minimumAdvance + minimumHeight(nextBlock) - (nextBlock.bottomLeading || 0) : minimumAtPageEnd;
+            const wouldOverflow = currentHeight + minimumAtPageEnd > pageLimit;
             const wouldOrphanHeading = currentHeight + keepWithNextHeight > pageLimit;
             const headingPairFitsLaterPage = (
                 block.type === 'section_title'
@@ -2496,27 +2658,31 @@
                 pageLimit = laterPageLimit;
             }
 
+            const trimTop = leadingBefore(block, currentPage[currentPage.length - 1]);
             if (block.spaceHeight > 0) {
-                const bodyHeight = block.height - block.spaceHeight;
-                const firstSpace = Math.min(block.spaceHeight, Math.max(
-                    block.minimumFirstSpaceHeight || 0, pageLimit - currentHeight - bodyHeight));
-                const first = {...block, allocatedSpaceHeight: firstSpace, height: bodyHeight + firstSpace};
+                const bodyHeight = block.height - block.spaceHeight - trimTop;
+                const fittingSpace = available => block.lineHeight
+                    ? Math.floor((available + 0.001) / block.lineHeight) * block.lineHeight
+                    : available;
+                const firstSpace = Math.min(block.spaceHeight, fittingSpace(Math.max(
+                    block.minimumFirstSpaceHeight || 0, pageLimit - currentHeight - bodyHeight)));
+                const first = {...block, trimTop, allocatedSpaceHeight: firstSpace, height: bodyHeight + firstSpace};
                 currentPage.push(first);
                 currentHeight += first.height;
                 let remaining = block.spaceHeight - firstSpace;
                 while (remaining > 0.1) {
                     finishPage();
-                    const height = Math.min(remaining, laterPageLimit);
+                    const height = Math.min(remaining, fittingSpace(laterPageLimit));
                     if (height <= 0) break;
                     currentPage.push({type: 'solution_space_continuation', qType: block.qType,
-                        questionId: block.questionId, height});
+                        questionId: block.questionId, afterTextSolutionSpace: block.afterTextSolutionSpace, height});
                     currentHeight = height;
                     remaining -= height;
                 }
                 return;
             }
-            currentPage.push(block);
-            currentHeight += block.height;
+            currentPage.push(trimTop ? {...block, trimTop, height: block.height - trimTop} : block);
+            currentHeight += block.height - trimTop;
         });
 
         if (currentPage.length > 0) pages.push(currentPage);
@@ -2524,11 +2690,12 @@
     }
     window.paginatePaperBlocksByHeight = paginatePaperBlocksByHeight;
 
-    function getPaperBlockOuterHeight(element) {
+    function getPaperBlockOuterHeight(element, roundUp = true) {
         const style = window.getComputedStyle(element);
         const marginTop = parseFloat(style.marginTop) || 0;
         const marginBottom = parseFloat(style.marginBottom) || 0;
-        return Math.ceil(element.getBoundingClientRect().height / getPaperLayoutScale(element) + marginTop + marginBottom - 0.000001);
+        const height = element.getBoundingClientRect().height / getPaperLayoutScale(element) + marginTop + marginBottom;
+        return roundUp ? Math.ceil(height - 0.000001) : height;
     }
 
     function getPaperLayoutScale(element) {
@@ -2543,8 +2710,8 @@
         const style = window.getComputedStyle(sheet);
         const available = sheet.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
         if (available <= 0) return;
-        // CSS zoom scales the page's visual box and scroll extent together while
-        // keeping all line wrapping in fixed 794px layout coordinates.
+        // Scale the page after layout, so rounding at mobile zoom cannot change
+        // line wrapping, image dimensions, or pagination.
         const zoom = Math.min(1, available / A4_PAGE.width);
         if (Math.abs(Number(sheet.dataset.paperPreviewZoom || 0) - zoom) < 0.0001) return;
         sheet.dataset.paperPreviewZoom = String(zoom);
@@ -2558,15 +2725,23 @@
             ${pageIndex === 0 ? `<div class="paper-page-header">${renderA4Header(meta, totalCount, totalScore, totalPages)}</div>` : ''}
             <div class="paper-page-content space-y-1.5 text-[13px]"></div>
             <div class="paper-page-footer absolute bottom-5 left-0 right-0 text-center text-xs font-serif text-slate-700 tracking-wider">
-                数学 &nbsp; 第 ${pageIndex + 1} 页 (共 ${totalPages} 页)
+                数学试题第 ${pageIndex + 1} 页（共 ${totalPages} 页）
             </div>
         `;
         updateMeasuredA4Page(page, pageIndex, totalPages, pageLimit, blocks);
         return page;
     }
 
+    function wrapPaperPreviewPage(page) {
+        const frame = document.createElement('div');
+        frame.className = 'paper-preview-page';
+        frame.appendChild(page);
+        return frame;
+    }
+
     function updateMeasuredA4Page(page, pageIndex, totalPages, pageLimit, blocks) {
-        const isExpanded = blocks.reduce((height, block) => height + block.height, 0) > pageLimit;
+        const closingLeading = blocks[blocks.length - 1]?.bottomLeading || 0;
+        const isExpanded = blocks.reduce((height, block) => height + block.height, 0) - closingLeading > pageLimit;
         page.classList.toggle('a4-paper-sheet--expanded', isExpanded);
         page.dataset.paperPageIndex = String(pageIndex);
         page.dataset.paperPageExpanded = isExpanded ? 'true' : 'false';
@@ -2580,7 +2755,7 @@
         } else if (!isExpanded && notice) {
             notice.remove();
         }
-        page.querySelector('.paper-page-footer').textContent = `数学　 第 ${pageIndex + 1} 页 (共 ${totalPages} 页)`;
+        page.querySelector('.paper-page-footer').textContent = `数学试题第 ${pageIndex + 1} 页（共 ${totalPages} 页）`;
     }
 
     function getA4PageHeightLimits(firstPage, firstContent, firstFooter) {
@@ -2608,8 +2783,145 @@
         };
     }
 
+    function getPaperTextLeading(element) {
+        if (!element?.matches('.paper-stem-paragraph, .paper-written-heading')) return null;
+        const range = document.createRange();
+        let top = Infinity;
+        let bottom = -Infinity;
+        const include = rect => {
+            if (rect.width > 0 && rect.height > 0) {
+                top = Math.min(top, rect.top);
+                bottom = Math.max(bottom, rect.bottom);
+            }
+        };
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const text = walker.currentNode;
+            if (!text.data.trim() || text.parentElement.closest('.katex')) continue;
+            range.selectNodeContents(text);
+            include(range.getBoundingClientRect());
+        }
+        element.querySelectorAll('.katex-html > .base, img').forEach(node => include(node.getBoundingClientRect()));
+        if (top === Infinity) return null;
+        const box = element.getBoundingClientRect();
+        const scale = getPaperLayoutScale(element);
+        const style = getComputedStyle(element);
+        // Retain deliberate empty lines and trim only unused interline leading.
+        const limit = Math.max(0, (parseFloat(style.lineHeight) - parseFloat(style.fontSize)) / 2) || 0;
+        return {
+            top: Math.min(limit, Math.max(0, (top - box.top) / scale)),
+            bottom: Math.min(limit, Math.max(0, (box.bottom - bottom) / scale))
+        };
+    }
+
+    function measurePaperBlock(node, roundHeight = true) {
+        const body = node.querySelector('.paper-question-content');
+        const zone = node.querySelector('[data-solution-space-total-px]');
+        const spaceHeight = zone ? Number(zone.dataset.solutionSpaceTotalPx) || 0 : 0;
+        const figure = zone && zone.querySelector('[data-solution-space-figure]');
+        let first = node.querySelector('.paper-written-heading') || body?.firstElementChild;
+        let last = zone ? zone.previousElementSibling : body?.lastElementChild;
+        if (first?.matches('.paper-stem-fragment')) first = first.firstElementChild;
+        if (last?.matches('.paper-stem-fragment')) last = last.lastElementChild;
+        const topLeading = getPaperTextLeading(first);
+        const bottomLeading = first === last ? topLeading : getPaperTextLeading(last);
+        const firstFigure = body?.querySelector(':scope > .paper-stacked-figure');
+        if (firstFigure) {
+            let preceding = firstFigure.previousElementSibling;
+            if (preceding?.matches('.paper-stem-fragment')) preceding = preceding.lastElementChild;
+            const leading = preceding === first ? topLeading : getPaperTextLeading(preceding);
+            firstFigure.style.marginTop = leading ? `-${leading.bottom}px` : '';
+        }
+        const afterTextSolutionSpace = spaceHeight > 0 && !figure && Boolean(bottomLeading);
+        if (zone && spaceHeight > 0) {
+            zone.style.height = `${spaceHeight}px`;
+            zone.style.minHeight = '0px';
+            // The blank represents a physical height. Remove editor margins
+            // and unused leading where plain text meets that height.
+            zone.style.marginTop = afterTextSolutionSpace ? `-${bottomLeading.bottom}px` : '';
+            zone.style.marginBottom = afterTextSolutionSpace ? '0px' : '';
+        }
+        const minimumFirstSpaceHeight = figure
+            ? Math.ceil((figure.getBoundingClientRect().bottom - zone.getBoundingClientRect().top) / getPaperLayoutScale(zone) + 2) : 0;
+        const figureTop = first?.matches('.paper-stacked-figure') ? parseFloat(getComputedStyle(first).paddingTop) || 0 : 0;
+        return {node, zone, type: node.dataset.paperBlockType || 'question',
+            qType: node.dataset.paperBlockQtype || '', height: getPaperBlockOuterHeight(node, roundHeight),
+            questionId: zone ? zone.dataset.solutionSpaceZoneQid : '',
+                spaceHeight, minimumFirstSpaceHeight, lineHeight: zone ? Number(zone.dataset.solutionLinePx) || 0 : 0,
+                topLeading: topLeading?.top || figureTop, bottomLeading: spaceHeight ? 0 : bottomLeading?.bottom || 0,
+                afterTextSolutionSpace};
+    }
+
+    const paperQuestionSplits = new WeakMap();
+
+    function splitLongPaperQuestion(block, pageLimit, restoreSplits) {
+        if (block.type !== 'question'
+                || block.height - block.spaceHeight + block.minimumFirstSpaceHeight <= pageLimit) return [block];
+
+        const { node, zone } = block;
+        const body = node.querySelector('.paper-question-content');
+        const stem = body?.querySelector(':scope > .paper-stem-fragment');
+        const figures = stem ? [...body.querySelectorAll(':scope > .paper-stacked-figure')] : [];
+        if (figures.length < 2 || body.children.length !== 1 + figures.length + Number(Boolean(zone))) return [block];
+
+        const stemParts = [...stem.children];
+        const lastPart = stemParts[stemParts.length - 1];
+        const groups = stemParts.map(part => [part]);
+        const lastDisplay = lastPart?.querySelector(':scope > .katex-display');
+        // If the last stem block and the first figure fit a complete page,
+        // treat them as a single part. Each later figure remains independent.
+        if (lastPart && getPaperBlockOuterHeight(lastDisplay || lastPart) + getPaperBlockOuterHeight(figures[0]) <= pageLimit) {
+            groups[groups.length - 1].push(figures.shift());
+        }
+        figures.forEach(figure => groups.push([figure]));
+
+        const stemChildren = [...stem.childNodes];
+        const bodyChildren = [...body.childNodes];
+        const card = node.querySelector('.paper-q-item');
+        const written = body.parentElement.classList.contains('paper-written-question');
+        const [first, ...later] = groups;
+        card.classList.add('paper-q-item--continued');
+        stem.replaceChildren(...(stemParts.length ? [first[0]] : []));
+        body.replaceChildren(stem, ...first.slice(stemParts.length ? 1 : 0));
+        const fragment = document.createDocumentFragment();
+        const continuations = later.map((parts, index) => {
+            const isLast = index === later.length - 1;
+            const continuation = document.createElement('div');
+            continuation.className = 'paper-page-block flow-root paper-question-continuation';
+            continuation.classList.toggle('paper-written-question', written);
+            continuation.classList.toggle('paper-question-continuation--end', isLast);
+            continuation.dataset.paperBlockType = 'question_continuation';
+            continuation.dataset.paperBlockQtype = block.qType;
+            continuation.dataset.paperContinuationQid = card.dataset.qid;
+            const content = document.createElement('div');
+            content.className = 'paper-question-content flow-root';
+            content.append(...parts);
+            if (isLast && zone) content.append(zone);
+            continuation.append(content);
+            fragment.append(continuation);
+            return continuation;
+        });
+        node.after(fragment);
+
+        const restore = () => {
+            stem.replaceChildren();
+            stemChildren.forEach(child => stem.append(child));
+            body.replaceChildren(...bodyChildren);
+            card.classList.remove('paper-q-item--continued');
+            continuations.forEach(continuation => continuation.remove());
+        };
+        const split = [node, ...continuations].map(part => measurePaperBlock(part, false));
+        if (split.some(part => part.height - part.spaceHeight > pageLimit)) {
+            restore();
+            return [block];
+        }
+        restoreSplits.push(restore);
+        return split;
+    }
+
     function rebalanceA4PaperPages(sheet, meta, totalCount, totalScore) {
         if (!sheet || !sheet.querySelectorAll) return;
+        paperQuestionSplits.get(sheet)?.forEach(restore => restore());
         sheet.querySelectorAll('.paper-solution-continuation').forEach(node => node.remove());
         const blockNodes = Array.from(sheet.querySelectorAll('.paper-page-block'));
         const firstPage = sheet.querySelector('.a4-paper-sheet');
@@ -2618,26 +2930,16 @@
         if (!blockNodes.length || !firstPage || !firstContent || !firstFooter) return;
 
         const { firstPageLimit, laterPageLimit } = getA4PageHeightLimits(firstPage, firstContent, firstFooter);
-        const measuredBlocks = blockNodes.map(node => {
-            const zone = node.querySelector('[data-solution-space-total-px]');
-            const spaceHeight = zone ? Number(zone.dataset.solutionSpaceTotalPx) || 0 : 0;
-            if (zone && spaceHeight > 0) {
-                zone.style.height = `${spaceHeight}px`;
-                zone.style.minHeight = '0px';
-            }
-            const figure = zone && zone.querySelector('[data-solution-space-figure]');
-            const minimumFirstSpaceHeight = figure
-                ? Math.ceil((figure.getBoundingClientRect().bottom - zone.getBoundingClientRect().top) / getPaperLayoutScale(zone) + 2) : 0;
-            return {node, zone, type: node.dataset.paperBlockType || 'question',
-                qType: node.dataset.paperBlockQtype || '', height: getPaperBlockOuterHeight(node),
-                questionId: zone ? zone.dataset.solutionSpaceZoneQid : '',
-                spaceHeight, minimumFirstSpaceHeight};
-        });
+        const restoreSplits = [];
+        blockNodes.forEach(node => { node.style.marginTop = ''; });
+        const measuredBlocks = blockNodes.flatMap(node =>
+            splitLongPaperQuestion(measurePaperBlock(node), laterPageLimit, restoreSplits));
+        paperQuestionSplits.set(sheet, restoreSplits);
         const pages = paginatePaperBlocksByHeight(measuredBlocks, firstPageLimit, laterPageLimit);
         if (!pages.length) return;
 
         const savedScrollTop = sheet.scrollTop;
-        const oldPages = Array.from(sheet.querySelectorAll(':scope > .a4-paper-sheet'));
+        const oldPages = Array.from(sheet.querySelectorAll('.paper-preview-page > .a4-paper-sheet'));
         const existingHeader = firstPage.querySelector('.paper-page-header');
         const newPages = [];
         pages.forEach((blocks, pageIndex) => {
@@ -2649,7 +2951,7 @@
                 updateMeasuredA4Page(page, pageIndex, pages.length, pageLimit, blocks);
             } else {
                 page = createMeasuredA4Page(meta, totalCount, totalScore, pageIndex, pages.length, pageLimit, blocks);
-                sheet.appendChild(page);
+                sheet.appendChild(wrapPaperPreviewPage(page));
             }
             newPages.push(page);
         });
@@ -2675,15 +2977,42 @@
                 } else if (block.zone && block.allocatedSpaceHeight !== undefined) {
                     block.zone.style.height = `${block.allocatedSpaceHeight}px`;
                 }
-                block.node.classList.toggle('paper-page-block--oversize', block.height > pageLimit);
+                block.node.style.marginTop = block.trimTop ? `-${block.trimTop}px` : '';
+                block.node.classList.toggle('paper-page-block--oversize', block.height - (block.bottomLeading || 0) > pageLimit);
                 if (block.node !== nextNode) content.insertBefore(block.node, nextNode);
                 nextNode = block.node.nextElementSibling;
             });
         });
-        oldPages.slice(pages.length).forEach(page => page.remove());
+        newPages.forEach(page => {
+            const frame = page.parentElement;
+            if (page.dataset.paperPageExpanded === 'true') {
+                frame.style.setProperty('--paper-page-height', `${page.offsetHeight}px`);
+            } else {
+                frame.style.removeProperty('--paper-page-height');
+            }
+        });
+        oldPages.slice(pages.length).forEach(page => page.parentElement.remove());
         sheet.scrollTop = savedScrollTop;
     }
     window.rebalanceA4PaperPages = rebalanceA4PaperPages;
+
+    function getNumberedPaperSections(cart, meta, getQuestion) {
+        const grouped = new Map();
+        for (const item of cart) {
+            const question = getQuestion(item);
+            if (!question?.content?.trim()) continue;
+            const type = question.question_type || 'single_choice';
+            if (!grouped.has(type)) grouped.set(type, []);
+            grouped.get(type).push(item);
+        }
+        const typeOrder = getPaperTypeOrder([...grouped.keys()], meta.paper_type, meta.section_order);
+        const examStarts = new Map([['single_choice', 1], ['multi_choice', 9], ['fill_in_blank', 12], ['detailed_answer', 15]]);
+        let number = 1;
+        return typeOrder.filter(type => grouped.has(type)).map(type => {
+            if (meta.paper_type === 'exam_19') number = examStarts.get(type);
+            return {type, items: grouped.get(type).map(item => ({...item, questionNumber: number++}))};
+        });
+    }
 
     function generateA4PaperPagesHtml(cart, meta, totalCount, totalScore) {
         if (cart.length === 0) {
@@ -2691,48 +3020,18 @@
                 <div class="a4-paper-sheet w-full max-w-[794px] h-[1123px] bg-white text-slate-900 px-10 py-12 shadow-2xl rounded-sm border border-slate-300 font-serif leading-relaxed relative overflow-hidden select-none">
                     ${renderA4Header(meta, totalCount, totalScore, 1)}
                     <div class="text-center py-24 text-slate-400 font-sans text-xs">暂无试题数据，请在左侧点击“加入试卷”添加题目</div>
-                    <div class="absolute bottom-5 left-0 right-0 text-center text-xs font-serif text-slate-700 tracking-wider">数学 &nbsp; 第 1 页 (共 1 页)</div>
+                    <div class="paper-page-footer absolute left-0 right-0 text-center text-xs font-serif text-slate-700">数学试题第 1 页（共 1 页）</div>
                 </div>
             `;
         }
 
-        const validCart = cart.filter(item => {
-            const q = window.PaperStore.questionsMap[item.id];
-            return q && q.content && q.content.trim().length > 0;
-        });
-
-        const cartItemsWithIndex = validCart.map((item, idx) => ({ ...item, cartIndex: idx }));
-
-        const grouped = Object.create(null);
-
-        cartItemsWithIndex.forEach(item => {
-            const q = window.PaperStore.questionsMap[item.id];
-            if (!q) return;
-            const qType = q.question_type || 'single_choice';
-            if (!grouped[qType]) grouped[qType] = [];
-            grouped[qType].push(item);
-        });
-
-        const presentTypes = cartItemsWithIndex.map(item => window.PaperStore.questionsMap[item.id].question_type || 'single_choice');
-        const typeOrder = getPaperTypeOrder(presentTypes, meta.paper_type, meta.section_order).filter(type => grouped[type] && grouped[type].length);
+        const sections = getNumberedPaperSections(cart, meta, item => window.PaperStore.questionsMap[item.id]);
         const blocks = [];
         const secNums = ['一', '二', '三', '四', '五'];
         let secIdx = 0;
         const isExam19 = (meta.paper_type === 'exam_19');
-        let globalQIndex = 1;
 
-        typeOrder.forEach((qType, sectionIndex) => {
-            const items = grouped[qType];
-            if (!items || items.length === 0) return;
-
-            // For exam_19: set fixed starting question number according to Gaokao rules
-            if (isExam19) {
-                if (qType === 'single_choice') globalQIndex = 1;
-                else if (qType === 'multi_choice') globalQIndex = 9;
-                else if (qType === 'fill_in_blank') globalQIndex = 12;
-                else if (qType === 'detailed_answer') globalQIndex = 15;
-            }
-
+        sections.forEach(({type: qType, items}, sectionIndex) => {
             const secNum = secNums[secIdx] || (secIdx + 1);
             secIdx++;
 
@@ -2740,8 +3039,8 @@
             const typeLabel = escapeHtml(getQuestionTypeCn(qType));
             const safeType = escapeHtml(qType);
             const count = items.length;
-            const secScore = items.reduce((s, it) => s + (parseInt(it.score, 10) || 5), 0);
-            const unitScore = items[0] ? (parseInt(items[0].score, 10) || 5) : 5;
+            const secScore = items.reduce((sum, item) => sum + normalizePaperScore(item.score), 0);
+            const unitScore = normalizePaperScore(items[0]?.score);
 
             let secHeaderText = '';
             if (meta.paper_type === 'quiz') {
@@ -2771,12 +3070,12 @@
                 qType: qType,
                 html: `
                     <div class="paper-sec-block mb-3 flex items-start gap-3" data-qtype="${safeType}">
-                        <h3 class="flex-1 min-w-0 font-bold text-[13.5px] font-serif mt-2 mb-2 text-slate-900 leading-snug">${secHeaderText}</h3>
+                        <h3 class="flex-1 min-w-0 font-bold font-serif mt-2 mb-2 text-slate-900">${secHeaderText}</h3>
                         ${isExam19 ? '' : `
                         <div class="paper-section-controls flex shrink-0 gap-1 print:hidden" aria-label="${typeLabel}大题排序">
                             <button type="button" data-section-move="up" onclick="window.movePaperSection(this.closest('[data-qtype]').dataset.qtype, 'up')" ${sectionIndex === 0 ? 'disabled' : ''}
                                 class="min-h-[44px] min-w-[44px] px-2 rounded-lg text-xs font-sans text-slate-600 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-default" aria-label="上移${typeLabel}大题" title="上移整个大题">↑ 上移</button>
-                            <button type="button" data-section-move="down" onclick="window.movePaperSection(this.closest('[data-qtype]').dataset.qtype, 'down')" ${sectionIndex === typeOrder.length - 1 ? 'disabled' : ''}
+                            <button type="button" data-section-move="down" onclick="window.movePaperSection(this.closest('[data-qtype]').dataset.qtype, 'down')" ${sectionIndex === sections.length - 1 ? 'disabled' : ''}
                                 class="min-h-[44px] min-w-[44px] px-2 rounded-lg text-xs font-sans text-slate-600 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-default" aria-label="下移${typeLabel}大题" title="下移整个大题">↓ 下移</button>
                         </div>`}
                     </div>
@@ -2784,22 +3083,27 @@
             });
 
             items.forEach((item, subIdx) => {
+                const globalQIndex = item.questionNumber;
                 const q = window.PaperStore.questionsMap[item.id];
-                let rawContent = q ? q.content : '';
+                const rawContent = q?.content ?? '';
                 const figAlign = getQuestionFigAlign(q);
                 const figSize = getQuestionFigSize(q);
                 const figureMetrics = getDetachedFigureMetrics(rawContent, figAlign, figSize);
                 const renderedFigAlign = figureMetrics.effectiveAlign;
 
                 let solSpaceCm = 0;
+                const solutionLines = getPaperSolutionLines(item);
                 let isSolSpaceEmbedded = false;
 
                 if (writtenType) {
                     const defaultFallback = meta.paper_type === 'exam_19' ? '0.0' : '7.0';
                     const defaultSpace = parseFloat(meta.solution_space_default !== undefined ? meta.solution_space_default : defaultFallback);
-                    solSpaceCm = normalizePaperSolutionSpace(item.solution_space !== undefined ? item.solution_space : defaultSpace);
+                    solSpaceCm = solutionLines === null
+                        ? normalizePaperSolutionSpace(item.solution_space ?? defaultSpace)
+                        : solutionLines * PAPER_SOLUTION_LINES.px * 2.54 / 96;
 
-                    if (solSpaceCm > 0 && ['bottom_left', 'center', 'bottom_right'].includes(renderedFigAlign)) {
+                    if (solutionLines === null && solSpaceCm > 0 && figureMetrics.count === 1
+                            && ['bottom_left', 'center', 'bottom_right'].includes(renderedFigAlign)) {
                         isSolSpaceEmbedded = true;
                     }
                 }
@@ -2808,7 +3112,7 @@
                 const choiceContentParts = isChoiceQuestion
                     ? splitChoiceContentForPaperPreview(rawContent)
                     : { stemRaw: rawContent, choicesRaw: '' };
-                let contentRes = q ? formatQuestionContentHtml(choiceContentParts.stemRaw, q.id, figAlign, isSolSpaceEmbedded, true, figSize, q.image_layouts || {}) : '';
+                const contentRes = q ? formatQuestionContentHtml(choiceContentParts.stemRaw, q.id, figAlign, isSolSpaceEmbedded, true, figSize, q.image_layouts || {}, true) : '';
                 const separatedChoicesHtml = q && choiceContentParts.choicesRaw
                     ? formatQuestionContentHtml(choiceContentParts.choicesRaw, q.id, figAlign, false, false, figSize, q.image_layouts || {})
                     : '';
@@ -2841,7 +3145,7 @@
 
                     stemLine = `
                         <div class="paper-choice-stem-row flex justify-between items-baseline mb-1">
-                            <div class="flex-1">${stemContent}</div>
+                            <div class="paper-choice-stem-text flex-1 min-w-0">${stemContent}</div>
                             <div class="shrink-0 ml-4 font-serif text-slate-900 font-normal select-none">（ &nbsp; ）</div>
                         </div>
                         <div class="paper-choice-options-row">${choicesGrid}</div>
@@ -2852,7 +3156,8 @@
 
                 let solutionBlankHtml = '';
                 if (writtenType) {
-                    const spacePx = Math.round(solSpaceCm * 96 / 2.54);
+                    const lineHeight = solutionLines === null ? 0 : PAPER_SOLUTION_LINES.px;
+                    const spacePx = lineHeight ? solutionLines * lineHeight : Math.round(solSpaceCm * 96 / 2.54);
                     const isZero = solSpaceCm <= 0;
 
                     let embeddedImgContainer = '';
@@ -2875,7 +3180,8 @@
                         : (isZero ? 'min-height: 20px;' : `height: ${spacePx}px;`);
 
                     solutionBlankHtml = `
-                        <div class="solution-space-zone group/blank relative mt-2 mb-1 ${isZero ? 'py-1 border-b border-dashed border-slate-200 hover:border-sky-300' : 'rounded-lg border border-dashed border-sky-300/80 bg-sky-50/20'} transition-all" data-solution-space-zone-qid="${q ? q.id : 0}" data-solution-space-total-px="${isZero ? 0 : Math.max(spacePx, isSolSpaceEmbedded && embeddedImgHtml ? embeddedFigureHeight : 0)}" data-solution-space-cm="${solSpaceCm}" style="${minHeightStyle}">
+                        <div class="solution-space-zone group/blank relative mt-2 mb-1 ${isZero ? 'py-1 border-b border-dashed border-slate-200 hover:border-sky-300' : 'rounded-lg border border-dashed border-sky-300/80 bg-sky-50/20'} transition-all" data-solution-space-zone-qid="${q.id}" data-solution-space-total-px="${Math.max(spacePx, isSolSpaceEmbedded && embeddedImgHtml ? embeddedFigureHeight : 0)}" data-solution-space-cm="${solSpaceCm}" data-solution-line-px="${lineHeight}" style="${minHeightStyle}"
+                            onclick="if (!event.target.closest('button,input,a,[data-solution-space-figure]')) window.focusPaperSolutionLines(${q.id})">
                             ${embeddedImgContainer}
                             <!-- Anchor controls to the zone's top edge. They stay out
                                  of document flow, so preview pagination remains stable. -->
@@ -2897,15 +3203,20 @@
                             </div>
                             <div class="absolute inset-0 flex items-center justify-center pointer-events-none ${isZero ? 'opacity-0 group-hover/blank:opacity-70' : 'opacity-40 group-hover/blank:opacity-80'} transition-opacity">
                                 <span class="text-[10px] font-sans text-sky-700 font-medium tracking-wider select-none">
-                                    <i class="fa-solid fa-pen-ruler mr-1"></i> ${typeLabel}留白区域 (${solSpaceCm.toFixed(1)} cm)
+                                    <i class="fa-solid fa-pen-ruler mr-1"></i> ${solutionLines === null
+                                        ? `${typeLabel}留白区域 (${solSpaceCm.toFixed(1)} cm)`
+                                        : `留白 ${solutionLines} 行`}
                                 </span>
                             </div>
                         </div>
                     `;
                 }
 
+                const numberHtml = `<span class="paper-question-number text-slate-900">${globalQIndex}.</span>`;
+                const pointsHtml = Number(item.score) > 0
+                    ? `<span class="paper-written-points">（${Number(item.score)}&nbsp;分）</span>` : '';
                 const itemHtml = `
-                    <div class="paper-q-item group relative text-[13px] leading-normal font-serif p-2 rounded-xl border border-transparent hover:border-brand-200 hover:bg-brand-50/30 transition-all duration-200 cursor-grab active:cursor-grabbing mb-2"
+                    <div class="paper-q-item group relative text-[13px] leading-normal font-serif p-2 rounded-xl border border-transparent hover:border-brand-200 hover:bg-brand-50/30 transition-colors duration-200 cursor-grab active:cursor-grabbing mb-2"
                         draggable="true"
                         data-qid="${q ? q.id : ''}"
                         data-qtype="${safeType}"
@@ -2918,7 +3229,11 @@
                         ondrop="onPaperCanvasDrop(event)">
 
                         <!-- Hover Action Bar: Drag Handle & Quick Move/Remove Buttons -->
-                        <div class="paper-canvas-toolbar absolute right-2 top-2 opacity-0 group-hover:opacity-100 transition-opacity flex items-center space-x-1.5 px-2.5 py-1 rounded-lg text-[10px] font-sans select-none z-10">
+                        <div class="paper-canvas-toolbar absolute right-2 top-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center space-x-1.5 px-2.5 py-1 rounded-lg text-[10px] font-sans select-none z-10">
+                            ${writtenType ? `<button type="button" data-paper-solution-lines="${q.id}"
+                                class="toolbar-btn px-1 py-0.5" title="回车增加一行，退格减少一行"
+                                aria-keyshortcuts="Enter Backspace" onkeydown="window.editPaperSolutionLines(event, ${q.id})"
+                                onclick="this.focus({preventScroll: true})">${solutionLines === null ? '留白行数' : `留白 ${solutionLines} 行`}</button>` : ''}
                             <span class="toolbar-label font-medium mr-0.5"><i class="fa-solid fa-grip-vertical"></i> 按住拖拽排序</span>
                             <button onclick="event.stopPropagation(); window.movePaperQuestionWithinType(this.closest('[data-qtype]').dataset.qtype, ${subIdx}, 'up')" ${subIdx === 0 ? 'disabled' : ''} class="toolbar-btn p-0.5 disabled:opacity-30" title="上移">
                                 <i class="fa-solid fa-chevron-up"></i>
@@ -2931,10 +3246,9 @@
                             </button>
                         </div>
 
-                        <div class="flex items-baseline">
-                            <span class="font-bold mr-1 text-slate-900 shrink-0">${globalQIndex}.</span>
-                            <div class="inline flex-1">
-                                ${writtenType ? `<span class="paper-written-points block">（${Number(item.score) || 0}分）</span>` : ''}
+                        <div class="${writtenType ? 'paper-written-question' : 'flex items-baseline'}">
+                            ${writtenType ? `<div class="paper-written-heading flex items-baseline">${numberHtml}${pointsHtml}</div>` : numberHtml}
+                            <div class="paper-question-content min-w-0 flex-1">
                                 ${stemLine}
                                 ${solutionBlankHtml}
                             </div>
@@ -2948,7 +3262,6 @@
                     html: itemHtml
                 });
 
-                globalQIndex++;
             });
         });
 
@@ -2962,15 +3275,15 @@
         // layout finish, rebalanceA4PaperPages measures these DOM nodes and
         // replaces this provisional page with the real page set.
         return `
-            <div class="a4-paper-sheet w-full max-w-[794px] h-[1123px] bg-white text-slate-900 px-10 py-12 shadow-2xl rounded-sm border border-slate-300 font-serif leading-relaxed relative overflow-hidden select-none mb-8" data-paper-page-index="0">
+            <div class="paper-preview-page"><div class="a4-paper-sheet w-full max-w-[794px] h-[1123px] bg-white text-slate-900 px-10 py-12 shadow-2xl rounded-sm border border-slate-300 font-serif leading-relaxed relative overflow-hidden select-none mb-8" data-paper-page-index="0">
                 <div class="paper-page-header">${renderA4Header(meta, totalCount, totalScore, 1)}</div>
                 <div class="paper-page-content space-y-1.5 text-[13px]">
                     ${initialContent}
                 </div>
                 <div class="paper-page-footer absolute bottom-5 left-0 right-0 text-center text-xs font-serif text-slate-700 tracking-wider">
-                    数学 &nbsp; 第 1 页 (共 1 页)
+                    数学试题第 1 页（共 1 页）
                 </div>
-            </div>
+            </div></div>
         `;
     }
 
@@ -3209,6 +3522,41 @@
     };
 
     // Solution Space Handlers
+    const PAPER_SOLUTION_LINES = window.__paperSolutionLines || {px: 21.84, max: 51};
+
+    function getPaperSolutionLines(item) {
+        const lines = item.solution_space_lines;
+        return Number.isInteger(lines) && lines >= 0 && lines <= PAPER_SOLUTION_LINES.max ? lines : null;
+    }
+
+    window.focusPaperSolutionLines = function (qid) {
+        document.querySelector(`[data-paper-solution-lines="${qid}"]`)?.focus({preventScroll: true});
+    };
+
+    window.editPaperSolutionLines = function (event, qid) {
+        if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey
+            || !['Enter', 'Backspace'].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const item = window.PaperStore.cart.find(entry => entry.id === qid);
+        if (!item) return;
+        const meta = window.PaperStore.meta;
+        const previous = getPaperSolutionLines(item);
+        const previousCm = normalizePaperSolutionSpace(item.solution_space ?? meta.solution_space_default);
+        const lines = previous ?? Math.round(previousCm * 96 / 2.54 / PAPER_SOLUTION_LINES.px);
+        const delta = event.key === 'Enter' ? 1 : -1;
+        const updated = Math.max(0, Math.min(PAPER_SOLUTION_LINES.max, lines + delta));
+        if (updated === previous) return;
+        const selector = `[data-solution-space-controls-qid="${qid}"]`;
+        const anchorTop = document.querySelector(selector)?.getBoundingClientRect().top;
+        item.solution_space_lines = updated;
+        delete item.solution_space;
+        saveCartToStorage();
+        window.renderPaperCanvas();
+        window.focusPaperSolutionLines(qid);
+        restoreSolutionSpaceControlViewport(qid, anchorTop, null);
+    };
+
     function normalizePaperSolutionSpace(value, fallback = 0) {
         const numeric = Number(value);
         const safeFallback = Number.isFinite(Number(fallback)) ? Number(fallback) : 0;
@@ -3274,11 +3622,13 @@
             : null;
         const defaultSpace = normalizePaperSolutionSpace(window.PaperStore.meta.solution_space_default,
             window.PaperStore.meta.paper_type === 'exam_19' ? 0 : 7);
-        let currentSpace = parseFloat(item.solution_space !== undefined ? item.solution_space : defaultSpace);
+        const lines = getPaperSolutionLines(item);
+        let currentSpace = lines === null ? parseFloat(item.solution_space ?? defaultSpace) : lines * PAPER_SOLUTION_LINES.px * 2.54 / 96;
         if (isNaN(currentSpace)) currentSpace = 7.0;
         
         let newSpace = normalizePaperSolutionSpace(currentSpace + delta);
         item.solution_space = newSpace.toFixed(1);
+        delete item.solution_space_lines;
         saveCartToStorage();
         window.renderPaperCanvas();
         restoreSolutionSpaceControlViewport(qid, anchorTop, activeDelta);
@@ -3296,6 +3646,7 @@
         const previous = item.solution_space !== undefined ? item.solution_space
             : normalizePaperSolutionSpace(window.PaperStore.meta.solution_space_default, fallback);
         item.solution_space = normalizePaperSolutionSpace(value, Number(previous)).toFixed(1);
+        delete item.solution_space_lines;
         saveCartToStorage();
         window.renderPaperCanvas();
         restoreSolutionSpaceControlViewport(Number(qid), anchorTop, 'input');
@@ -3306,12 +3657,13 @@
         window.PaperStore.meta.solution_space_default = spaceVal;
         window.PaperStore.cart.forEach(item => {
             item.solution_space = spaceVal;
+            delete item.solution_space_lines;
         });
         saveMetaToStorage();
         saveCartToStorage();
         window.renderPaperCanvas();
         if (window.showToast) {
-            window.showToast(`解答题全局留白设为 ${spaceVal} cm（点击 PDF 预览可即时生效）`, 'success');
+            window.showToast(`解答题全局留白设为 ${spaceVal} cm`, 'success');
         }
     };
 
@@ -3328,11 +3680,12 @@
             const q = window.PaperStore.questionsMap[item.id];
             return {
                 id: item.id,
-                score: item.score,
+                score: normalizePaperScore(item.score),
                 order: idx + 1,
                 figure_align: getQuestionFigAlign(q),
                 figure_align_custom: Boolean(q.figure_align_custom || q.custom_figure_align),
                 figure_size: getQuestionFigSize(q),
+                solution_space_lines: item.solution_space_lines,
                 solution_space: item.solution_space !== undefined ? item.solution_space.toString() : defaultSpace
             };
         });
@@ -3407,6 +3760,143 @@
         const message = payload && payload.message || fallback;
         return id ? `${message}（预检：${id}，可在卷面上方回读）` : message;
     }
+
+    function renderPaperAnswerPrint(output, title) {
+        const { cart, meta, questionsMap } = window.PaperStore;
+        const sections = getNumberedPaperSections(cart, meta, item => questionsMap[item.id]);
+        if (!sections.length) return false;
+        output.innerHTML = `<header><h1>${escapeHtml(title)}</h1><p>答案与解析</p></header>`;
+        for (const { type, items } of sections) {
+            const section = document.createElement('section');
+            section.innerHTML = `<h2>${escapeHtml(getQuestionTypeCn(type))}</h2>`;
+            output.append(section);
+            for (const { id, questionNumber } of items) {
+                const entry = document.createElement('div');
+                entry.dataset.paperAnswerNumber = String(questionNumber);
+                entry.innerHTML = `<h3>第 ${questionNumber} 题</h3><div class="paper-print-answer-content"></div>`;
+                section.append(entry);
+                const content = entry.lastElementChild;
+                window.renderReadOnlyQuestionAnswer(content, questionsMap[id]);
+                renderPaperSubquestionNumbers(content);
+                if (!content.textContent.trim() && !content.querySelector('img')) {
+                    content.textContent = '暂无答案与解析。';
+                }
+            }
+        }
+        return true;
+    }
+
+    function collectPaperPrintPages(sheet, output, notify) {
+        const pages = Array.from(sheet.querySelectorAll('.paper-preview-page > .a4-paper-sheet'));
+        if (!pages.length) return false;
+        const expanded = pages.findIndex(page => page.dataset.paperPageExpanded === 'true');
+        if (expanded !== -1) {
+            notify(`第 ${expanded + 1} 页有超出 A4 高度的题目。可用「PDF 预览」重新分页。`);
+            return false;
+        }
+        const widePage = pages.findIndex(page => Array.from(
+            page.querySelectorAll('.paper-stem-paragraph, .katex-display, .choices-math-scroll, .overflow-x-auto')
+        ).some(block => block.clientWidth > 0 && block.scrollWidth > block.clientWidth + 1));
+        if (widePage !== -1) {
+            notify(`第 ${widePage + 1} 页有内容超出正文宽度，请先调整公式或表格宽度。`);
+            return false;
+        }
+        pages.forEach(page => {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'paper-print-page';
+            wrapper.appendChild(page.cloneNode(true));
+            output.appendChild(wrapper);
+        });
+        return true;
+    }
+
+    window.printPaperLayout = async function (mode = 'paper') {
+        const store = window.PaperStore;
+        if (!store.cart.length || store.activeWorkspace !== 'paper') return;
+        const printingAnswers = mode === 'answers';
+        const action = 'print';
+        const label = printingAnswers ? '打印答案' : '准备卷面 PDF';
+        if (!beginPaperAction(action, label)) return;
+        const cartSignature = getPaperCartSignature();
+        const notify = (message, level = 'warning') => window.showToast?.(message, level);
+        const output = document.createElement('main');
+        output.id = 'paperPrintOutput';
+        output.hidden = true;
+        const pageStyle = document.createElement('style');
+        let originalTitle;
+        let printRequested = false;
+        const cleanup = () => {
+            window.removeEventListener('afterprint', cleanup);
+            if (originalTitle !== undefined) {
+                document.documentElement.classList.remove('printing-paper');
+                document.title = originalTitle;
+            }
+            output.remove();
+            pageStyle.remove();
+            finishPaperAction(action);
+        };
+        const waitForLayout = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        try {
+            if (!await ensurePaperCartReady(label, cartSignature) || store.activeWorkspace !== 'paper') return;
+            const sheet = document.getElementById('a4PaperPreviewSheet');
+            if (!sheet) return;
+            const title = store.meta.title?.trim() || '试卷';
+            if (printingAnswers) {
+                output.className = 'paper-answer-print';
+                document.body.append(output);
+                if (!renderPaperAnswerPrint(output, title)) return;
+                await waitForLayout();
+            }
+            const images = Array.from((printingAnswers ? output : sheet).querySelectorAll('img'));
+            images.forEach(image => { image.loading = 'eager'; });
+            await Promise.all(images.map(image => image.decode().catch(() => {})));
+            await document.fonts?.ready;
+            if (!printingAnswers && sheet.isConnected && store.activeWorkspace === 'paper') {
+                window.scheduleActiveA4Repagination?.();
+                await waitForLayout();
+            }
+            if (store.activeWorkspace !== 'paper' || !isPaperCartSnapshotCurrent(cartSignature, label) || !sheet.isConnected) return;
+            const brokenImage = images.find(image => !image.naturalWidth);
+            if (brokenImage) {
+                const number = brokenImage.closest('[data-paper-answer-number]')?.dataset.paperAnswerNumber;
+                notify(number ? `第 ${number} 题的解析配图无法加载，请核对后再打印。`
+                    : '卷面有配图无法加载，请核对配图后再打印。', 'error');
+                return;
+            }
+            const currentTitle = store.meta.title?.trim() || '试卷';
+            if (printingAnswers) {
+                if (currentTitle !== title) {
+                    notify('试卷标题已变化，请重新打印答案。');
+                    return;
+                }
+                const pageHeight = A4_PAGE.height - 2 * A4_PAGE.margin - 1;
+                const oversized = Array.from(output.querySelectorAll('.paper-print-answer-content')).find(content =>
+                    content.scrollWidth > content.clientWidth + 1
+                    || Array.from(content.querySelectorAll('.katex-display, tr')).some(block => block.offsetHeight > pageHeight));
+                if (oversized) {
+                    const number = oversized.parentElement.dataset.paperAnswerNumber;
+                    notify(`第 ${number} 题的解析有公式或表格超出 A4 正文范围，请调整后再打印。`);
+                    return;
+                }
+            } else if (!collectPaperPrintPages(sheet, output, notify)) return;
+
+            pageStyle.media = 'print';
+            // WebKit and print drivers can ignore the margins of a named page.
+            pageStyle.textContent = `@page { size: A4; margin: ${printingAnswers ? '1in' : '0'}; }`;
+            originalTitle = document.title;
+            window.addEventListener('afterprint', cleanup, { once: true });
+            if (!output.isConnected) document.body.appendChild(output);
+            document.head.appendChild(pageStyle);
+            document.documentElement.classList.add('printing-paper');
+            document.title = printingAnswers ? `${title} - 答案与解析` : currentTitle;
+            window.print();
+            printRequested = true;
+        } catch (error) {
+            notify(`${printingAnswers ? '答案' : '卷面 PDF'}准备失败，请重试。`, 'error');
+        } finally {
+            if (!printRequested) cleanup();
+        }
+    };
 
     // Export PDF, Word, TeX, and Save Handlers
     window.exportPaperPdf = async function (target = 'paper') {
@@ -4069,6 +4559,7 @@
                 section_order: normalizeSectionOrder(window.PaperStore.meta.section_order),
                 show_notice: window.PaperStore.meta.show_notice !== false,
                 show_secret: window.PaperStore.meta.show_secret !== false,
+                solution_space_default: window.PaperStore.meta.solution_space_default,
                 questions: cart
             };
 
@@ -4366,6 +4857,8 @@
                 window.PaperStore.meta.title = paper.title || '未命名试卷';
                 window.PaperStore.meta.subtitle = paper.subtitle || '';
                 window.PaperStore.meta.paper_type = paper.paper_type || 'exam';
+                window.PaperStore.meta.solution_space_default = paper.solution_space_default
+                    ?? (paper.paper_type === 'exam_19' ? '0.0' : '7.0');
                 window.PaperStore.meta.section_order = normalizeSectionOrder(paper.section_order);
                 window.PaperStore.meta.show_notice = paper.show_notice !== false;
                 window.PaperStore.meta.show_secret = paper.show_secret !== false;
@@ -4378,7 +4871,9 @@
                         window.PaperStore.questionsMap[qObj.id] = qObj;
                         window.PaperStore.cart.push({
                             id: qObj.id,
-                            score: item.score ?? 5
+                            score: item.score ?? 5,
+                            solution_space_lines: item.solution_space_lines,
+                            solution_space: item.solution_space
                         });
                     });
                 }
@@ -4439,6 +4934,8 @@
                 const cartQuestions = (paper.questions || []).map(item => ({
                     id: item.id,
                     score: item.score,
+                    solution_space_lines: item.solution_space_lines,
+                    solution_space: item.solution_space ?? paper.solution_space_default,
                     figure_align: getQuestionFigAlign(item.question),
                     figure_align_custom: Boolean(item.question.figure_align_custom || item.question.custom_figure_align),
                     figure_size: getQuestionFigSize(item.question)
@@ -4455,6 +4952,8 @@
                         subtitle: paper.subtitle,
                         paper_type: paper.paper_type,
                         section_order: normalizeSectionOrder(paper.section_order),
+                        show_notice: paper.show_notice !== false,
+                        show_secret: paper.show_secret !== false,
                         target: 'paper',
                         questions: cartQuestions
                     })
@@ -4493,6 +4992,11 @@
 
     function normalizeSectionOrder(value) {
         return Array.isArray(value) ? [...new Set(value.filter(type => typeof type === 'string' && type.length > 0))] : [];
+    }
+
+    function normalizePaperScore(value, fallback = 5) {
+        const score = parseInt(value, 10);
+        return Number.isNaN(score) ? fallback : score;
     }
 
     function getPaperTypeOrder(presentTypes, paperType, sectionOrder = []) {
@@ -5141,7 +5645,7 @@
         };
     }
 
-    function formatQuestionContentHtml(raw, qid = null, figAlign = 'right', embedInSolSpace = false, showControls = true, figSize = 'auto', imageLayouts = {}) {
+    function formatQuestionContentHtml(raw, qid = null, figAlign = 'right', embedInSolSpace = false, showControls = true, figSize = 'auto', imageLayouts = {}, paperParagraphs = false) {
         if (!raw) return embedInSolSpace ? { stemHtml: '', imgHtml: null } : '';
         let html = String(raw).trim();
         figAlign = figAlign || 'right';
@@ -5157,17 +5661,19 @@
             }
         }
 
+        const renderStem = source => typeof window.parseMarkdownWithMath === 'function'
+            ? window.parseMarkdownWithMath(source, imageLayouts, paperContentReferenceContext(source, qid), {paperParagraphs})
+            : window.MathBankSafe.sanitizeRichHtml(source);
+        const stemFragment = paperParagraphs ? ' class="paper-stem-fragment"' : '';
         const imageParts = window.ImageLayoutTools ? window.ImageLayoutTools.split(html) : null;
         const anchoredHtml = imageParts && imageParts.tail && imageParts.body
-            ? window.parseMarkdownWithMath(imageParts.body, imageLayouts, paperContentReferenceContext(imageParts.body, qid)) : '';
+            ? renderStem(imageParts.body) : '';
         if (imageParts && imageParts.tail) html = imageParts.tail;
         if (shouldPreserveInlinePaperImages(html)) {
-            const inlineHtml = typeof window.parseMarkdownWithMath === 'function'
-                ? window.parseMarkdownWithMath(html, imageLayouts, paperContentReferenceContext(html, qid))
-                : window.MathBankSafe.sanitizeRichHtml(html);
+            const inlineHtml = renderStem(html);
             if (embedInSolSpace) {
                 return {
-                    stemHtml: `<div>${inlineHtml}</div>`,
+                    stemHtml: `<div${stemFragment}>${inlineHtml}</div>`,
                     imgHtml: null,
                     figAlign: figAlign
                 };
@@ -5185,11 +5691,7 @@
         html = html.replace(/!\[.*?\]\(([^)]+)\)/g, '').trim();
         
         // 2. Process LaTeX formulas, \underline, choices environment & LaTeX standard paragraphs via preprocessFormulaForKaTeX
-        if (typeof window.parseMarkdownWithMath === 'function') {
-            html = window.parseMarkdownWithMath(html, imageLayouts, paperContentReferenceContext(html, qid));
-        } else {
-            html = window.MathBankSafe.sanitizeRichHtml(html);
-        }
+        html = renderStem(html);
 
         const stemText = anchoredHtml + html;
 
@@ -5222,7 +5724,7 @@
                     ? `data-figure-align-qid="${qidAttr}" title="点击或右击可切换插图排版位置 (图${idx + 1} 当前: ${currentLabel})"`
                     : '';
                 return `<img src="${window.MathBankSafe.escapeAttribute(src)}" alt="题目配图 ${idx + 1}" class="${imgClass}" style="${imageStyle}" ${sizingAttrs} ${controlAttrs} loading="lazy" decoding="async">`;
-            }).join('');
+            });
 
             const btnHtml = showControls ? `
                 <div class="mt-1 ${effectiveAlign === 'center' ? 'text-center' : (effectiveAlign === 'bottom_left' ? 'text-left' : 'text-right')}">
@@ -5232,10 +5734,18 @@
                 </div>
             ` : '';
 
+            if (paperParagraphs && effectiveAlign !== 'right' && imgsHtml.length > 1 && ['medium', 'large'].includes(figSize)) {
+                const textAlign = {bottom_left: 'text-left', center: 'text-center', bottom_right: 'text-right'}[effectiveAlign];
+                return `<div${stemFragment}>${stemText}</div>` + imgsHtml.map((img, index) => `
+                    <div class="paper-stacked-figure ${textAlign}">
+                        ${img}${index === imgsHtml.length - 1 && btnHtml ? `<div class="paper-stacked-figure-tools">${btnHtml}</div>` : ''}
+                    </div>`).join('');
+            }
+
             const imgControlHtml = `
                 <div class="inline-block max-w-full relative group/fig">
                     <div class="flex flex-wrap items-center ${effectiveAlign === 'center' ? 'justify-center' : (effectiveAlign === 'bottom_left' ? 'justify-start' : 'justify-end')} gap-2">
-                        ${imgsHtml}
+                        ${imgsHtml.join('')}
                     </div>
                     ${btnHtml}
                 </div>
@@ -5243,18 +5753,18 @@
 
             if (embedInSolSpace && ['bottom_left', 'center', 'bottom_right'].includes(effectiveAlign)) {
                 return {
-                    stemHtml: `<div>${stemText}</div>`,
+                    stemHtml: `<div${stemFragment}>${stemText}</div>`,
                     imgHtml: imgControlHtml,
                     figAlign: effectiveAlign
                 };
             }
 
             if (effectiveAlign === 'bottom_left') {
-                return `<div>${stemText}</div><div class="my-2 text-left">${imgControlHtml}</div>`;
+                return `<div${stemFragment}>${stemText}</div><div class="my-2 text-left">${imgControlHtml}</div>`;
             } else if (effectiveAlign === 'center') {
-                return `<div>${stemText}</div><div class="my-2 text-center">${imgControlHtml}</div>`;
+                return `<div${stemFragment}>${stemText}</div><div class="my-2 text-center">${imgControlHtml}</div>`;
             } else if (effectiveAlign === 'bottom_right') {
-                return `<div>${stemText}</div><div class="my-2 text-right">${imgControlHtml}</div>`;
+                return `<div${stemFragment}>${stemText}</div><div class="my-2 text-right">${imgControlHtml}</div>`;
             } else { // default 'right': Give text 70%+ dominant width, constrain figure container to 160px
                 const rightImgsHtml = imgSrcList.map((src, idx) => {
                     const controlAttrs = showControls
@@ -5278,7 +5788,7 @@
 
                 return `
                     <div class="flex items-start justify-between gap-3 my-1">
-                        <div class="flex-1 min-w-0 pr-1" style="max-width: calc(100% - 170px);">${stemText}</div>
+                        <div class="flex-1 min-w-0 pr-1${paperParagraphs ? ' paper-stem-fragment paper-side-figure-stem' : ''}" style="max-width: calc(100% - 170px);">${stemText}</div>
                         <div class="shrink-0 text-right" style="width: 160px; max-width: 160px;">${rightImgControlHtml}</div>
                     </div>
                 `;

@@ -111,7 +111,9 @@ def _native_compile(tex, tmp_path):
     ImageDraw.Draw(picture).polygon([(15, 165), (90, 15), (165, 165)],
                                    outline="black", width=3)
     picture.save(tmp_path / "figure.png")
-    picture.save(tmp_path / "figure-two.png")
+    second = Image.new("RGB", (180, 180), "white")
+    ImageDraw.Draw(second).ellipse((15, 15, 165, 165), outline="black", width=3)
+    second.save(tmp_path / "figure-two.png")
     (tmp_path / "paper.tex").write_text(tex, encoding="utf-8")
     command = [shutil.which("xelatex"), "-no-shell-escape", "-halt-on-error",
                "-interaction=nonstopmode", "-file-line-error", "paper.tex"]
@@ -189,6 +191,8 @@ def test_native_graphic_body_does_not_capture_thirty_cm_answer_space(tmp_path):
 @NATIVE
 @pytest.mark.parametrize("figure_size", ["medium", "large"])
 def test_native_long_body_with_multiple_large_figures_keeps_live_page_flow(tmp_path, figure_size):
+    import pymupdf
+
     rows = [f"MULTIROW{number:03d} 长题正文保留自然分页，随后依次显示两张中等尺寸插图。"
             for number in range(70)]
     content = "\n\n".join(rows) + (
@@ -204,10 +208,12 @@ def test_native_long_body_with_multiple_large_figures_keeps_live_page_flow(tmp_p
     assert "MULTIROW000" in document[0].get_text(), "A long body must use the remaining first page"
     for number in range(70):
         assert text.count(f"MULTIROW{number:03d}") == 1
-    assert sum(len(page.get_image_info()) for page in document) == 2
-    # Page-aware space checks inside a measuring box cannot use the stale
-    # outer page goal to insert an extra forced break before the last figures.
-    assert r"\ifinner\else\ifdim\pagegoal" in tex
+    images = [image for page in document for image in page.get_image_info(hashes=True)]
+    assert [image["digest"] for image in images] == [
+        pymupdf.Pixmap(tmp_path / name).digest for name in ("figure.png", "figure-two.png")
+    ]
     last_text_page = next(page for page in document if "MULTIROW069" in page.get_text())
-    assert last_text_page.get_images(), "The first figure must use the real remaining space after the long text"
+    first_figure = last_text_page.get_image_info()[0]
+    assert first_figure["bbox"][1] > last_text_page.search_for("MULTIROW069")[0].y1
+    assert all(image["bbox"][3] <= last_text_page.rect.height - 71 for image in images)
     assert len(document) <= 4

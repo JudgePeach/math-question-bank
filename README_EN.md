@@ -117,6 +117,7 @@ flowchart LR
 - **AI Selection with Gaokao References & Curriculum Standards**: In **AI 选题** (1–30 questions; explicit counts in your prompt take priority), selection respects your current filters, excludes questions already in the draft, optionally references recent complete Gaokao papers in your bank for style and difficulty progression, and automatically attaches matched excerpts from the bundled curriculum standards with clause and page citations.
 - **On-Demand Full Reading for Finalists**: Initial screening retains sub-question outlines, and long or illustrated finalists can receive one additional full-stem read with the same model. Missing images, budget overflow, or unavailable AI fall back to clearly labeled local selection rules for teacher review.
 - **PDF Same-Page Layout & Missing-Glyph Diagnostics**: The web A4 view is a simulation; open **PDF 预览** to inspect the compiled PDF. Ordinary illustrated questions that fit on a single page keep the stem and figures together, while long questions may span pages. The export copy adapts prose `△` and `∠`; other missing font glyphs stop delivery and report the character and question location. Local diagnostics work without an API key, and the configured paper-parsing model can add suggestions for other compilation errors without rewriting stored questions.
+- **Print the A4 layout (source branch)**. Choose **按卷面打印** to print the editable paper or save it as a PDF in the browser. **打印答案** prints the answer key and solutions. Written questions support saved, line-based answer space. Page breaks use rendered text, math, and image bounds. Large figures below a long stem can continue as intact images on later pages. **PDF 预览** opens the compiled XeLaTeX version for comparison.
 
 <details>
 <summary>⚙️ <strong>Advanced Settings: Processing Timeouts & Common Capacities (Click to expand)</strong></summary>
@@ -378,6 +379,8 @@ The tree below describes the **source repository** and its runtime data location
 │   ├── task_manager.py         # Bounded tasks, cancellation & asset lifecycle
 │   ├── health.py               # Startup readiness & database health
 │   ├── paper_helper.py         # LaTeX/PDF compilation, layout & LRU cache
+│   ├── paper_api.py            # Saved papers and export inputs
+│   ├── paper_layout.py         # Shared typography and answer space
 │   ├── sync_helper.py          # JSON sync export & AI library sanitizer
 │   ├── paths.py                # Single source of truth for project paths
 │   ├── curriculums.py          # Preset loader for 6 curriculum outlines
@@ -425,6 +428,8 @@ The tree below describes the **source repository** and its runtime data location
 ├── requirements-dev.txt        # Development & testing dependencies
 └── .env.example                # Environment variable configuration template
 ```
+
+Saved-paper routes and export inputs are handled by paper_api.py. Shared typography and answer-space settings are in paper_layout.py. [paper_api.py](mathbank/paper_api.py) · [paper_layout.py](mathbank/paper_layout.py)
 
 ---
 

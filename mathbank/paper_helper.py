@@ -10,7 +10,7 @@ from .content_sources import (
 )
 from .export_preflight import assert_tex_image_files
 from .fillin import normalize_fillin_math_wrappers
-from .paper_layout import item_solution_space_cm
+from .paper_layout import PAPER_TYPOGRAPHY_BP, SOLUTION_LINE_BP, item_solution_space_cm, solution_space_line_count
 from .content_locks import _reference_literal_ranges
 from .question_assets import image_reference_spans, markdown_literal_ranges
 from .math_markdown import _replace_delimited_math, _replace_latex_environments
@@ -893,6 +893,12 @@ def _escape_paper_type_label(value: str) -> str:
     return "".join(replacements.get(char, char) for char in value)
 
 
+def _paper_font_size(role: str) -> str:
+    size, leading = PAPER_TYPOGRAPHY_BP[role]
+    return rf"\fontsize{{{size:g}bp}}{{{leading:g}bp}}\selectfont"
+
+
+
 def build_latex_document(
     title: str,
     subtitle: str,
@@ -973,8 +979,7 @@ def build_latex_document(
             r"shapes.callouts,decorations.pathreplacing,decorations.markings}"
         )
     lines.append(r"\usepackage{lastpage}")
-    # Keep the first large detached figure away from the physical page edge
-    # without adding another TeX package to the portable runtime contract.
+    # Place measured short bodies and exact-height answer rows on the live page.
     lines.append(
         r"\newcommand{\mathbankneedspace}[1]{\par\begingroup\dimen0=#1\relax"
         r"\ifinner\else\ifdim\pagegoal<\maxdimen\ifdim\dimexpr\pagegoal-\pagetotal\relax<\dimen0"
@@ -996,6 +1001,17 @@ def build_latex_document(
         r"\ifdim\dimen0>\textheight\unvbox\mathbankquestionbox"
         r"\else\mathbankneedspace{\dimen0}\nointerlineskip\box\mathbankquestionbox\fi\endgroup}"
     )
+    # Inside the measured body, join an ordinary stem line to the first
+    # detached figure only when the pair can fit even on an empty page.
+    lines.append(r"\newbox\mathbankstemline")
+    lines.append(
+        r"\newcommand{\mathbankkeepfirstfigure}[1]{\par\begingroup"
+        r"\setbox\mathbankstemline=\lastbox"
+        r"\ifvoid\mathbankstemline\penalty0\else"
+        r"\dimen0=\dimexpr\ht\mathbankstemline+\dp\mathbankstemline+#1+2pt+\topskip\relax"
+        r"\nointerlineskip\box\mathbankstemline"
+        r"\ifdim\dimen0>\textheight\penalty0\else\nobreak\fi\fi\endgroup}"
+    )
     # Small, non-discardable empty boxes preserve the requested physical space
     # across page breaks. A single vspace or tall minipage cannot do that.
     lines.append(
@@ -1004,6 +1020,14 @@ def build_latex_document(
         r"\ifdim\dimen0<\dimen2\dimen2=\dimen0\fi"
         r"\nointerlineskip\vbox to\dimen2{\vfil}\penalty0"
         r"\advance\dimen0 by-\dimen2\repeat\endgroup}"
+    )
+    lines.append(
+        r"\newcount\mathbanklinesremaining"
+        r"\newcommand{\mathbanksolutionlines}[1]{\par\begingroup\mathbanklinesremaining=#1\relax"
+        r"\loop\ifnum\mathbanklinesremaining>0"
+        rf"\mathbankneedspace{{{SOLUTION_LINE_BP:.4f}bp}}"
+        rf"\nointerlineskip\vbox to{SOLUTION_LINE_BP:.4f}bp{{\vfil}}\penalty0"
+        r"\advance\mathbanklinesremaining by-1\repeat\endgroup}"
     )
     lines.append(r"\usepackage{caption}")
     lines.append(r"\usepackage{wrapfig}")
@@ -1016,6 +1040,10 @@ def build_latex_document(
     lines.append(r"\usepackage[export]{adjustbox}")
     lines.append(r"\examsetup{")
     lines.append(r"  page/size=a4paper,")
+    lines.append(rf"  title/title-format={{\rmfamily\bfseries{_paper_font_size('title')}}},")
+    lines.append(rf"  title/subject-format={{\rmfamily\mdseries{_paper_font_size('subject')}}},")
+    lines.append(r"  title/top-sep=0pt,")
+    lines.append(r"  title/bottom-sep=-6bp,")
     lines.append(r"  paren/show-paren=true,")
     if include_answers:
         lines.append(r"  paren/show-answer=true,")
@@ -1026,8 +1054,10 @@ def build_latex_document(
         lines.append(r"  fillin/show-answer=false,")
     lines.append(r"  font      = times,")
     lines.append(r"  math-font = xits,")
+    lines.append(r"  fillin/width=1.5cm,")
     lines.append(r"  fillin/no-answer-type=none")
     lines.append(r"}")
+    lines.append(rf"\ctexset{{section/format={{\rmfamily\bfseries{_paper_font_size('section')}}}}}")
     # Keep the native Unicode math accent and also allow the editor's bare
     # shortcut (or an accent inside \text) to enter math mode safely.
     lines.append(r"\let\mathbankoverparen\overparen")
@@ -1042,10 +1072,11 @@ def build_latex_document(
     lines.append(r"\everymath{\displaystyle}")
     lines.append("")
     lines.append(f"\\title{{{paper_title}}}")
-    lines.append(r"\subject{数学}")
+    lines.append(r"\subject[2.3em]{数学}")
     lines.append("")
     lines.append(r"\begin{document}")
     lines.append(r"\raggedbottom")
+    lines.append(_paper_font_size("body"))
     lines.append("")
     
     is_exam_style = (paper_type == "exam" or paper_type == "exam_19")
@@ -1060,7 +1091,7 @@ def build_latex_document(
     
     if sub_title:
         tex_sub_title = re.sub(r' {2,}', lambda m: r'\ ' * len(m.group(0)), sub_title)
-        lines.append(rf"\begin{{center}}\large\bfseries {tex_sub_title}\end{{center}}")
+        lines.append(rf"{{\centering\rmfamily\mdseries{_paper_font_size('subtitle')} {tex_sub_title}\par}}")
         
     if is_exam_style:
         lines.append(r"\begin{center}")
@@ -1250,12 +1281,7 @@ def build_latex_document(
                 )
 
             if fig_elements:
-                figure_separator = (
-                    "\n\\par\\vspace{2pt}\n"
-                    if len(fig_elements) > 1 and figure_size in {"medium", "large"}
-                    else "\n\\vspace{2pt}\n"
-                )
-                fig_body = figure_separator.join(fig_elements)
+                fig_body = "\n\\vspace{2pt}\n".join(fig_elements)
 
             question_id = q.get("id")
             if question_id is not None:
@@ -1289,7 +1315,8 @@ def build_latex_document(
                     stem_text = cleaned_content
 
                 space_val = item_solution_space_cm(item, q)
-                is_sol_spaced = (written_type and not include_answers and space_val > 0)
+                is_sol_spaced = (written_type and not include_answers and space_val > 0
+                                 and solution_space_line_count(item) is None)
                 figure_solution_box_height = figure_height_reserve_cm
                 figure_in_solution_box = bool(
                     is_sol_spaced
@@ -1313,13 +1340,17 @@ def build_latex_document(
                     )
                     if split_large_figures:
                         lines.append("% MathBank-Field: figure")
-                        lines.append(
-                            rf"\mathbankneedspace{{{figure_height_reserve_cm + 0.5:.1f}cm}}"
-                        )
-                        for figure_element in fig_elements:
-                            lines.append(rf"\begin{{{lower_environment}}}")
-                            lines.append(f"  {figure_element}")
-                            lines.append(rf"\end{{{lower_environment}}}")
+                        alignment = {"bottom_left": "l", "center": "c", "bottom_right": "r"}[fig_align]
+                        for index, figure_element in enumerate(fig_elements):
+                            # Keep the last stem line with the first image.
+                            # Subsequent image rows break at their actual height
+                            # after the measured body returns to the page builder.
+                            page_break = (
+                                rf"\mathbankkeepfirstfigure{{{figure_height_reserve_cm:.1f}cm}}"
+                                if index == 0 and measure_question_body else r"\par\penalty0"
+                            )
+                            lines.append(rf"{page_break}\vskip2pt\nointerlineskip")
+                            lines.append(rf"\noindent\makebox[\linewidth][{alignment}]{{{figure_element}}}\par")
                     else:
                         lines.append("% MathBank-Field: figure")
                         lines.append(rf"\begin{{{lower_environment}}}")
@@ -1363,7 +1394,10 @@ def build_latex_document(
             # Inject solution space for detailed_answer questions on papers
             if written_type and not include_answers:
                 space_val = item_solution_space_cm(item, q)
-                if space_val > 0:
+                space_lines = solution_space_line_count(item)
+                if space_lines:
+                    lines.append(f"\\mathbanksolutionlines{{{space_lines}}}")
+                elif space_val > 0:
                     remaining_space = max(0.0, space_val - figure_solution_box_height) if (
                         fig_body and figure_in_solution_box) else space_val
                     if remaining_space > 0:
