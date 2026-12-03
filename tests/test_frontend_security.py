@@ -42,10 +42,10 @@ def test_untrusted_html_uses_dompurify_and_local_image_allowlist():
     assert "decodedPath.startsWith('/static/uploads/')" in api_source
     assert "url.origin !== window.location.origin" in api_source
 
-    assert "sanitizeRichHtml(preprocessFormulaForKaTeX(text, imageLayouts))" in editor_source
+    assert "sanitizeRichHtml(preprocessFormulaForKaTeX(text, imageLayouts, options))" in editor_source
     assert "MathBankSafe.safeImageUrl(src)" in editor_source
     assert "MathBankSafe.safeImageUrl(m[1])" in paper_source
-    assert "window.parseMarkdownWithMath(html, imageLayouts, paperContentReferenceContext(html, qid))" in paper_source
+    assert "window.parseMarkdownWithMath(source, imageLayouts, paperContentReferenceContext(source, qid), {paperParagraphs})" in paper_source
     assert "MathBankSafe.sanitizeRichHtml(html)" in import_source
     assert "MathBankSafe.escapeAttribute(rawModel)" in api_source
     assert r"\.(?:png|jpe?g|gif|webp)$" in api_source
@@ -1117,7 +1117,8 @@ def test_shared_question_preview_pipeline_is_used_by_editor_and_duplicate_review
     parse_start = editor_source.index("function parseMarkdownWithMath(text,")
     parse_end = editor_source.index("window.parseMarkdownWithMath = parseMarkdownWithMath;", parse_start)
     parse_source = editor_source[parse_start:parse_end]
-    assert "sanitizeRichHtml(preprocessFormulaForKaTeX(text, imageLayouts))" in parse_source
+    assert "sanitizeRichHtml(preprocessFormulaForKaTeX(text, imageLayouts, options))" in parse_source
+    assert "sanitizeRichHtml(preprocessFormulaForKaTeX(prepared.source, imageLayouts, options))" in parse_source
 
     update_start = editor_source.index("const updateContentPreview = () =>")
     update_end = editor_source.index("const updateAnswerPreview = () =>", update_start)

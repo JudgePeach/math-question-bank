@@ -4869,12 +4869,13 @@
                     paper.questions.forEach(item => {
                         const qObj = item.question;
                         window.PaperStore.questionsMap[qObj.id] = qObj;
-                        window.PaperStore.cart.push({
-                            id: qObj.id,
-                            score: item.score ?? 5,
-                            solution_space_lines: item.solution_space_lines,
-                            solution_space: item.solution_space
-                        });
+                        const entry = {id: qObj.id, score: item.score ?? 5};
+                        if (item.solution_space_lines != null) {
+                            entry.solution_space_lines = item.solution_space_lines;
+                        } else if (item.solution_space != null) {
+                            entry.solution_space = item.solution_space;
+                        }
+                        window.PaperStore.cart.push(entry);
                     });
                 }
                 window.PaperStore.streamPagination.selected.page = 1;
