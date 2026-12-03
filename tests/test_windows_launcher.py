@@ -118,6 +118,7 @@ def test_bootstrap_preflight_runs_without_application_or_database_imports(tmp_pa
     for relative in (
         "scripts/local_launcher.py", "scripts/windows_launcher.py",
         "mathbank/__init__.py", "mathbank/paths.py", "mathbank/storage_access.py",
+        "mathbank/server_config.py",
     ):
         target = root / relative
         target.parent.mkdir(exist_ok=True)

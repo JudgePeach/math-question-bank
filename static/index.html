@@ -1488,7 +1488,7 @@
                             <div class="grid grid-cols-2 gap-2">
                                 <div class="space-y-1">
                                     <label class="block text-[11px] font-semibold text-slate-500">
-                                        <span>中转站 A Key</span>
+                                        <span>中转站 A Token / API Key</span>
                                     </label>
                                     <input type="password" id="settingsZhongzhanGptKey" placeholder="ZHONGZHAN_GPT_API_KEY"
                                            class="glass-input w-full px-3 py-2.5 rounded-xl text-xs font-mono">
@@ -1497,6 +1497,12 @@
                                     <label class="block text-[11px] font-semibold text-slate-500">中转站 A Base URL</label>
                                     <input type="text" id="settingsZhongzhanGptBaseUrl" placeholder="https://api.openai.com/v1"
                                            class="glass-input w-full px-3 py-2.5 rounded-xl text-xs font-mono">
+                                    <label for="settingsZhongzhanGptProtocol" class="block text-[11px] font-semibold text-slate-500 mt-2">接口协议</label>
+                                    <select id="settingsZhongzhanGptProtocol" class="glass-select w-full min-w-0 max-w-full px-2 py-2 rounded-lg text-xs">
+                                        <option value="auto">按地址识别（默认 Chat Completions）</option>
+                                        <option value="chat_completions">Chat Completions</option>
+                                        <option value="responses">Responses</option>
+                                    </select>
                                 </div>
                             </div>
 
@@ -1504,7 +1510,7 @@
                             <div class="grid grid-cols-2 gap-2">
                                 <div class="space-y-1">
                                     <label class="block text-[11px] font-semibold text-slate-500">
-                                        <span>中转站 B Key</span>
+                                        <span>中转站 B Token / API Key</span>
                                     </label>
                                     <input type="password" id="settingsZhongzhanClaudeKey" placeholder="ZHONGZHAN_CLAUDE_API_KEY"
                                            class="glass-input w-full px-3 py-2.5 rounded-xl text-xs font-mono">
@@ -1513,6 +1519,12 @@
                                     <label class="block text-[11px] font-semibold text-slate-500">中转站 B Base URL</label>
                                     <input type="text" id="settingsZhongzhanClaudeBaseUrl" placeholder="https://api.openai.com/v1"
                                            class="glass-input w-full px-3 py-2.5 rounded-xl text-xs font-mono">
+                                    <label for="settingsZhongzhanClaudeProtocol" class="block text-[11px] font-semibold text-slate-500 mt-2">接口协议</label>
+                                    <select id="settingsZhongzhanClaudeProtocol" class="glass-select w-full min-w-0 max-w-full px-2 py-2 rounded-lg text-xs">
+                                        <option value="auto">按地址识别（默认 Chat Completions）</option>
+                                        <option value="chat_completions">Chat Completions</option>
+                                        <option value="responses">Responses</option>
+                                    </select>
                                 </div>
                                 <div class="space-y-2">
                                     <div class="flex items-center justify-between gap-2">

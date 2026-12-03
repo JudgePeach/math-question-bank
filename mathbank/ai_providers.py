@@ -36,7 +36,32 @@ def build_chat_completions_url(api_base: Optional[str]) -> Optional[str]:
         return None
     if normalized_base.lower().endswith("/chat/completions"):
         return normalized_base
+    if normalized_base.lower().endswith("/responses"):
+        normalized_base = normalized_base[:-len("/responses")]
     return f"{normalized_base}/chat/completions"
+
+
+def build_responses_url(api_base: Optional[str]) -> Optional[str]:
+    """Accept a Responses base or a complete endpoint without duplicating it."""
+    base = str(api_base or "").strip().rstrip("/")
+    if not base:
+        return None
+    if base.lower().endswith("/chat/completions"):
+        base = base[:-len("/chat/completions")]
+    return base if base.lower().endswith("/responses") else base + "/responses"
+
+
+def resolve_api_protocol(provider_code: str, api_base: Optional[str], environ=None) -> str:
+    """Freeze a relay's selected wire protocol without guessing from model IDs."""
+    if provider_code not in {"zhongzhan_gpt", "zhongzhan_claude"}:
+        return "chat_completions"
+    environment = os.environ if environ is None else environ
+    setting = str(environment.get(provider_code.upper() + "_API_PROTOCOL") or "auto").strip().lower()
+    if setting not in {"auto", "chat_completions", "responses"}:
+        raise ValueError("中转站 API 协议须为 auto、chat_completions 或 responses。")
+    if setting == "auto":
+        return "responses" if str(api_base or "").strip().rstrip("/").lower().endswith("/responses") else "chat_completions"
+    return setting
 
 
 def inject_reasoning_effort(
@@ -316,6 +341,7 @@ class TextProviderConfig:
     model_name: str
     reasoning_effort: Optional[str]
     raw_model: str
+    api_protocol: str = "chat_completions"
 
     @property
     def credential_label(self) -> str:
@@ -327,9 +353,10 @@ class TextProviderConfig:
 
     @property
     def chat_completions_url(self) -> Optional[str]:
-        """Return the provider's OpenAI-compatible chat completion URL."""
+        """Compatibility name for the selected provider's actual endpoint."""
 
-        return build_chat_completions_url(self.api_base)
+        return (build_responses_url(self.api_base) if self.api_protocol == "responses"
+                else build_chat_completions_url(self.api_base))
 
 
 @dataclass(frozen=True)
@@ -345,6 +372,7 @@ class MultimodalProviderConfig:
     reasoning_effort: Optional[str]
     supports_image_input: bool
     raw_config: str
+    api_protocol: str = "chat_completions"
 
     @property
     def credential_label(self) -> str:
@@ -352,7 +380,8 @@ class MultimodalProviderConfig:
 
     @property
     def chat_completions_url(self) -> Optional[str]:
-        return build_chat_completions_url(self.api_base)
+        return (build_responses_url(self.api_base) if self.api_protocol == "responses"
+                else build_chat_completions_url(self.api_base))
 
 
 @dataclass(frozen=True)
@@ -465,7 +494,7 @@ def resolve_text_provider(
 
     api_base = spec.default_api_base
     if spec.api_base_env:
-        api_base = environment.get(spec.api_base_env, spec.default_api_base)
+        api_base = environment.get(spec.api_base_env) or spec.default_api_base
 
     return TextProviderConfig(
         provider_code=spec.code,
@@ -476,6 +505,7 @@ def resolve_text_provider(
         model_name=model_name,
         reasoning_effort=reasoning_effort,
         raw_model=raw_model,
+        api_protocol=resolve_api_protocol(spec.code, api_base, environment),
     )
 
 
@@ -533,18 +563,18 @@ def resolve_ocr_provider(
         model_name, reasoning_effort = parse_model_and_effort(
             environment.get("ZHONGZHAN_CLAUDE_OCR_MODEL", "claude-3-5-sonnet")
         )
+        api_base = environment.get("ZHONGZHAN_CLAUDE_BASE_URL") or "https://api.openai.com/v1"
         return MultimodalProviderConfig(
             provider_code="zhongzhan_claude",
             provider_label="中转站 B",
             api_key_env="ZHONGZHAN_CLAUDE_API_KEY",
             api_key=environment.get("ZHONGZHAN_CLAUDE_API_KEY"),
-            api_base=environment.get(
-                "ZHONGZHAN_CLAUDE_BASE_URL", "https://api.openai.com/v1"
-            ),
+            api_base=api_base,
             model_name=model_name,
             reasoning_effort=reasoning_effort,
             supports_image_input=True,
             raw_config=normalized_engine,
+            api_protocol=resolve_api_protocol("zhongzhan_claude", api_base, environment),
         )
 
     if normalized_engine in {"zhongzhan", "zhongzhan_gpt"}:
@@ -556,6 +586,8 @@ def resolve_ocr_provider(
                 default="gpt-4o",
             )
         )
+        api_base = _first_configured(environment, "ZHONGZHAN_GPT_BASE_URL", "ZHONGZHAN_BASE_URL",
+                                     default="https://api.openai.com/v1")
         return MultimodalProviderConfig(
             provider_code="zhongzhan_gpt",
             provider_label="中转站 A",
@@ -563,16 +595,12 @@ def resolve_ocr_provider(
             api_key=_first_configured(
                 environment, "ZHONGZHAN_GPT_API_KEY", "ZHONGZHAN_API_KEY"
             ),
-            api_base=_first_configured(
-                environment,
-                "ZHONGZHAN_GPT_BASE_URL",
-                "ZHONGZHAN_BASE_URL",
-                default="https://api.openai.com/v1",
-            ),
+            api_base=api_base,
             model_name=model_name,
             reasoning_effort=reasoning_effort,
             supports_image_input=True,
             raw_config=normalized_engine,
+            api_protocol=resolve_api_protocol("zhongzhan_gpt", api_base, environment),
         )
 
     return MultimodalProviderConfig(
@@ -693,4 +721,5 @@ def resolve_draw_provider(
         reasoning_effort=reasoning_effort,
         supports_image_input=supports_image_input,
         raw_config=raw_config,
+        api_protocol=resolve_api_protocol(spec.code, api_base, environment),
     )

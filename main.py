@@ -31,7 +31,10 @@ from mathbank.storage_access import (
 
 # Catch protected/readonly portable installs before locks, SQLite initialization
 # or other domain modules create persistent runtime files. Heartbeats stay light.
-IS_TESTING = "pytest" in sys.modules or any("pytest" in arg for arg in sys.argv)
+IS_TESTING = "pytest" in sys.modules or any(
+    Path(arg).name.lower() in {"pytest", "pytest.exe", "py.test", "py.test.exe"}
+    for arg in sys.argv
+)
 if not IS_TESTING:
     check_startup_storage()
 
@@ -445,7 +448,11 @@ print_startup_diagnostics()
 def print_optional_tool_diagnostics():
     """服务就绪后再扫描可选工具，避免慢 PATH 阻断启动。"""
 
-    latex_engine = shutil.which("xelatex") or shutil.which("pdflatex")
+    from mathbank.tex_runtime import find_xelatex
+    try:
+        latex_engine = find_xelatex()
+    except ValueError as exc:
+        latex_engine = str(exc)
     pandoc_path = os.getenv("MATHBANK_PANDOC_PATH", "").strip() or shutil.which("pandoc")
     try:
         import pymupdf  # noqa: F401
@@ -1736,6 +1743,8 @@ def get_settings():
         masked_zz_claude = zz_claude_key[:4] + "••••" + zz_claude_key[-4:] if len(zz_claude_key) > 8 else "••••••••"
         
     return {
+        "zhongzhan_gpt_api_protocol": os.getenv("ZHONGZHAN_GPT_API_PROTOCOL") or "auto",
+        "zhongzhan_claude_api_protocol": os.getenv("ZHONGZHAN_CLAUDE_API_PROTOCOL") or "auto",
         "deepseek_key": masked_ds,
         "mineru_api_token": "••••••••" if mineru_api_token() else "",
         "mineru_pdf_figures": mineru_pdf_figures_enabled(),
@@ -1767,6 +1776,8 @@ def get_settings():
 
 @app.post("/api/settings/save")
 def save_settings(
+    zhongzhan_gpt_api_protocol: Optional[str] = Form(None),
+    zhongzhan_claude_api_protocol: Optional[str] = Form(None),
     deepseek_key: str = Form(""),
     siliconflow_key: str = Form(""),
     ali_bailian_key: str = Form(""),
@@ -1791,6 +1802,26 @@ def save_settings(
     from mathbank.mineru_api import MineruAPIError, mineru_api_token, mineru_pdf_figures_enabled, validate_mineru_api_token
 
     mineru_updates = {}
+    relay_updates = {}
+    for field, value in (("ZHONGZHAN_GPT_API_PROTOCOL", zhongzhan_gpt_api_protocol),
+                         ("ZHONGZHAN_CLAUDE_API_PROTOCOL", zhongzhan_claude_api_protocol)):
+        if isinstance(value, str):
+            value = value.strip().lower()
+            if value not in {"auto", "chat_completions", "responses"}:
+                return JSONResponse({"status": "error", "message": "中转站协议须为 auto、chat_completions 或 responses。"}, status_code=400)
+            relay_updates[field] = value
+    from urllib.parse import urlsplit
+    for value in (zhongzhan_gpt_base_url, zhongzhan_claude_base_url):
+        if value:
+            try:
+                parsed = urlsplit(value)
+                valid = (parsed.scheme in {"http", "https"} and parsed.hostname
+                         and not parsed.username and not parsed.password and not parsed.query and not parsed.fragment)
+                parsed.port
+            except ValueError:
+                valid = False
+            if not valid:
+                return JSONResponse({"status": "error", "message": "中转站地址须为不含凭据或查询参数的 HTTP(S) 基础地址或完整接口地址。"}, status_code=400)
     try:
         if isinstance(mineru_api_token_value, str) or type(mineru_pdf_figures) is bool:
             token = mineru_api_token()
@@ -1875,7 +1906,7 @@ def save_settings(
         
         for line in env_lines:
             line_strip = line.strip()
-            if line_strip.removeprefix("export ").partition("=")[0].strip() in mineru_updates:
+            if line_strip.removeprefix("export ").partition("=")[0].strip() in {**mineru_updates, **relay_updates}:
                 continue
             # Skip old Pix2Text settings to clean .env
             if line_strip.startswith("PIX2TEXT_API_KEY=") or line_strip.startswith("PIX2TEXT_SERVER_TYPE="):
@@ -1980,8 +2011,15 @@ def save_settings(
             if new_lines and not new_lines[-1].endswith("\n"):
                 new_lines[-1] += "\n"
             new_lines.extend(f"{key}={value}\n" for key, value in mineru_updates.items())
+        if relay_updates:
+            if new_lines and not new_lines[-1].endswith("\n"):
+                new_lines[-1] += "\n"
+            for key, value in relay_updates.items():
+                quoted = value.replace("\\", "\\\\").replace("'", "\\'")
+                new_lines.append(f"{key}='{quoted}'\n")
         write_private_text_atomic(ENV_FILE, "".join(new_lines))
         os.environ.update(mineru_updates)
+        os.environ.update(relay_updates)
 
         # Clean current process env
         os.environ.pop("PIX2TEXT_API_KEY", None)
@@ -2117,148 +2155,9 @@ def check_version_update():
 # ----------------- TikZ Render & AI Correction API -----------------
 
 def compile_tikz_to_png(tikz_code: str, *, context="", circle_review=None, label_review=None) -> str:
-    """
-    编译 TikZ 代码为 PNG 并存放在静态资源目录中。
-    如果编译成功，返回相对路径（如 /static/uploads/tikz_xxx.png）。
-    如果编译失败，抛出 Exception 详细说明原因。
-    """
-    import shutil
-    import uuid
-    import subprocess
-    import os
-    import platform
-
-    # 1. 检查 xelatex
-    # macOS 特有处理：如果系统是 macOS 且标准 MacTeX 路径存在，确保其在 PATH 中，防止 GUI/后台进程环境变量丢失
-    if platform.system() == "Darwin":
-        mactex_bin = "/Library/TeX/texbin"
-        if os.path.exists(mactex_bin) and mactex_bin not in os.environ.get("PATH", ""):
-            os.environ["PATH"] = os.environ.get("PATH", "") + os.path.pathsep + mactex_bin
-
-    if not shutil.which("xelatex"):
-        raise RuntimeError("系统未检测到 'xelatex' 编译器。请确保您的系统已安装 MacTeX/TeX Live 并将其加入 PATH。")
-
-    # 2. 检查 PyMuPDF
-    try:
-        import pymupdf as fitz
-    except ImportError:
-        raise RuntimeError("Python 环境中未安装 'pymupdf'，无法将 PDF 转换为图像，请运行 'pip install pymupdf' 安装。")
-
-    # 3. 创建临时文件夹
-    temp_dir = os.path.join(UPLOAD_DIR, ".tikz_temp")
-    os.makedirs(temp_dir, exist_ok=True)
-
-    unique_id = uuid.uuid4().hex
-    tex_path = os.path.join(temp_dir, f"{unique_id}.tex")
-    pdf_path = os.path.join(temp_dir, f"{unique_id}.pdf")
-    png_path = os.path.join(temp_dir, f"{unique_id}.png")
-    aux_path = os.path.join(temp_dir, f"{unique_id}.aux")
-    log_path = os.path.join(temp_dir, f"{unique_id}.log")
-    requirements = circumcircles(context)
-    token = "MBA" + unique_id[:12]
-    instrumented = add_anchor_probes(tikz_code, requirements, token)
-
-    # 拼装完整的 TeX 模板
-    tex_content = f"""\\documentclass[tikz, border=2mm]{{standalone}}
-\\usepackage{{ctex}}
-\\usepackage{{amsmath}}
-\\usepackage{{amssymb}}
-\\usepackage{{tikz}}
-\\usepackage{{pgfplots}}
-\\pgfplotsset{{compat=1.16}}
-\\usetikzlibrary{{patterns}}
-\\usetikzlibrary{{calc,positioning,intersections,arrows}}
-\\usetikzlibrary{{shapes.geometric,through,decorations.pathmorphing,arrows.meta,quotes,mindmap,shapes.symbols,shapes.arrows,automata,angles,3d,trees,shadows,shapes.callouts,decorations.pathreplacing,decorations.markings}}
-\\begin{{document}}
-{instrumented or tikz_code}
-\\end{{document}}"""
-
-    try:
-        # 写入临时 tex 文件
-        with open(tex_path, "w", encoding="utf-8") as f:
-            f.write(tex_content)
-
-        # 调用 xelatex 编译
-        result = subprocess.run(
-            [
-                "xelatex",
-                "-no-shell-escape",
-                "-interaction=nonstopmode",
-                "-halt-on-error",
-                "-file-line-error",
-                "-output-directory=.",
-                os.path.basename(tex_path),
-            ],
-            cwd=temp_dir,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=TIKZ_COMPILE_TIMEOUT_SECONDS,
-            env=build_restricted_tex_environment(temp_dir),
-        )
-
-        if result.returncode != 0:
-            # 尝试提取编译错误原因
-            log_content = ""
-            if os.path.exists(log_path):
-                try:
-                    with open(log_path, "rb") as lf:
-                        raw_log = lf.read()
-                        try:
-                            log_text = raw_log.decode("utf-8")
-                        except UnicodeDecodeError:
-                            log_text = raw_log.decode("gbk", errors="replace")
-                        lines = log_text.splitlines()
-                        # 找到包含 ! 的报错行
-                        error_lines = [line.strip() for line in lines if line.startswith("!")]
-                        if error_lines:
-                            log_content = "\n".join(error_lines[:3])
-                except Exception:
-                    pass
-            error_msg = log_content if log_content else "LaTeX 语法错误，编译失败。"
-            raise RuntimeError(f"编译错误: {error_msg}")
-
-        if not os.path.exists(pdf_path):
-            raise RuntimeError("编译未生成 PDF 文件。")
-
-        # 使用 PyMuPDF 将 PDF 转换成 PNG，并确保异常路径也会关闭文档。
-        with fitz.open(pdf_path) as doc:
-            if len(doc) == 0:
-                raise RuntimeError("生成的 PDF 文件为空。")
-            page = doc.load_page(0)
-            if instrumented and len(doc) == 1:
-                audit = review_compiled_circles(page, result.stdout.decode(errors="replace"), token, requirements)
-                if circle_review is not None:
-                    circle_review.update(audit)
-            elif circle_review is not None and (requirements or wants_circle_review(tikz_code)):
-                circle_review.update(status="unverified", message="圆未能与题设中的已知点绑定，请核对预览。")
-            if label_review is not None and len(doc) == 1:
-                label_review["layout"] = review_compiled_labels(page, tikz_code, suggest=label_review["suggest"])
-            pix = page.get_pixmap(dpi=150)
-            pix.save(png_path)
-
-        if not os.path.exists(png_path):
-            raise RuntimeError("PDF 转换 PNG 失败。")
-
-        # 将最终生成的图片拷贝到 uploads 目录下
-        final_filename = f"tikz_{unique_id}.png"
-        final_dest = os.path.join(UPLOAD_DIR, final_filename)
-        shutil.copy2(png_path, final_dest)
-
-        # 返回相对路径
-        return f"/{UPLOAD_DIR_REL}/{final_filename}"
-
-    except subprocess.TimeoutExpired:
-        raise RuntimeError(f"编译等待超过 {TIKZ_COMPILE_TIMEOUT_SECONDS} 秒，请检查绘图复杂度、循环或本地 LaTeX 状态。")
-    except Exception as e:
-        raise RuntimeError(str(e))
-    finally:
-        # 清理临时文件
-        for temp_file in [tex_path, pdf_path, png_path, aux_path, log_path]:
-            if os.path.exists(temp_file):
-                try:
-                    os.remove(temp_file)
-                except Exception:
-                    pass
+    from mathbank.tikz_render import compile_tikz_to_png as render
+    return render(tikz_code, uploads_dir=UPLOAD_DIR, url_prefix=UPLOAD_DIR_REL,
+                  context=context, circle_review=circle_review, label_review=label_review)
 
 def compile_tikz_with_label_review(code, *, context="", adjust=False, circle_review=None):
     first = {"suggest": adjust}

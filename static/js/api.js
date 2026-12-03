@@ -1558,8 +1558,10 @@
                     
                     document.getElementById('settingsZhongzhanGptKey').value = settings.zhongzhan_gpt_key || '';
                     document.getElementById('settingsZhongzhanGptBaseUrl').value = settings.zhongzhan_gpt_base_url || '';
+                    document.getElementById('settingsZhongzhanGptProtocol').value = settings.zhongzhan_gpt_api_protocol || 'auto';
                     document.getElementById('settingsZhongzhanClaudeKey').value = settings.zhongzhan_claude_key || '';
                     document.getElementById('settingsZhongzhanClaudeBaseUrl').value = settings.zhongzhan_claude_base_url || '';
+                    document.getElementById('settingsZhongzhanClaudeProtocol').value = settings.zhongzhan_claude_api_protocol || 'auto';
                     
                     // 1. AI 智能解题模型
                     const solveCfg = parseModelConfig(settings.prefer_solve_model, 'deepseek', 'deepseek-flash');
@@ -1791,9 +1793,11 @@
             
             formData.append('zhongzhan_gpt_key', zhongzhanGptKey);
             formData.append('zhongzhan_gpt_base_url', zhongzhanGptBaseUrl);
+            formData.append('zhongzhan_gpt_api_protocol', document.getElementById('settingsZhongzhanGptProtocol').value);
             formData.append('zhongzhan_gpt_ocr_model', zhongzhanGptOcrModel);
             formData.append('zhongzhan_claude_key', zhongzhanClaudeKey);
             formData.append('zhongzhan_claude_base_url', zhongzhanClaudeBaseUrl);
+            formData.append('zhongzhan_claude_api_protocol', document.getElementById('settingsZhongzhanClaudeProtocol').value);
             formData.append('zhongzhan_claude_ocr_model', zhongzhanClaudeOcrModel);
             
             formData.append('prefer_engine', preferEngine);
