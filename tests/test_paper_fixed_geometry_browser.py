@@ -6,7 +6,7 @@ def geometry(browser):
     return browser.evaluate('''(() => {
         const sheet=document.getElementById('a4PaperPreviewSheet');
         return {available:sheet.clientWidth, zoom:Number(sheet.dataset.paperPreviewZoom),
-            pages:[...sheet.querySelectorAll(':scope > .a4-paper-sheet')].map(page=>{
+            pages:[...sheet.querySelectorAll(':scope > .paper-preview-page > .a4-paper-sheet')].map(page=>{
                 const style=getComputedStyle(page),q=page.querySelector('.paper-q-item');
                 return {width:page.offsetWidth, height:page.offsetHeight,
                     visualWidth:page.getBoundingClientRect().width,

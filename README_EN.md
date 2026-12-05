@@ -20,7 +20,7 @@ It provides second-level real-time previews of LaTeX formulas and geometric figu
 
 With just basic LaTeX math formula syntax, MathBank empowers frontline math teachers to efficiently solve exam generation and lesson preparation challenges:
 
-- 🧑‍🏫 **Connect your bank to AI lesson-preparation workflows**: Read-only Agent endpoints and a structured search CLI let a locally connected AI tool discover curricula, question types, and knowledge points, page through candidates, and retrieve complete questions, solutions, teacher reviews, and image manifests by stable ID. Reading does not modify the bank, generate lesson materials, or invoke a model; check the original questions and images before teaching. See the [integration guide](https://github.com/JudgePeach/math-question-bank/blob/main/docs/AI_DATABASE_GUIDE.md) and CLI examples below.
+- 🧑‍🏫 **Connect your question bank to an AI lesson-preparation tool.** The read-only Agent endpoints and CLI let a local AI tool discover curricula, question types, and knowledge points, then filter candidates and retrieve full questions, solutions, teacher reviews, and images. CLI results can be looked up by their question numbers in the web app. Check the original questions and images before teaching. [Integration guide](https://github.com/JudgePeach/math-question-bank/blob/main/docs/AI_DATABASE_GUIDE.md)
 - 🎨 **1:1 A4 Simulation Exam Layout**: Provides an intuitive exam paper canvas just like Word, complete with sealing line, title, and notice box. Supports drag-and-drop sorting, solution blank-space adjustment (0–30 cm), and one-click switching to an A3 answer sheet or the Gaokao 19-question preset.
 - ⚡ **Second-Level Formula Rendering & Exam-Level Export**: Built-in professional math formula typesetting engine with real-time web preview. Choice options adapt to 4, 2, or 1 columns according to their rendered widths; long text wraps naturally while only indivisible wide formulas scroll horizontally. Sub-questions preserve leading punctuation, and web previews natively support `\iu` / `\upi` (upright i) and `\eu` / `\upe` (upright e). Supports one-click export of high-definition PDFs, editable-formula Word documents, and complete LaTeX source packages.
 - 🤖 **AI Exam Selection & Solving Assistance**: Selects existing questions from your bank according to scope, knowledge points, question types, and difficulty progression, with optional style references from complete Gaokao papers in your bank and automatic matching of bundled curriculum-standard excerpts. Single-question AI tools can also generate detailed solutions and teaching reflections.
@@ -118,6 +118,7 @@ flowchart LR
 - **AI Selection with Gaokao References & Curriculum Standards**: In **AI 选题** (1–30 questions; explicit counts in your prompt take priority), selection respects your current filters, excludes questions already in the draft, optionally references recent complete Gaokao papers in your bank for style and difficulty progression, and automatically attaches matched excerpts from the bundled curriculum standards with clause and page citations.
 - **On-Demand Full Reading for Finalists**: Initial screening retains sub-question outlines, and long or illustrated finalists can receive one additional full-stem read with the same model. Missing images, budget overflow, or unavailable AI fall back to clearly labeled local selection rules for teacher review.
 - **PDF Same-Page Layout & Missing-Glyph Diagnostics**: The web A4 view is a simulation; open **PDF 预览** to inspect the compiled PDF. Ordinary illustrated questions that fit on a single page keep the stem and figures together, while long questions may span pages. The export copy adapts prose `△` and `∠`; other missing font glyphs stop delivery and report the character and question location. Local diagnostics work without an API key, and the configured paper-parsing model can add suggestions for other compilation errors without rewriting stored questions.
+- **Print the A4 layout (source branch)**. Choose **按卷面打印** to print the editable paper or save it as a PDF in the browser. **打印答案** prints the answer key and solutions. Written questions support saved, line-based answer space. Page breaks use rendered text, math, and image bounds. Large figures below a long stem can continue as intact images on later pages. **PDF 预览** opens the compiled XeLaTeX version for comparison.
 
 <details>
 <summary>⚙️ <strong>Advanced Settings: Processing Timeouts & Common Capacities (Click to expand)</strong></summary>
@@ -130,14 +131,14 @@ flowchart LR
 
 ## 🚀 Quick Start
 
-**Version and downloads (verified 2026-11-28).** The latest official portable download is **V3.1.1**, published on **November 23, 2026** (China Standard Time). It fixes where screenshots are pasted in solutions and improves TikZ redrawing of 3D figures. [Release notes](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.1)
+**Version and downloads (verified 2026-11-28)**: Source version **3.1.1** and the latest official GitHub portable download is [**V3.1.1**](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.1), published on **November 23, 2026** (China Standard Time). This release fixes where screenshots are inserted when pasted into the solution editor and improves TikZ spatial projection, point-label placement, and 3D redrawing.
 
 ### 📦 Option 1: Download Portable Package (Recommended for Teachers)
 
-Download the ZIP for your platform and **extract the complete archive**.
+If you are unfamiliar with command line or Python environments, open the [**V3.1.1 release page**](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.1), choose the ZIP asset for your platform under Assets, and **extract the complete archive**:
 
-* **Windows users** need Windows 10/11 x64. The ZIP includes Python 3.10 and the VC++ runtime. After extraction, double-click **`启动题库系统.bat`**. [MathBank-Windows-x64.zip](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-Windows-x64.zip)
-* **macOS users** need Python 3.10 or newer installed on their Mac. After extraction, double-click **`启动题库系统.command`**. Keep network access enabled when the launcher first creates or repairs `venv`. [MathBank-macOS.zip](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-macOS.zip)
+* **Windows Users**: Use Windows 10/11 x64 and download [`MathBank-Windows-x64.zip`](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-Windows-x64.zip) (includes complete Python 3.10 and app-local VC++ runtimes; no separate installation required), extract it, and double-click **`启动题库系统.bat`**.
+* **macOS Users**: Download [`MathBank-macOS.zip`](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-macOS.zip). **The macOS package does not include Python, so confirm that Python 3.10 or newer is installed on your Mac before launching MathBank.** Keep network access enabled when the launcher first creates or repairs the isolated `venv`, then double-click **`启动题库系统.command`**.
 
 Both launchers check Python and required packages, and open an already-running MathBank service directly without restarting it. Port conflicts and startup failures display the specific error and service log.
 
@@ -275,24 +276,33 @@ Supported released versions can be upgraded directly without installing intermed
 ## 🛠️ CLI Search, Backup & Library Sharing
 
 ### 1. Fast Terminal Search & Agent Read-Only Access (`scripts/search_questions.py`)
+
+The question-number and combined-filter examples below apply to the current repository source.
+
 Quickly search the question bank from the terminal (e.g., search "导数"):
 ```bash
 python3 -m scripts.search_questions -q "导数"
 ```
-**Parameters**: `-q` keyword | `-n` return count (Markdown defaults to 50; explicit `-1` remains compatible) | `-a` include answers/solutions | `-t` filter type | `-d` filter difficulty | `-r` search associated questions.
+Use `-q` for keywords, `-t` and `-d` for type and difficulty, and `-a` for solutions and teacher reviews. Add `--include` and `--exclude` to combine keyword conditions. This example finds questions with “三角函数” in the stem and excludes sources containing “模拟”.
 
-**AI Agent Read Workflow**: Discover current values and knowledge-point codes first, search a small candidate page, and then retrieve complete questions and image manifests by stable ID:
+```bash
+python3 -m scripts.search_questions --include 'content=三角函数' --exclude 'source=模拟' -n 5
+```
+
+AI assistants can look up knowledge-point codes before paging through candidates.
+
 ```bash
 python3 -m scripts.search_questions --capabilities --format json
 python3 -m scripts.search_questions --catalog --knowledge-query "单调性" --format json -n 10
 python3 -m scripts.search_questions --knowledge-point 1136 --format json -n 10
 ```
-After confirming the knowledge-point code and choosing questions, use their actual returned IDs (`123,456` below is only a syntax example):
+Markdown headings show the web app's `#question-number`. JSON exposes the same number as `seq_num`. Use the returned numbers to fetch full questions and image manifests.
+
 ```bash
-python3 -m scripts.search_questions --ids 123,456 --profile teaching --format json
-python3 -m scripts.search_questions --ids 123,456 --assets --format json
+python3 -m scripts.search_questions --seq-nums 123,456 --profile teaching --format json
+python3 -m scripts.search_questions --seq-nums 123,456 --assets --format json
 ```
-Queries use read-only snapshots and do not modify the bank. JSON search defaults to 20 candidate summaries; `--profile teaching/evidence` returns complete questions, teacher reviews, and optional evidence, while `--assets` returns image roles, availability, and readable paths. See the [Agent read-only guide](https://github.com/JudgePeach/math-question-bank/blob/main/docs/AI_DATABASE_GUIDE.md) and the read-only `/api/agent/` HTTP endpoints.
+Queries use read-only snapshots. Search defaults to 20 candidate summaries per JSON page and 50 questions per Markdown page. Use `-n -1` for all matches. Existing scripts can keep using the internal JSON `id`, `--ids`, and `-r`. The read-only `/api/agent/` endpoints are available while the service is running. [Full options and examples](https://github.com/JudgePeach/math-question-bank/blob/main/docs/AI_DATABASE_GUIDE.md)
 
 ### 2. Data Cleaning & Release Scripts
 - **Fill-in-the-blank Underline Upgrade**: `python3 -m scripts.migrate_fillin` (Standardizes old underlines to `\fillin` macro)
@@ -370,6 +380,8 @@ The tree below describes the **source repository** and its runtime data location
 │   ├── task_manager.py         # Bounded tasks, cancellation & asset lifecycle
 │   ├── health.py               # Startup readiness & database health
 │   ├── paper_helper.py         # LaTeX/PDF compilation, layout & LRU cache
+│   ├── paper_api.py            # Saved papers and export inputs
+│   ├── paper_layout.py         # Shared typography and answer space
 │   ├── sync_helper.py          # JSON sync export & AI library sanitizer
 │   ├── paths.py                # Single source of truth for project paths
 │   ├── curriculums.py          # Preset loader for 6 curriculum outlines
@@ -417,6 +429,8 @@ The tree below describes the **source repository** and its runtime data location
 ├── requirements-dev.txt        # Development & testing dependencies
 └── .env.example                # Environment variable configuration template
 ```
+
+Saved-paper routes and export inputs are handled by paper_api.py. Shared typography and answer-space settings are in paper_layout.py. [paper_api.py](mathbank/paper_api.py) · [paper_layout.py](mathbank/paper_layout.py)
 
 ---
 

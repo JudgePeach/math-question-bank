@@ -910,12 +910,51 @@ html.init-ws-paper #appNavPaper {
     min-height: 1123px;
     padding: 96px;
     flex: 0 0 auto;
-    zoom: var(--paper-preview-zoom, 1);
+    border-inline-width: 0;
     background-color: #ffffff !important;
     color: #0f172a !important;
     border-color: #cbd5e1 !important;
     box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.4) !important;
 }
+
+.paper-preview-page {
+    position: relative;
+    width: calc(794px * var(--paper-preview-zoom, 1));
+    height: calc(var(--paper-page-height, 1123px) * var(--paper-preview-zoom, 1));
+    flex: none;
+    margin-bottom: 2rem;
+    overflow: hidden;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, .2);
+}
+
+.paper-preview-page > .a4-paper-sheet {
+    position: absolute;
+    top: 0;
+    left: 0;
+    margin: 0;
+    transform: scale(var(--paper-preview-zoom, 1));
+    transform-origin: top left;
+}
+
+.a4-paper-sheet,
+.a4-paper-sheet .font-serif { font-family: "Times New Roman", "Songti SC", SimSun, serif; }
+.a4-paper-sheet .title-header-group { margin-bottom: 8px; }
+.a4-paper-sheet .paper-page-content { display: flow-root; }
+.a4-paper-sheet .canvas-meta-title {
+    font-size: var(--paper-title-size, 24px);
+    line-height: var(--paper-title-leading, 32px);
+}
+.a4-paper-sheet .paper-subject {
+    margin-top: 8px;
+    font-size: var(--paper-subject-size, 18.6667px);
+    line-height: var(--paper-subject-leading, 25.3333px);
+}
+.a4-paper-sheet .canvas-meta-subtitle {
+    margin-top: 14px;
+    font-size: var(--paper-subtitle-size, 14px);
+    line-height: var(--paper-subtitle-leading, 21.3333px);
+}
+.a4-paper-sheet .paper-page-footer { bottom: 56px; letter-spacing: normal; }
 
 .a4-paper-sheet.a4-paper-sheet--expanded,
 .dark .a4-paper-sheet.a4-paper-sheet--expanded {
@@ -936,18 +975,155 @@ html.init-ws-paper #appNavPaper {
     line-height: 1.45;
 }
 
+@media screen {
+    #paperPrintOutput.paper-answer-print {
+        /* Measure at the same width the browser will use for A4 printing. */
+        display: block;
+        position: fixed;
+        top: 0;
+        right: 100%;
+        width: calc(210mm - 2in);
+        visibility: hidden;
+        pointer-events: none;
+    }
+}
+
+.paper-answer-print {
+    color: #0f172a;
+    background: #fff;
+    font: var(--paper-body-size, 14px)/1.65 "Times New Roman", "Songti SC", SimSun, serif;
+    overflow-wrap: anywhere;
+}
+.paper-answer-print header { margin-bottom: 18px; text-align: center; }
+.paper-answer-print h1 {
+    font-size: var(--paper-title-size, 24px);
+    font-weight: 700;
+    line-height: 1.35;
+}
+.paper-answer-print header p { margin-top: 4px; font-size: 17px; }
+.paper-answer-print :is(header, h2, h3) { page-break-after: avoid; break-after: avoid-page; }
+.paper-answer-print h2 { margin: 16px 0 7px; padding-bottom: 3px; border-bottom: 1px solid #aaa; font-weight: 700; }
+.paper-answer-print h3 { margin: 8px 0 2px; font-weight: 700; }
+.paper-print-answer-content { orphans: 2; widows: 2; }
+#paperPrintOutput .paper-print-answer-content .katex { font-size: 1em; color: inherit !important; }
+#paperPrintOutput .paper-print-answer-content :is(.katex-display, .choices-math-scroll, .overflow-x-auto) { overflow: visible; }
+#paperPrintOutput .paper-print-answer-content .choices-math-scroll { max-width: none; }
+.paper-print-answer-content :is(.katex-display, tr, img) { page-break-inside: avoid; break-inside: avoid; }
+.paper-print-answer-content table { display: table; margin-inline: auto; box-shadow: none; }
+#paperPrintOutput .paper-print-answer-content :is(table, th, td) {
+    color: inherit !important;
+    background: #fff !important;
+    border-color: #aaa !important;
+}
+.paper-print-answer-content :is(th, td, pre) { white-space: pre-wrap; }
+.paper-print-answer-content img { max-width: 100%; max-height: 175mm; border: 0; box-shadow: none; }
+.paper-print-answer-content > img { display: block; margin: 8px auto; }
+
+@media print {
+    html.printing-paper,
+    html.printing-paper body {
+        display: block !important;
+        width: auto !important;
+        height: auto !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: visible !important;
+        background: #fff !important;
+        color-scheme: light !important;
+    }
+
+    .printing-paper body > :not(#paperPrintOutput) { display: none !important; }
+    .printing-paper #paperPrintOutput { display: block !important; }
+    .paper-print-page {
+        width: 210mm;
+        /* The footer ends above this bound. Leave the printer room to round
+           the A4 page height without putting an empty strip on a second page. */
+        height: 295mm;
+        overflow: hidden;
+    }
+    .paper-print-page + .paper-print-page { page-break-before: always; break-before: page; }
+    #paperPrintOutput .a4-paper-sheet {
+        margin: 0;
+        border-color: transparent !important;
+        border-radius: 0;
+        box-shadow: none !important;
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
+    }
+    #paperPrintOutput :is(button, .paper-canvas-toolbar, .paper-header-restore-control,
+        .paper-section-controls, .solution-space-controls, .paper-solution-continuation-label,
+        .solution-space-zone > .pointer-events-none) {
+        visibility: hidden !important;
+    }
+    #paperPrintOutput :is(.canvas-meta-title, .canvas-meta-subtitle):empty::before { content: none; }
+    #paperPrintOutput :is(.solution-space-zone, .paper-solution-continuation, .paper-q-item) {
+        border-color: transparent !important;
+        background-color: transparent !important;
+    }
+    #paperPrintOutput :is(.paper-figure-image, table) { box-shadow: none !important; }
+}
+
 /* The page budget includes printed material. Editing controls stay overlays. */
 .a4-paper-sheet .paper-page-content > :not([hidden]) ~ :not([hidden]) {
     margin-top: 0;
     margin-bottom: 0;
 }
+.a4-paper-sheet :is(.paper-q-item, .paper-question-continuation) {
+    --paper-paragraph-indent: 2em;
+    font-size: var(--paper-body-size, 14px);
+    line-height: var(--paper-body-leading, 28.392px);
+}
 .a4-paper-sheet .paper-q-item {
     padding: 0;
-    margin-bottom: 6px;
-    font-size: 14px;
-    line-height: 1.56;
+    margin-inline: -1px;
+    margin-bottom: 7px;
+    border-block-width: 0;
+}
+.a4-paper-sheet .paper-q-item--continued { margin-bottom: 0; border-bottom-width: 0; }
+.paper-question-continuation--end { padding-block-end: 7px; }
+.paper-question-continuation:not(.paper-written-question) > .paper-question-content {
+    margin-inline-start: var(--paper-paragraph-indent);
+}
+.paper-stacked-figure { position: relative; padding-block-start: 3px; line-height: 0; }
+.paper-stacked-figure > img { vertical-align: top; }
+.paper-stacked-figure-tools { position: absolute; inset-inline-end: 0; bottom: 0; line-height: normal; }
+.paper-question-number { flex: 0 0 var(--paper-paragraph-indent); padding-inline-end: .7em; text-align: right; }
+.paper-question-content .katex { font-size: 1em; }
+.paper-stem-paragraph, .paper-question-content .paper-subquestion { line-break: strict; }
+:is(.paper-written-question, .paper-side-figure-stem) .paper-paragraph-start,
+.paper-explicit-indent { text-indent: var(--paper-paragraph-indent); }
+.paper-indent-marker { display: inline-block; width: var(--paper-paragraph-indent); }
+.paper-stem-paragraph > .paper-opening-mark:first-child { margin-inline-start: -.5em; }
+.paper-closing-mark { margin-inline-end: -.5em; }
+.paper-math-ending { white-space: nowrap; }
+.paper-math-ending .katex-html { white-space: normal; }
+.paper-question-content .katex-display { padding-block: .35rem; }
+:is(.paper-question-content, .paper-print-answer-content) .paper-subquestion-list {
+    padding-inline-start: 30px;
+    margin-block: 6px 4px;
+}
+.paper-print-answer-content .paper-subquestion-list { padding-inline-start: 38px; }
+.paper-written-question .paper-subquestion-list { padding-inline-start: calc(30px + var(--paper-paragraph-indent)); }
+.paper-written-question .paper-subquestion-list .paper-subquestion-list { padding-inline-start: 2em; }
+.paper-subquestion-list .paper-subquestion-list { padding-inline-start: 2em; }
+.paper-subquestion-list > .paper-subquestion { list-style: none; margin-block: 0; text-indent: -38px; }
+.paper-subquestion-list > .paper-subquestion + .paper-subquestion { margin-top: 5px; }
+.paper-subquestion > * { text-indent: 0; }
+.a4-paper-sheet .paper-subquestion > .paper-stem-paragraph:first-child { text-indent: -38px; }
+.paper-subquestion-number {
+    display: inline-block;
+    width: 38px;
+    padding-inline-end: 4px;
+    text-align: right;
+    text-indent: 0;
+    white-space: nowrap;
 }
 .a4-paper-sheet .paper-sec-block { position: relative; margin-bottom: 6px; }
+.a4-paper-sheet .paper-sec-block h3 {
+    font-size: var(--paper-section-size, 14.6667px);
+    line-height: var(--paper-section-leading, 21.3333px);
+}
 .a4-paper-sheet .paper-section-controls {
     position: absolute; right: 0; top: -30px; opacity: 0; z-index: 25;
 }
@@ -970,7 +1146,10 @@ html.init-ws-paper #appNavPaper {
     height: 0 !important; min-height: 0 !important; margin: 0 !important;
     padding: 0 !important; border-width: 0 !important;
 }
-.a4-paper-sheet .solution-space-zone { transition-property: background-color, border-color !important; }
+.a4-paper-sheet .solution-space-zone { cursor: text; transition-property: background-color, border-color !important; }
+.paper-q-item:has([data-paper-solution-lines]:focus) > div .solution-space-zone {
+    outline: 1px dashed #3b82b6;
+}
 .a4-paper-sheet .paper-q-item:hover .solution-space-controls { opacity: 1; }
 .paper-solution-space-input {
     width: 42px; min-width: 0; background: transparent; text-align: center;

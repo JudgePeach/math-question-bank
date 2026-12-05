@@ -343,3 +343,26 @@ def test_metadata_load_does_not_run_full_database_heal_before_ready():
     assert "heal_database_curriculum_names()" not in main_source[
         metadata_start:metadata_end
     ]
+
+
+def test_application_routes_are_implemented_in_domain_modules():
+    from fastapi.routing import APIRoute, iter_route_contexts
+    from main import app
+
+    paper_routes = {
+        ("/api/paper/questions", "GET"),
+        ("/api/paper/save", "POST"),
+        ("/api/papers", "GET"),
+        ("/api/papers/{paper_id}", "GET"),
+        ("/api/papers/{paper_id}", "DELETE"),
+    }
+    endpoints = [
+        (route.path, method, route.endpoint.__module__)
+        for context in iter_route_contexts(app.routes)
+        if isinstance(route := context.route, APIRoute)
+        for method in route.methods
+        if (route.path, method) in paper_routes
+    ]
+    assert len(endpoints) == len(paper_routes)
+    assert {(path, method) for path, method, _ in endpoints} == paper_routes
+    assert {module for _, _, module in endpoints} == {"mathbank.paper_api"}

@@ -65,6 +65,35 @@ assert.deepEqual(getA4PageHeightLimits(page, content, footer), {
 """)
 
 
+def test_paper_uses_trailing_leading_only_at_the_page_boundary():
+    pagination = _section("function paginatePaperBlocksByHeight(", "function getPaperBlockOuterHeight(")
+    _node("global.window = {};\n" + pagination + r"""
+const assert = require('node:assert/strict');
+const rows = Array.from({length: 34}, (_, index) => ({
+    index, height: 28.390625, topLeading: 6, bottomLeading: 6.390625,
+}));
+const pages = paginatePaperBlocksByHeight(rows, 929, 929);
+assert.deepEqual(pages.map(page => page.length), [33, 1]);
+assert.equal(pages[0][0].trimTop, 6);
+assert.equal(pages[0][1].height, 28.390625);
+
+const blocks = [
+    {index: 0, height: 40, bottomLeading: 8},
+    {index: 1, height: 50, bottomLeading: 6, topLeading: 5},
+    {index: 2, height: 5},
+];
+assert.deepEqual(paginatePaperBlocksByHeight(blocks, 90, 90).map(page => page.map(b => b.index)),
+    [[0, 1], [2]]);
+const afterBlank = paginatePaperBlocksByHeight([
+    {index: 0, height: 80, spaceHeight: 50, lineHeight: 5, afterTextSolutionSpace: true},
+    {index: 1, height: 16, topLeading: 6},
+], 90, 90);
+assert.equal(afterBlank.length, 1);
+assert.equal(afterBlank[0][0].allocatedSpaceHeight, 50);
+assert.equal(afterBlank[0][1].height, 10);
+""")
+
+
 def test_late_callbacks_keep_new_observer_and_pause_during_drag():
     setup = _section("let resizeObserver = null;", "\n        }\n\n        // 恢复更新前")
     _node(r"""

@@ -625,12 +625,12 @@ def test_large_lower_figure_is_contained_in_a_safe_solution_space_box(
 
 
 @pytest.mark.parametrize(
-    ("figure_align", "environment"),
-    [("bottom_left", "flushleft"), ("bottom_right", "flushright")],
+    ("figure_align", "alignment"),
+    [("bottom_left", "l"), ("bottom_right", "r")],
 )
 def test_multiple_large_lower_figures_remain_page_breakable(
     figure_align,
-    environment,
+    alignment,
 ):
     from mathbank.paper_helper import build_latex_document
 
@@ -654,8 +654,9 @@ def test_multiple_large_lower_figures_remain_page_breakable(
 
     assert r"\begin{minipage}[t][32.0cm][t]{\linewidth}" not in tex
     assert tex.count(r"max width=11.0cm,max height=8.0cm") == 4
-    assert r"\mathbankneedspace{8.5cm}" in tex
-    assert tex.count(rf"\begin{{{environment}}}") == 4
+    assert tex.count(r"\mathbankkeepfirstfigure{8.0cm}") == 1
+    assert tex.count(r"\par\penalty0\vskip2pt\nointerlineskip") == 3
+    assert tex.count(rf"\noindent\makebox[\linewidth][{alignment}]") == 4
     assert r"\mathbanksolutionspace{7.0cm}" in tex
 
 
@@ -744,3 +745,25 @@ def test_right_figure_choice_stem_has_no_extra_first_line_indent():
     right_column_end = tex.index(r"\end{minipage}", tex.index(r"\hfill", first_stem))
     choices = tex.index(r"\begin{choices}", first_stem)
     assert left_column < first_stem < right_column_end < choices
+
+
+def test_saved_paper_restores_exact_answer_lines(client, db_session):
+    question = Question(content="证明等式。", question_type="detailed_answer", difficulty="normal")
+    db_session.add(question)
+    db_session.commit()
+    headers = {"X-Local-Token": LOCAL_TOKEN}
+    payload = {
+        "title": "逐行留白样卷", "paper_type": "quiz", "solution_space_default": 2.5,
+        "questions": [{"id": question.id, "score": 5, "solution_space_lines": 7, "solution_space": 9}],
+    }
+    response = client.post("/api/paper/save", json=payload, headers=headers)
+    assert response.status_code == 200
+    paper_id = response.json()["paper_id"]
+    paper = client.get(f"/api/papers/{paper_id}").json()["data"]
+    assert paper["solution_space_default"] == 2.5
+    assert paper["questions"][0]["solution_space_lines"] == 7
+    assert "solution_space" not in paper["questions"][0]
+
+    payload["questions"][0]["solution_space_lines"] = True
+    assert client.post("/api/paper/save", json=payload, headers=headers).status_code == 400
+    assert client.post("/api/paper/export/pdf", json=payload, headers=headers).status_code == 400

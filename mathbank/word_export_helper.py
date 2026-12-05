@@ -42,7 +42,7 @@ from mathbank.word_math import (
     STANDALONE_ENVIRONMENTS, iter_word_math_spans, mask_word_math_literals, word_literal_ranges,
 )
 from mathbank.question_assets import _mask_literals, image_reference_spans
-from mathbank.paper_layout import item_solution_space_cm
+from mathbank.paper_layout import SOLUTION_LINE_CM, item_solution_space_cm, solution_space_line_count
 from mathbank.processing_timeouts import TIKZ_COMPILE_TIMEOUT_SECONDS, WORD_CONVERSION_TIMEOUT_SECONDS
 
 
@@ -209,6 +209,7 @@ class PreparedQuestion:
     images: list[Path]
     answer_images: list[Path]
     solution_space: float
+    solution_lines: int | None = None
 
 
 def _should_preserve_inline_image_positions(content: str) -> bool:
@@ -1626,12 +1627,13 @@ class WordExamBuilder:
             self.add_choices(item.choices, images=usable_images, image_layouts=image_layouts)
 
         if is_written_question_type(item.question.get("question_type", "single_choice")) and item.solution_space > 0:
-            figure_height_cm = detached_block_height * 2.54
+            figure_height_cm = detached_block_height * 2.54 if item.solution_lines is None else 0.0
             remaining = max(0.0, item.solution_space - figure_height_cm)
+            step = SOLUTION_LINE_CM if item.solution_lines is not None else 2.0
             # Exact-height blank paragraphs can flow across pages. Paragraph
             # spacing after one empty paragraph may be discarded or overflow.
             while remaining > 0.001:
-                chunk = min(2.0, remaining)
+                chunk = min(step, remaining)
                 spacer = self.doc.add_paragraph()
                 spacer.paragraph_format.space_before = Pt(0)
                 spacer.paragraph_format.space_after = Pt(0)
@@ -2322,6 +2324,7 @@ def _prepare_question(item: dict, uploads_dir: str | Path | None) -> PreparedQue
         images=_resolve_image_paths(question_images, uploads_dir),
         answer_images=_resolve_image_paths(answer_images, uploads_dir),
         solution_space=solution_space,
+        solution_lines=solution_space_line_count(item),
     )
 
 
