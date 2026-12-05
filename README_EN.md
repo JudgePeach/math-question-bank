@@ -10,9 +10,11 @@
 
 It provides second-level real-time previews of LaTeX formulas and geometric figures, deeply integrated with one-click exam paper creation, A4 simulation canvas layout, Gaokao-level PDF / Word exam export, AI problem solving, and one-click formula OCR recognition. No frontend build step is required: the Windows 10/11 x64 portable package bundles Python and its matching app-local VC++ Runtime so it runs right after extraction; the macOS package automatically detects Python 3.10+ on your Mac and prepares an isolated `venv`.
 
-![MathBank Home Dashboard (Ocean Blue Theme)](docs/images/screenshot1.png)
+The screenshots show a local demo library. The workspace defaults to vermilion and remembers your preferred accent color.
 
-![MathBank Question Bank and Solution Preview (Ocean Blue Theme)](docs/images/screenshot2.png)
+![MathBank Home Dashboard (Vermilion Theme)](docs/images/screenshot1.png)
+
+![MathBank Question Bank and Solution Preview (Vermilion Theme)](docs/images/screenshot2.png)
 
 ---
 

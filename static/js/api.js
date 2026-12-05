@@ -3343,7 +3343,7 @@
                     'ocean': '#0ea5e9',
                     'emerald': '#10b981',
                     'amber': '#f59e0b',
-                    'crimson': '#f43f5e'
+                    'crimson': '#ac3b30'
                 };
                 dot.style.backgroundColor = colorMap[themeName] || '#0f172a';
                 nameSpan.textContent = getThemeChineseName(themeName);
@@ -3388,7 +3388,7 @@
                 'emerald': '翡翠绿',
                 'ocean': '深海蓝',
                 'amber': '琥珀橙',
-                'crimson': '玫瑰红'
+                'crimson': '朱砂红'
             };
             return names[themeName] || themeName;
         }
@@ -3404,7 +3404,7 @@
         }
 
         function initTheme() {
-            const savedTheme = localStorage.getItem('theme-color') || 'violet';
+            const savedTheme = localStorage.getItem('theme-color') || 'crimson';
             const savedDarkMode = localStorage.getItem('dark-mode') === 'true';
             
             // Apply saved theme color without triggering toast

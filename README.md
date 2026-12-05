@@ -12,9 +12,11 @@
 
 https://github.com/user-attachments/assets/46834cbd-3499-4c06-9d8e-c81bdc10a0a7
 
-![MathBank 首页工作台（深海蓝主题）](docs/images/screenshot1.png)
+以下截图使用本地演示题库。桌面工作台默认采用朱砂红，已有用户可继续使用自己选定的主题色。
 
-![MathBank 题库管理与题目解析（深海蓝主题）](docs/images/screenshot2.png)
+![MathBank 首页工作台（朱砂红主题）](docs/images/screenshot1.png)
+
+![MathBank 题库管理与题目解析（朱砂红主题）](docs/images/screenshot2.png)
 
 ---
 
