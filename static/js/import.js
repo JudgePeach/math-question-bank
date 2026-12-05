@@ -3511,12 +3511,37 @@
             refreshDocumentResultRetention();
         }
 
+        function syncImportStep() {
+            const steps = document.querySelectorAll('.import-workspace-steps li');
+            const results = document.getElementById('parsedQuestionsWrapper');
+            const loading = document.getElementById('importLoadingState');
+            const source = document.getElementById('importLatexContent');
+            let current = 0;
+            if (results && !results.classList.contains('hidden')) current = 3;
+            else if (loading && !loading.classList.contains('hidden')) current = 2;
+            else if (window.currentPdfFile || window.currentDocxFile || (!source?.disabled && source?.value.trim())) current = 1;
+            steps.forEach((step, index) => {
+                if (index === current) step.setAttribute('aria-current', 'step');
+                else step.removeAttribute('aria-current');
+            });
+        }
+
         document.addEventListener('DOMContentLoaded', () => {
             const workspace = document.getElementById('importWorkspaceSection');
             if (workspace && typeof MutationObserver !== 'undefined') {
                 new MutationObserver(refreshDocumentResultRetention)
                     .observe(workspace, { attributes: true, attributeFilter: ['class', 'hidden'] });
+                // Both the import and document-session scripts change these views.
+                const observer = new MutationObserver(syncImportStep);
+                for (const id of ['parsedQuestionsWrapper', 'importLoadingState']) {
+                    const view = document.getElementById(id);
+                    if (view) observer.observe(view, { attributes: true, attributeFilter: ['class'] });
+                }
             }
+            workspace?.addEventListener('input', event => {
+                if (event.target.id === 'importLatexContent') syncImportStep();
+            });
+            syncImportStep();
             const details = document.getElementById('importSourceDetails');
             if (details) details.addEventListener('toggle', () => {
                 const images = document.getElementById('texImagesSection');
@@ -4376,6 +4401,7 @@
                 } else if (!titleInput.value.trim()) {
                     titleInput.value = file.name.replace(/\.[^/.]+$/, '');
                 }
+                syncImportStep();
                 return autoTitle;
             }
 
@@ -4516,6 +4542,7 @@
                         texFileName.textContent = `${sourceLabel} 文件读取失败，请重新选择`;
                         texFileName.className = 'text-xs text-red-500 font-bold';
                         showToast(`${sourceLabel} 文件读取失败：${error.message}`, 'error');
+                        syncImportStep();
                     })
                     .finally(() => {
                         if (window.currentTexReadToken !== readToken) return;
@@ -4526,6 +4553,7 @@
                         }
                     });
                 }
+                syncImportStep();
             }
 
             // 旧版独立配图区在部分页面布局中不存在；仅在整套控件齐全时绑定，
@@ -4583,6 +4611,7 @@
                 window.currentTexDiagnostics = null;
                 setImportTextSourceFormat(sourceFormatSelector.value);
                 updateImportSourceView(window.currentImportSourceFormat);
+                syncImportStep();
             });
 
             // Manual edits must keep a delayed source precheck from overwriting them.
@@ -5556,6 +5585,7 @@
             if (pdfRangeContainer) pdfRangeContainer.classList.add('hidden');
             const texImagesSection = document.getElementById('texImagesSection');
             if (texImagesSection) texImagesSection.classList.remove('hidden');
+            syncImportStep();
         }
 
         function resetImportState(showToastMessage = true) {
