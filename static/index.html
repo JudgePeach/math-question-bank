@@ -2210,6 +2210,17 @@
                             <span class="text-xs text-slate-600 font-medium" id="texFileName">点击或拖放 .tex / .md / .pdf / .docx 试卷文件</span>
                         </div>
                         <input id="texFileInput" type="file" accept=".tex,.md,.MD,.pdf,.docx,text/markdown,application/x-tex,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden">
+                        <details id="wordQueuePanel" class="my-2 text-xs">
+                            <summary class="cursor-pointer font-semibold">Word 批量工作队列</summary>
+                            <p class="text-slate-500 my-2">多选或拖入多份 .docx 后，点击开始，逐卷拆题并自动入库；疑似重复及校验未通过的题保留。沿用当前原页核验与补答开关。处理期间保持页面打开；刷新后点击继续重连。</p>
+                            <input id="wordQueueFiles" type="file" accept=".docx" multiple class="w-full text-xs my-2" aria-label="添加 Word 试卷到队列">
+                            <div class="flex flex-wrap gap-2 items-center">
+                                <button id="wordQueueStart" type="button" class="glass-btn px-3 py-2" disabled>开始 / 继续队列</button>
+                                <button id="wordQueuePause" type="button" class="glass-btn px-3 py-2" disabled>当前卷完成后暂停</button>
+                                <span id="wordQueueSummary" role="status">0 份试卷</span>
+                            </div>
+                            <ul id="wordQueueList" class="max-h-60 overflow-y-auto" aria-label="Word 处理队列"></ul>
+                        </details>
                         <details id="importSourceDetails" class="import-source-details"><summary id="importSourceLabel">粘贴或编辑 LaTeX 源码</summary>
                         <div class="flex items-center gap-2 my-2">
                             <label for="importSourceFormat" class="text-[11px] text-slate-500">文本格式</label>
@@ -2531,6 +2542,7 @@
     <script src="/static/js/ocr.js"></script>
     <script src="/static/js/import.js"></script>
     <script src="/static/js/document-import-session.js"></script>
+    <script src="/static/js/word-import-queue.js"></script>
     <script src="/static/js/paper.js"></script>
     <script src="/static/js/dashboard.js"></script>
     <script src="/static/js/workspace.js"></script>

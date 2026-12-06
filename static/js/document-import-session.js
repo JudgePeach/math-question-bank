@@ -1350,7 +1350,7 @@
     }
 
     window.MathBankDocumentImportSession = { begin, update, completed, mergeCompletion, previewLocalDraft, previewPdfReview, pdfReviewInProgress,
-        saveSoon, flush, clear, prepareNewImport: clear, reconnect, resume, refreshCatalogs, isRestored: () => restored, isProject: () => validId(state?.projectId), getProjectId: () => state?.projectId || null,
+        saveSoon, flush, clear, snapshot: questionsSnapshot, showQuestions, prepareNewImport: clear, reconnect, resume, refreshCatalogs, isRestored: () => restored, isProject: () => validId(state?.projectId), getProjectId: () => state?.projectId || null,
         refreshProjects, openProject, deleteProject, saveServerNow, forkProject, analyzeProject, prepareQuestionImport, renderCandidate };
     document.addEventListener('input', event => {
         if (event.target.closest?.('#parsedCardsContainer, #importPaperTitle')) {

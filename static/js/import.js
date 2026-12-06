@@ -3422,6 +3422,10 @@
         }
 
         function blockImportResetWhileSaving() {
+            if (window.MathBankWordQueue?.isRunning()) {
+                showToast('Word 队列正在处理，请先暂停并等待当前试卷完成。', 'info');
+                return true;
+            }
             if (parsedQuestionSaveInFlight.size === 0 && !parsedBatchSaveInFlight) return false;
             const activeCount = Math.max(parsedQuestionSaveInFlight.size, parsedBatchSaveInFlight ? 1 : 0);
             showToast(`仍有 ${activeCount} 个导入任务正在处理，请等待完成后再重置或关闭`, 'info');
@@ -4287,7 +4291,11 @@
                 return;
             }
             texDrop.addEventListener('click', () => texInput.click());
-            texInput.addEventListener('change', (e) => handleTexFileSelect(e.target.files[0]));
+            texInput.multiple = true;
+            texInput.addEventListener('change', (e) => {
+                if (e.target.files.length > 1) window.MathBankWordQueue?.add(e.target.files);
+                else handleTexFileSelect(e.target.files[0]);
+            });
 
             ['dragenter', 'dragover'].forEach(eventName => {
                 texDrop.addEventListener(eventName, (e) => {
@@ -4304,6 +4312,10 @@
             });
 
             texDrop.addEventListener('drop', (e) => {
+                if (e.dataTransfer.files.length > 1) {
+                    window.MathBankWordQueue?.add(e.dataTransfer.files);
+                    return;
+                }
                 const file = e.dataTransfer.files[0];
                 const lowerFileName = file ? file.name.toLowerCase() : '';
                 if (file && (lowerFileName.endsWith('.tex') || lowerFileName.endsWith('.md') || lowerFileName.endsWith('.pdf') || lowerFileName.endsWith('.docx'))) {
@@ -4641,6 +4653,7 @@
         }
 
         function runAIPaperParse() {
+            if (window.MathBankWordQueue?.isRunning()) return;
             const titleInput = document.getElementById('importPaperTitle');
             const title = titleInput.value.trim();
             const latex = document.getElementById('importLatexContent').value.trim();
@@ -7536,7 +7549,7 @@
             return results;
         }
 
-        function saveAllParsedQuestions() {
+        function saveAllParsedQuestions(options = {}) {
             if (window.MathBankDocumentImportSession?.pdfReviewInProgress?.()) {
                 showToast('题卡正在核验，可先校对，核验结束后入库。', 'info');
                 return Promise.resolve(false);
@@ -7622,7 +7635,7 @@
                         duplicateResultHasSignal(outcome.results.get(index))
                     );
                     if (suspectIndices.length > 0) {
-                        const action = await openParsedDuplicateReviewModal(
+                        const action = options.unattended ? 'skip' : await openParsedDuplicateReviewModal(
                             parsedDuplicateReviewEntries(suspectIndices, outcome.results),
                             'batch'
                         );
@@ -8839,3 +8852,53 @@
         window.closeParsedDuplicateReviewModal = closeParsedDuplicateReviewModal;
         window.associateRelatedQuestion = associateRelatedQuestion;
         window.clearRelatedQuestion = clearRelatedQuestion;
+
+        // Queue orchestration reuses the ordinary card validation, asset
+        // promotion and duplicate snapshot contract. No alternate write path.
+        window.MathBankWordQueueImport = {
+            ready(allowUnsaved = false) {
+                return !activeDocumentCreation && !activeDocumentPoll
+                    && !parsedBatchSaveInFlight && !parsedQuestionSaveInFlight.size
+                    && (allowUnsaved || !parsedQuestionsData.some(q => !q.saved));
+            },
+            snapshot() {
+                parsedQuestionsData.forEach((question, index) => updateParsedSavedState(index));
+                return window.MathBankDocumentImportSession.snapshot();
+            },
+            show(job) {
+                window.MathBankDocumentImportSession?.prepareNewImport?.();
+                beginDocumentImportTask();
+                invalidateImportTextRead();
+                window.currentPdfFile = null;
+                window.currentDocxFile = null;
+                document.getElementById('importLatexContent').value = '';
+                document.getElementById('texFileName').textContent = job.name;
+                updateImportSourceView('docx');
+                document.getElementById('importPaperTitle').value = job.title;
+                replaceParsedQuestions(JSON.parse(JSON.stringify(job.questions || job.task.data || [])));
+                window.currentPdfTaskId = job.taskId;
+                window.MathBankDocumentImportSession?.begin({documentType: 'docx', taskId: job.taskId,
+                    clientRequestId: job.id, paperTitle: job.title, phase: 'completed',
+                    projectId: job.task.project_id, projectRevision: job.task.project_revision});
+                window.MathBankDocumentImportSession.showQuestions(parsedQuestionsData);
+                renderSourceIntegrityReport(job.task.diagnostics);
+                window.MathBankDocumentImportSession?.completed(job.task, parsedQuestionsData);
+                startDocumentResultRetention(job.taskId);
+                document.getElementById('importPlaceholder').classList.add('hidden');
+                document.getElementById('importLoadingState').classList.add('hidden');
+                document.getElementById('parsedQuestionsWrapper').classList.remove('hidden');
+            },
+            async save(job, checkpoint) {
+                this.show(job);
+                const generation = parsedQuestionsGeneration;
+                if (job.generateAnswers) await processAsyncAnswerGeneration(parsedQuestionsData, generation);
+                if (generation !== parsedQuestionsGeneration) throw new Error('当前导入会话已变化，队列停止入库。');
+                document.querySelectorAll('.card-select-checkbox').forEach(cb => { if (!cb.disabled) cb.checked = true; });
+                updateSelectedCount();
+                await checkpoint(this.snapshot());
+                await saveAllParsedQuestions({unattended: true});
+                if (generation !== parsedQuestionsGeneration) throw new Error('当前导入会话已变化，请核对入库结果。');
+                window.MathBankDocumentImportSession?.flush();
+                return this.snapshot();
+            }
+        };

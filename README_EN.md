@@ -30,7 +30,8 @@ With just basic LaTeX math formula syntax, MathBank empowers frontline math teac
   * **Three PDF Strategies**: The default **Smart Text & Image Extraction (智能图文提取（推荐）)** extracts text, formulas, and figures and checks figure ownership. **Text First (文字优先)** prioritizes native text and formulas with OCR when needed, while **Full-Page Recognition (全页识图)** recognizes pages via VLM; the latter two require manual figure insertion.
   * **PDF workflow test branch**: If paper splitting encounters a retryable failure after OCR, choose **重试拆题** (Retry splitting) to continue the same task. You can edit question cards while the app checks source pages, then import the cards after review.
   * **Dependency-Free Word Import**: Structurally converts Office OMML and parses MathType structures from OLE `Equation Native` streams without requiring Office or MathType, keeping preview images for formulas that need manual review.
-  * **Review Notice**: Markdown support remains experimental; automatic extraction and model review can add waiting time, so always check stems, formulas, figures, and answers against the original before importing.
+  * **Word batch queue (current source)**: Select or drop multiple `.docx` files, then choose **开始 / 继续队列** (Start / Continue queue) to split, check duplicates and import each paper in order. Suspected duplicates and questions that fail validation remain available for review. The queue retains up to 100 papers and uses the current verification and answer-generation switches. Keep the page open; you can pause after the current paper. After a refresh, explicitly continue to reconnect the original task. Uncertain save receipts are never automatically replayed.
+  * **Review Notice**: Markdown support remains experimental; automatic extraction and model review can add waiting time. Check stems, formulas, figures, and answers against the original before teaching or other formal use.
 
 ---
 
