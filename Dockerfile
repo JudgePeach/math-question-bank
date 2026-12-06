@@ -11,8 +11,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # Native PDF/TikZ and editable Word export are available without downloading
 # desktop-only runtime components inside the running container.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates python3 python3-venv pandoc fonts-noto-cjk fonts-liberation \
+# exam-zh's font=times requires Times New Roman, Arial and Courier New.
+# Install CJK/system fonts and refresh their cache in one reusable image layer.
+# TeX Live supplies Fandol; CJKmath in the PDF template routes Chinese math
+# punctuation to it, since installing fonts does not make XITS fall back.
+RUN sed -i '/^Components:/ { /contrib/! s/$/ contrib/; }' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+       ca-certificates python3 python3-venv pandoc \
+       fontconfig fonts-noto-cjk fonts-liberation ttf-mscorefonts-installer \
+    && fc-cache -f \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 mathbank \
     && useradd --uid 10001 --gid mathbank --create-home mathbank
@@ -29,17 +37,8 @@ COPY templates/ ./templates/
 COPY scripts/__init__.py scripts/serve.py scripts/check_tex_runtime.py ./scripts/
 RUN mkdir -p /data && chown mathbank:mathbank /data
 
-# exam-zh's font=times selects Times New Roman, Arial and Courier New.
-# Install the actual families before the existing non-root compilation check.
-RUN sed -i '/^Components:/ { /contrib/! s/$/ contrib/; }' /etc/apt/sources.list.d/debian.sources \
-    && apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-       fontconfig ttf-mscorefonts-installer \
-    && fc-cache -f \
-    && rm -rf /var/lib/apt/lists/*
-
 USER mathbank
-# Validate with the actual service user, font cache and runtime libraries.
+# Validate with the actual service user, including CJK punctuation in math.
 RUN python -m scripts.check_tex_runtime --require-year 2026 --smoke
 VOLUME ["/data"]
 EXPOSE 8000

@@ -912,6 +912,11 @@ def build_latex_document(
     lines.append(r"\tracinglostchars=3")
     # Fandol ships with TeX Live and avoids platform-specific ctex font names
     # such as STHeiti, which XeLaTeX may fail to resolve on macOS.
+    # Installed CJK fonts alone do not provide math fallback for XITS. Let
+    # xeCJK assign CJK letters/punctuation to the CJK math family, including
+    # script/fraction styles, without rewriting authored source or ASCII math.
+    # Pass this before ctex loads xeCJK and registers its begin-document hook.
+    lines.append(r"\PassOptionsToPackage{CJKmath=true}{xeCJK}")
     lines.append(r"\documentclass[fontset=fandol]{exam-zh}")
     # Stable high-school mathematics baseline. Keep packages that alter core
     # math semantics (for example physics/unicode-math) out of this default.

@@ -74,7 +74,11 @@ def _smoke(work, output):
               "answer_markdown": "答案为 $1$。"}, "score": 5},
              {"question": {"id": 2, "question_type": "detailed_answer", "content":
               r"在 $\parallelogram ABCD$ 中，圆弧 $\wideparen{AB}$，$\ang{30}$，$20\celsius$，$5\permil$。" + diagram,
-              "answer_markdown": r"计算 $\sfrac{1}{2}$。"}, "score": 10}]
+              "answer_markdown": r"计算 $\sfrac{1}{2}$。"}, "score": 10},
+             {"question": {"id": 3, "question_type": "fill_in_blank", "content":
+              r"数学中文标点 $x，y；z：w、v。$；$x_{，}+y^{；}+\frac{a，b}{c：d}$；"
+              r"$\left（\frac{x}{y}\right）+\text{（中文，条件）}$；结果\fillin后继续。",
+              "answer_markdown": r"$a，b；c：d、e。$"}, "score": 5}]
     pdfs = {}
     for paper_type in ("exam", "quiz", "exam_19"):
         print(f"[TeX smoke] {paper_type}", flush=True)

@@ -188,7 +188,7 @@ docker compose down
 
 **填空宏导出兼容（当前源码）**：`\fillin` 后直接紧接汉字时，PDF/LaTeX 导出会自动补上不显示的命令分隔，例如将 `\fillin后` 适配为 `\fillin{}后`。无需逐题补空格，题库原文保持不变。
 
-**全角括号导出兼容（当前源码）**：公式中的 `（ ）`（含伸缩括号和上下标）使用数学括号字形，避免 XITS 缺字；正文中的中文括号保持原样。
+**中文标点与全角括号导出兼容（当前源码）**：公式中的中文和 `，。；：！？、` 由 xeCJK 使用 Fandol 中文字体绘制，支持上下标和分式；`（ ）`（含伸缩括号和上下标）继续使用数学括号字形，正文与 `\text{...}` 保持中文排版。题库原文不改写；仅安装中文字体不会让 XITS 数学字体自动回退。Docker 字体安装和缓存刷新集中在可复用构建层，构建检查包含数学中文标点；已有容器需运行 `docker compose up -d --build` 更新。
 
 **TeX Live 主机检查**：PDF、TikZ 和 Word 公式图片回退共用 XeLaTeX 发现与编译限制；优先使用 `MATHBANK_XELATEX_PATH` 指定的编译器，其次 `MATHBANK_TEXLIVE_BIN` 指定的 bin 目录，再使用 `PATH`，macOS 另支持 `/Library/TeX/texbin`。环境配置可放在 `.env`，修改后重启。Windows bin 目录通常为 `C:/texlive/2026/bin/windows`，Linux 为 `/usr/local/texlive/2026/bin/x86_64-linux`（ARM 主机以本机安装目录为准）。不自动扫描整个磁盘或运行 tlmgr 安装更新。
 
