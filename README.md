@@ -185,6 +185,10 @@ docker compose down
 
 部署后在网页设置 API，配置保存到卷内 `/data/.env`，重启后保留。镜像不会复制本机数据库、上传文件、密钥或内部工具；已有题库须通过完整备份恢复到新实例。容器以前台单进程运行，由 Docker 正常停止，无浏览器或桌面依赖。源码部署也可在启动进程前设置 `MATHBANK_DATA_DIR` 指定独立数据目录；相对路径以项目根目录为准，资源仍从源码目录加载。该变量不能仅写在 `.env` 中。此程序的访问者拥有题库操作权限，局域网部署应使用可信网络，公网访问应先配置反向代理鉴权。
 
+**填空宏导出兼容（当前源码）**：`\fillin` 后直接紧接汉字时，PDF/LaTeX 导出会自动补上不显示的命令分隔，例如将 `\fillin后` 适配为 `\fillin{}后`。无需逐题补空格，题库原文保持不变。
+
+**全角括号导出兼容（当前源码）**：公式中的 `（ ）`（含伸缩括号和上下标）使用数学括号字形，避免 XITS 缺字；正文中的中文括号保持原样。
+
 **TeX Live 主机检查**：PDF、TikZ 和 Word 公式图片回退共用 XeLaTeX 发现与编译限制；优先使用 `MATHBANK_XELATEX_PATH` 指定的编译器，其次 `MATHBANK_TEXLIVE_BIN` 指定的 bin 目录，再使用 `PATH`，macOS 另支持 `/Library/TeX/texbin`。环境配置可放在 `.env`，修改后重启。Windows bin 目录通常为 `C:/texlive/2026/bin/windows`，Linux 为 `/usr/local/texlive/2026/bin/x86_64-linux`（ARM 主机以本机安装目录为准）。不自动扫描整个磁盘或运行 tlmgr 安装更新。
 
 ```bash

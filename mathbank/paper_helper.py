@@ -9,7 +9,7 @@ from .content_sources import (
     content_sources_notice,
 )
 from .export_preflight import assert_tex_image_files
-from .fillin import normalize_fillin_math_wrappers
+from .fillin import normalize_fillin_math_wrappers, normalize_fillin_cjk_boundaries
 from .paper_layout import item_solution_space_cm
 from .content_locks import _reference_literal_ranges
 from .question_assets import image_reference_spans, markdown_literal_ranges
@@ -642,7 +642,8 @@ def clean_content_for_latex(
     # Repair legacy/model-only math wrappers in the export copy. Do not run
     # general underscore normalization over historical question source here.
     from .fillin_placeholders import normalize_fillin_placeholder_clusters
-    text = normalize_fillin_placeholder_clusters(normalize_fillin_math_wrappers(text))
+    text = normalize_fillin_cjk_boundaries(
+        normalize_fillin_placeholder_clusters(normalize_fillin_math_wrappers(text)))
     visual_tokens = set(tikz_blocks)
     text = normalize_school_math_symbols(text, target="latex")
     text = _normalize_display_array_tags(text)
@@ -915,6 +916,11 @@ def build_latex_document(
     # Stable high-school mathematics baseline. Keep packages that alter core
     # math semantics (for example physics/unicode-math) out of this default.
     lines.append(r"\usepackage{amsmath,mathtools,cancel,cases,mhchem,siunitx,extarrows}")
+    # XITS has mathematical parentheses, but no CJK fullwidth glyphs. Alias
+    # their math/delimiter codes only; prose and \text keep their CJK font.
+    # Run after unicode-math has initialized its operator family.
+    lines.append(r'\AtBeginDocument{\Umathcode"FF08=4 0 "0028\relax\Umathcode"FF09=5 0 "0029\relax'
+                 r'\Udelcode"FF08=0 "0028\relax\Udelcode"FF09=0 "0029\relax}')
     fraction_sources = []
     for item in questions_data:
         question = item.get("question", {})

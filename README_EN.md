@@ -186,6 +186,10 @@ The container listens on `0.0.0.0:8000`. Open `http://SERVER_IP:8000`. The image
 
 Configure APIs in the web settings after deployment; they persist in `/data/.env`. Local databases, uploads, credentials and private tools are excluded from the image. Move an existing library using a full backup and restore. The container runs one foreground worker and stops normally through Docker, with no browser or desktop requirement. Source deployments may also set `MATHBANK_DATA_DIR` before starting the process; relative paths resolve from the project root, while bundled resources stay in the source tree. Setting this variable only inside `.env` is insufficient. Visitors can operate the library: use a trusted network or an authenticated reverse proxy for public access.
 
+**Fill-in command boundaries (current source)**: When `\fillin` directly precedes a Chinese character, PDF/LaTeX export adds an invisible command separator, adapting `\fillin后` to `\fillin{}后`. You do not need to insert spaces in individual questions; the stored source stays unchanged.
+
+**Fullwidth parentheses (current source)**: In formulas, `（ ）` use mathematical parenthesis glyphs, including stretchable delimiters and subscripts/superscripts, avoiding missing-glyph errors in XITS. Chinese parentheses in prose remain unchanged.
+
 **TeX Live host checks**: PDF, TikZ and Word formula image fallback share XeLaTeX discovery and restricted compilation. Discovery prefers `MATHBANK_XELATEX_PATH`, then the bin directory in `MATHBANK_TEXLIVE_BIN`, then `PATH`, with `/Library/TeX/texbin` as a macOS fallback. These settings may be saved in `.env`; restart after changing them. Typical bin paths are `C:/texlive/2026/bin/windows` on Windows and `/usr/local/texlive/2026/bin/x86_64-linux` on Linux; use your installation's directory on ARM. The application does not scan the entire disk or run tlmgr installs/updates.
 
 ```bash
