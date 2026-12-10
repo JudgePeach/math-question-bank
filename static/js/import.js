@@ -1979,6 +1979,7 @@
         window.selectClassifiedChoiceType = selectClassifiedChoiceType;
         window.applyClassifyKnowledgePointsOnly = applyClassifyKnowledgePointsOnly;
 
+        // Delete Question
         function confirmQuestionDeletion(impact, trigger, changed) {
             return new Promise(resolve => {
                 const modal = document.createElement('div');
