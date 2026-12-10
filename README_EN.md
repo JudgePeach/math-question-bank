@@ -10,9 +10,11 @@
 
 It provides second-level real-time previews of LaTeX formulas and geometric figures, deeply integrated with one-click exam paper creation, A4 simulation canvas layout, Gaokao-level PDF / Word exam export, AI problem solving, and one-click formula OCR recognition. No frontend build step is required: the Windows 10/11 x64 portable package bundles Python and its matching app-local VC++ Runtime so it runs right after extraction; the macOS package automatically detects Python 3.10+ on your Mac and prepares an isolated `venv`.
 
-![MathBank Home Dashboard (Ocean Blue Theme)](docs/images/screenshot1.png)
+The screenshots show a demo library running the current GitHub source. A fresh workspace defaults to vermilion and remembers the selected accent color. The V3.1.1 portable archives use the interface from that release.
 
-![MathBank Question Bank and Solution Preview (Ocean Blue Theme)](docs/images/screenshot2.png)
+![MathBank Home Dashboard (Vermilion Theme)](docs/images/screenshot1.png)
+
+![MathBank Question Bank and Solution Preview (Vermilion Theme)](docs/images/screenshot2.png)
 
 ---
 
@@ -116,6 +118,7 @@ flowchart LR
 
 ### 3. AI Paper Selection & PDF Diagnostics
 - **Chinese text in LaTeX/PDF export (current source)**. Export separates a fill-in macro from adjacent Chinese text and renders fullwidth parentheses and Chinese punctuation inside formulas. Stored question text retains its original form.
+- **Build a paper with the keyboard** (current source). Press Tab to reach a question’s move-up or move-down button, then press Enter to move it within its question type. Focus follows the question. On a narrow screen, focus **选题** (Select Questions) or **卷面预览** (Paper Preview) and use the Left and Right arrow keys to switch tabs.
 - **Jump to a question list page** (current source): In the paper workspace, enter a page number at the bottom of the All Questions or Selected Questions list, then press Enter or click **跳转** (Go). The field appears when the list has more than one page.
 - **AI Selection with Gaokao References & Curriculum Standards**: In **AI 选题** (1–30 questions; explicit counts in your prompt take priority), selection respects your current filters, excludes questions already in the draft, optionally references recent complete Gaokao papers in your bank for style and difficulty progression, and automatically attaches matched excerpts from the bundled curriculum standards with clause and page citations.
 - **On-Demand Full Reading for Finalists**: Initial screening retains sub-question outlines, and long or illustrated finalists can receive one additional full-stem read with the same model. Missing images, budget overflow, or unavailable AI fall back to clearly labeled local selection rules for teacher review.
@@ -133,7 +136,7 @@ flowchart LR
 
 ## 🚀 Quick Start
 
-**Version and downloads (verified 2026-11-25)**: Source version **3.1.1** fixes where screenshots are inserted when pasted into the solution editor and improves TikZ spatial projection and point-label placement. The latest official GitHub portable download is [**V3.1.1**](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.1), published on **November 23, 2026** (China Standard Time).
+**Version and downloads**. As of December 10, 2026, the source version is **3.1.1**. The latest official GitHub portable download is [**V3.1.1**](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.1), published on **November 23, 2026** (China Standard Time). It fixes where screenshots are inserted when pasted into the solution editor and improves TikZ spatial projection, point-label placement, and 3D redrawing.
 
 ### 📦 Option 1: Download Portable Package (Recommended for Teachers)
 

@@ -1224,12 +1224,13 @@ def test_static_dialogs_expose_modal_semantics_and_accessible_names():
     assert lightbox["aria-label"]
 
     workspace_button = elements["workspaceDropdownBtn"]
-    assert workspace_button["role"] == "button"
-    assert workspace_button["tabindex"] == "0"
-    assert workspace_button["aria-haspopup"] == "menu"
-    assert workspace_button["aria-expanded"] == "false"
-    assert workspace_button["aria-label"]
-    for button_id in ("themeDropdownBtn", "darkModeBtn", "statsOpenBtn"):
+    for button in (workspace_button, elements["themeDropdownBtn"]):
+        assert button["type"] == "button"
+        assert button["aria-expanded"] == "false"
+        assert "aria-haspopup" not in button
+        assert all(label in elements for label in button["aria-labelledby"].split())
+        assert "hidden" in elements[button["aria-controls"]]
+    for button_id in ("darkModeBtn", "statsOpenBtn"):
         assert elements[button_id]["aria-label"]
 
 
@@ -1902,7 +1903,7 @@ def test_final_ui_polish_shares_rhythm_feedback_and_dark_surfaces():
     assert ".dark #paperQuestionStream > .space-y-4" in css_source
     assert ".dark .records-primary-action" in css_source
     assert ".dark .saved-paper-pdf-action" in css_source
-    assert ".dark .import-workspace-heading h3" in css_source
+    assert ".dark .import-workspace-heading h1" in css_source
     assert "min-height: min(520px, calc(100dvh - 180px))" in css_source
     assert 'role="status" aria-live="polite"' in index_source
 

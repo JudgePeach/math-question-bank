@@ -16,7 +16,7 @@
     <script>
         // Prevent theme and workspace flash
         (function() {
-            const savedTheme = localStorage.getItem('theme-color') || 'violet';
+            const savedTheme = localStorage.getItem('theme-color') || 'crimson';
             const savedDarkMode = localStorage.getItem('dark-mode') === 'true';
             document.documentElement.classList.add(`theme-${savedTheme}`);
             if (savedDarkMode) {
@@ -146,15 +146,16 @@
                 <img src="/static/favicon.png" alt="MathBank Logo" class="w-full h-full object-cover">
             </div>
             <div class="relative" id="workspaceDropdownContainer">
-                <div onclick="toggleWorkspaceDropdown(event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleWorkspaceDropdown(event)}" id="workspaceDropdownBtn" role="button" tabindex="0" aria-label="切换工作台" aria-haspopup="menu" aria-expanded="false" class="group cursor-pointer rounded-xl px-2 py-1 -mx-2 hover:bg-slate-200/50 dark:hover:bg-slate-800/60 active:scale-95 transition-all" title="点击切换工作台">
+                <button type="button" id="workspaceDropdownBtn" aria-labelledby="workspaceDropdownLabel currentWorkspaceName" aria-controls="workspaceDropdownMenu" aria-expanded="false" class="group text-left cursor-pointer rounded-xl px-2 py-1 -mx-2 hover:bg-slate-200/50 dark:hover:bg-slate-800/60 active:scale-95 transition-all" title="点击切换工作台">
+                    <span id="workspaceDropdownLabel" class="sr-only">切换工作台</span>
                     <span class="font-semibold text-lg tracking-tight font-['Outfit'] brand-title block">MathBank</span>
-                    <div class="flex items-center space-x-1 -mt-1">
+                    <span class="flex items-center space-x-1 -mt-1">
                         <span id="currentWorkspaceName" class="text-sm font-medium text-slate-700 dark:text-slate-200">工作台</span>
                         <i class="fa-solid fa-chevron-down text-[9px] text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-300 transition-transform duration-200" id="workspaceDropdownArrow"></i>
-                    </div>
-                </div>
+                    </span>
+                </button>
                 <!-- Workspace Dropdown Menu -->
-                <div id="workspaceDropdownMenu" role="menu" class="glass-dropdown absolute left-0 mt-2 w-52 py-1.5 rounded-2xl border border-slate-200/70 bg-white/95 backdrop-blur-xl shadow-xl transition-all duration-200 scale-90 opacity-0 pointer-events-none origin-top-left z-50">
+                <div id="workspaceDropdownMenu" hidden class="glass-dropdown absolute left-0 mt-2 w-52 py-1.5 rounded-2xl border border-slate-200/70 bg-white/95 backdrop-blur-xl shadow-xl z-50">
                     <button onclick="selectWorkspace('dashboard', '工作台')" class="glass-dropdown-item w-full px-3.5 py-2.5 text-xs text-left flex items-center justify-between font-medium rounded-xl" id="ws-btn-dashboard">
                         <span>工作台</span>
                         <i class="fa-solid fa-check text-[10px] text-brand-600 dark:text-brand-500" id="ws-check-dashboard"></i>
@@ -189,13 +190,14 @@
             <div class="flex items-center space-x-2 bg-slate-100/60 p-1.5 rounded-xl border border-slate-200/50 relative dark:bg-slate-800/40 dark:border-slate-700/50">
                 <!-- Dropdown Trigger -->
                 <div class="relative" id="themeDropdownContainer">
-                    <button onclick="toggleThemeDropdown(event)" id="themeDropdownBtn" aria-label="切换主题配色" aria-haspopup="menu" aria-expanded="false" class="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 hover:bg-white/60 active:scale-95 transition-all focus:outline-none dark:text-slate-200 dark:hover:bg-slate-700/40" title="切换主题配色">
-                        <span id="currentThemeDot" class="w-3.5 h-3.5 rounded-full bg-[#8b5cf6] border border-white"></span>
-                        <span id="currentThemeName">罗兰紫</span>
+                    <button type="button" id="themeDropdownBtn" aria-labelledby="currentThemeName themeDropdownLabel" aria-controls="themeDropdownMenu" aria-expanded="false" class="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 hover:bg-white/60 active:scale-95 transition-all dark:text-slate-200 dark:hover:bg-slate-700/40" title="切换主题配色">
+                        <span id="currentThemeDot" class="w-3.5 h-3.5 rounded-full bg-[#ac3b30] border border-white"></span>
+                        <span id="currentThemeName">朱砂红</span>
+                        <span id="themeDropdownLabel" class="sr-only">切换主题配色</span>
                         <i class="fa-solid fa-chevron-down text-[9px] text-slate-400 transition-transform duration-200" id="themeDropdownArrow"></i>
                     </button>
                     <!-- Dropdown Menu -->
-                    <div id="themeDropdownMenu" role="menu" class="glass-dropdown absolute left-0 mt-2.5 w-36 py-1.5 rounded-2xl border border-slate-200/70 bg-white/95 backdrop-blur-xl shadow-xl transition-all duration-200 scale-90 opacity-0 pointer-events-none origin-top-left z-50">
+                    <div id="themeDropdownMenu" hidden class="glass-dropdown absolute left-0 mt-2.5 w-36 py-1.5 rounded-2xl border border-slate-200/70 bg-white/95 backdrop-blur-xl shadow-xl z-50">
                         <button onclick="selectTheme('obsidian')" class="glass-dropdown-item w-full px-3.5 py-2 text-xs text-left flex items-center space-x-2 rounded-xl">
                             <span class="w-2.5 h-2.5 rounded-full bg-[#0f172a] shrink-0 border border-slate-400/40"></span>
                             <span>曜石黑</span>
@@ -222,8 +224,8 @@
                             <i class="fa-solid fa-check text-[9px] text-brand-600 dark:text-brand-500 ml-auto hidden" id="check-amber"></i>
                         </button>
                         <button onclick="selectTheme('crimson')" class="glass-dropdown-item w-full px-3.5 py-2 text-xs text-left flex items-center space-x-2 rounded-xl">
-                            <span class="w-2.5 h-2.5 rounded-full bg-[#f43f5e] shrink-0"></span>
-                            <span>玫瑰红</span>
+                            <span class="w-2.5 h-2.5 rounded-full bg-[#ac3b30] shrink-0"></span>
+                            <span>朱砂红</span>
                             <i class="fa-solid fa-check text-[9px] text-brand-600 dark:text-brand-500 ml-auto hidden" id="check-crimson"></i>
                         </button>
                     </div>
@@ -268,7 +270,6 @@
             <div class="dashboard-shell custom-scrollbar">
                 <header class="dashboard-header">
                     <div class="dashboard-heading">
-                        <span class="dashboard-heading-icon" aria-hidden="true"><i class="fa-solid fa-wand-magic-sparkles"></i></span>
                         <div>
                             <h1 id="dashboardTitle">积累好题，轻松备课</h1>
                             <p>管理题目、编排试卷，让日常教学准备更有条理。</p>
@@ -354,9 +355,9 @@
         
         <!-- Workspace 1: Bank management workspace -->
         <div id="bankWorkspaceSection" class="bank-workspace bank-browser w-full h-full overflow-hidden hidden">
+            <h1 class="sr-only" id="bankWorkspaceTitle">题库管理</h1>
             <div class="bank-controls question-filter-anchor">
                 <header class="bank-management-header workspace-command-bar" aria-label="题库工具栏">
-                    <h1 class="sr-only">题库管理</h1>
                     <div id="sidebarTopPanel" class="flex flex-col shrink-0 overflow-hidden">
                         <!-- Sidebar Navigation Tabs - Apple Glass Style -->
                         <div class="bank-sidebar-tabs px-4 pt-1.5 pb-0 shrink-0">
@@ -1072,10 +1073,10 @@
             <!-- Title Bar - Apple Glass Style -->
             <div class="bank-preview-toolbar sticky top-0 glass-panel px-5 py-4 flex justify-between items-center z-10">
                 <button type="button" class="bank-detail-back glass-btn" onclick="closeBankDetail()"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> 返回列表</button>
-                <span class="font-bold text-sm tracking-wide text-slate-600 flex items-center space-x-1.5">
+                <h2 class="font-bold text-sm tracking-wide text-slate-600 flex items-center space-x-1.5">
                     <i class="fa-solid fa-file-invoice text-indigo-500"></i>
                     <span>题目详情</span>
-                </span>
+                </h2>
                 <button type="button" id="editQuestionFromPreviewBtn" disabled onclick="openQuestionEditorModal()" class="bank-detail-edit-btn glass-btn-primary rounded-xl" aria-label="编辑当前题目">
                     <i class="fa-solid fa-pen" aria-hidden="true"></i>
                     <span>编辑</span>
@@ -1109,10 +1110,10 @@
                         <!-- Analysis Panel (Smooth reveal collapsible) -->
                         <div class="border-t border-dashed border-slate-200 pt-4 space-y-3" id="paperAnalysisWrapper">
                             <div class="flex justify-between items-center">
-                                <h5 class="text-xs font-extrabold tracking-wider text-slate-400 uppercase flex items-center space-x-1.5">
+                                <h3 class="text-xs font-extrabold tracking-wider text-slate-400 uppercase flex items-center space-x-1.5">
                                     <i class="fa-solid fa-signature text-brand-500"></i>
                                     <span>参考答案与详细解析</span>
-                                </h5>
+                                </h3>
                                 <button type="button" onclick="togglePaperAnalysis()" id="toggleAnalysisBtn" class="flex items-center space-x-1 px-3 py-1 bg-brand-50 hover:bg-brand-100 text-brand-700 rounded-lg text-xs font-bold transition-all border border-brand-100">
                                     <i class="fa-solid fa-eye-slash" id="analysisIcon"></i>
                                     <span id="analysisText">隐藏解析</span>
@@ -1134,10 +1135,10 @@
                         
                         <!-- Review Panel (Only shown if review is not empty) -->
                         <div class="border-t border-dashed border-slate-200 pt-4 space-y-2 hidden" id="paperReviewWrapper">
-                            <h5 class="text-xs font-extrabold tracking-wider text-indigo-500 uppercase flex items-center space-x-1.5">
+                            <h3 class="text-xs font-extrabold tracking-wider text-indigo-500 uppercase flex items-center space-x-1.5">
                                 <i class="fa-solid fa-comment-dots text-indigo-500 text-xs"></i>
                                 <span>名师评述与教学思考</span>
-                            </h5>
+                            </h3>
                             <div class="p-4 rounded-xl bg-indigo-50/30 border border-indigo-100/50 leading-relaxed text-xs text-indigo-950 preview-box select-text" id="paperReviewContent">
                                 <!-- Injected by JS -->
                             </div>
@@ -1145,10 +1146,10 @@
                         
                         <!-- Associated Questions Panel (Only shown if there are associated questions) -->
                         <div class="border-t border-dashed border-slate-200 pt-4 space-y-2.5 hidden" id="paperAssociatedWrapper">
-                            <h5 class="text-xs font-extrabold tracking-wider text-teal-600 uppercase flex items-center space-x-1.5">
+                            <h3 class="text-xs font-extrabold tracking-wider text-teal-600 uppercase flex items-center space-x-1.5">
                                 <i class="fa-solid fa-circle-nodes text-teal-500 text-xs"></i>
                                 <span>关联题目群组</span>
-                            </h5>
+                            </h3>
                             <div class="space-y-2 text-xs max-h-48 overflow-y-auto custom-scrollbar" id="paperAssociatedList">
                                 <!-- Injected by JS -->
                             </div>
@@ -1171,8 +1172,8 @@
             <div class="paper-studio-frame" data-mobile-pane="questions">
                 <h1 class="sr-only">智能组卷</h1>
                 <div class="paper-mobile-switch" role="tablist" aria-label="组卷视图">
-                    <button type="button" role="tab" aria-selected="true" data-paper-pane="questions" onclick="setPaperMobilePane('questions')">选题</button>
-                    <button type="button" role="tab" aria-selected="false" data-paper-pane="preview" onclick="setPaperMobilePane('preview')">卷面预览</button>
+                    <button type="button" id="paperQuestionsTab" role="tab" aria-controls="paperQuestionsPanel" aria-selected="true" data-paper-pane="questions" onclick="setPaperMobilePane('questions')">选题</button>
+                    <button type="button" id="paperPreviewTab" role="tab" aria-controls="paperPreviewPanel" aria-selected="false" tabindex="-1" data-paper-pane="preview" onclick="setPaperMobilePane('preview')">卷面预览</button>
                 </div>
                 <div class="paper-config-panel workspace-command-panel">
                     <div id="paperFilterSection" class="paper-filter-content">
@@ -1181,7 +1182,7 @@
                 </div>
                 <div class="paper-studio-body" data-mobile-pane="questions">
                     <!-- Left: configuration and question stream -->
-                    <section class="paper-library-column" aria-label="组卷配置与题目资源">
+                    <section id="paperQuestionsPanel" class="paper-library-column" aria-label="组卷配置与题目资源">
 
 
                         <div class="paper-question-panel">
@@ -1204,7 +1205,7 @@
                     </div>
 
                     <!-- Right: live paper preview and existing management actions -->
-                    <aside class="paper-preview-column" aria-label="试卷预览与导出">
+                    <aside id="paperPreviewPanel" class="paper-preview-column" aria-label="试卷预览与导出">
                         <div class="paper-panel-heading paper-preview-heading">
                             <div>
                                 <strong><i class="fa-solid fa-file-lines" aria-hidden="true"></i> 试卷预览</strong>
@@ -1223,12 +1224,13 @@
 
         <!-- Workspace 3: Saved paper records -->
         <section id="recordsWorkspaceSection" class="records-workspace hidden w-full h-full overflow-hidden" aria-labelledby="recordsWorkspaceTitle">
+            <h1 id="recordsWorkspaceTitle" class="sr-only">试卷记录</h1>
             <div class="records-workspace-shell">
                 <header class="records-workspace-header">
                     <div class="workspace-context-heading records-workspace-heading">
                         <span class="records-workspace-heading-icon" aria-hidden="true"><i class="fa-solid fa-clock-rotate-left"></i></span>
                         <div>
-                            <h2 id="recordsWorkspaceTitle">试卷记录</h2>
+                            <h2>试卷记录</h2>
                             <p>按标题查找试卷，继续编辑或导出</p>
                         </div>
                     </div>
@@ -1281,7 +1283,7 @@
         <section id="qaWorkspaceSection" class="qa-workspace hidden w-full h-full" aria-labelledby="qaWorkspaceTitle">
             <div class="qa-workspace-content">
                 <div class="qa-heading">
-                    <h2 id="qaWorkspaceTitle">QA · 常见问题</h2>
+                    <h1 id="qaWorkspaceTitle">QA · 常见问题</h1>
                     <p>MathBank 使用问答</p>
                     <p id="qaSourceNote" class="qa-source-note"></p>
                 </div>
@@ -1558,7 +1560,7 @@
                                 <div class="p-3 glass-card rounded-xl space-y-1.5 shadow-sm">
                                     <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-200">AI 智能解题模型 (PREFER_SOLVE_MODEL)</label>
                                     <div class="flex items-center space-x-2">
-                                        <select id="solveModelProvider" onchange="onModelProviderChange('solve')" class="glass-select w-[92px] shrink-0 px-2 py-1.5 rounded-lg text-xs">
+                                        <select id="solveModelProvider" aria-label="AI 解题模型供应商" onchange="onModelProviderChange('solve')" class="glass-select w-[92px] shrink-0 px-2 py-1.5 rounded-lg text-xs">
                                             <option value="deepseek">DeepSeek</option>
                                             <option value="siliconflow">硅基流动</option>
                                             <option value="bailian">阿里百炼</option>
@@ -1575,7 +1577,7 @@
                                 <div class="p-3 glass-card rounded-xl space-y-1.5 shadow-sm">
                                     <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-200">试卷智能拆解模型 (PREFER_PARSE_MODEL)</label>
                                     <div class="flex items-center space-x-2">
-                                        <select id="parseModelProvider" onchange="onModelProviderChange('parse')" class="glass-select w-[92px] shrink-0 px-2 py-1.5 rounded-lg text-xs">
+                                        <select id="parseModelProvider" aria-label="试卷拆解模型供应商" onchange="onModelProviderChange('parse')" class="glass-select w-[92px] shrink-0 px-2 py-1.5 rounded-lg text-xs">
                                             <option value="deepseek">DeepSeek</option>
                                             <option value="siliconflow">硅基流动</option>
                                             <option value="bailian">阿里百炼</option>
@@ -1592,7 +1594,7 @@
                                 <div class="p-3 glass-card rounded-xl space-y-1.5 shadow-sm">
                                     <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-200">题目智能分类模型 (PREFER_CLASSIFY_MODEL)</label>
                                     <div class="flex items-center space-x-2">
-                                        <select id="classifyModelProvider" onchange="onModelProviderChange('classify')" class="glass-select w-[92px] shrink-0 px-2 py-1.5 rounded-lg text-xs">
+                                        <select id="classifyModelProvider" aria-label="题目分类模型供应商" onchange="onModelProviderChange('classify')" class="glass-select w-[92px] shrink-0 px-2 py-1.5 rounded-lg text-xs">
                                             <option value="deepseek">DeepSeek</option>
                                             <option value="siliconflow">硅基流动</option>
                                             <option value="bailian">阿里百炼</option>
@@ -1617,7 +1619,7 @@
                                 <div class="p-3 glass-card rounded-xl space-y-1.5 shadow-sm">
                                     <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-200">默认公式识图模型 (DEFAULT_OCR_ENGINE)</label>
                                     <div class="flex items-center space-x-2">
-                                        <select id="ocrModelProvider" onchange="onModelProviderChange('ocr')" class="glass-select w-[92px] shrink-0 px-2 py-1.5 rounded-lg text-xs">
+                                        <select id="ocrModelProvider" aria-label="公式识图模型供应商" onchange="onModelProviderChange('ocr')" class="glass-select w-[92px] shrink-0 px-2 py-1.5 rounded-lg text-xs">
                                             <option value="siliconflow">硅基流动</option>
                                             <option value="deepseek">DeepSeek</option>
                                             <option value="bailian">阿里百炼</option>
@@ -1634,7 +1636,7 @@
                                 <div class="p-3 glass-card rounded-xl space-y-1.5 shadow-sm">
                                     <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-200">高级 TikZ 绘图模型 (PREFER_DRAW_MODEL)</label>
                                     <div class="flex items-center space-x-2">
-                                        <select id="drawModelProvider" onchange="onModelProviderChange('draw')" class="glass-select w-[92px] shrink-0 px-2 py-1.5 rounded-lg text-xs">
+                                        <select id="drawModelProvider" aria-label="TikZ 绘图模型供应商" onchange="onModelProviderChange('draw')" class="glass-select w-[92px] shrink-0 px-2 py-1.5 rounded-lg text-xs">
                                             <option value="siliconflow">硅基流动</option>
                                             <option value="bailian">阿里百炼</option>
                                             <option value="zhongzhan_gpt">中转站 A</option>
@@ -2172,14 +2174,14 @@
                 <div class="import-workspace-heading">
                     <span class="import-workspace-heading-icon" aria-hidden="true"><i class="fa-solid fa-file-import"></i></span>
                     <div>
-                        <h3 id="importWorkspaceTitle" class="font-bold text-lg text-slate-800">导入中心</h3>
+                        <h1 id="importWorkspaceTitle" class="font-bold text-lg text-slate-800">导入中心</h1>
                         <p>PDF、Word、LaTeX 与 Markdown 试卷的拆解、审查和批量入库</p>
                     </div>
                 </div>
             </div>
 
             <ol class="import-workspace-steps" aria-label="试卷导入流程">
-                <li class="is-current"><span>1</span><div><strong>选择试卷</strong><small>上传或粘贴原始内容</small></div></li>
+                <li aria-current="step"><span>1</span><div><strong>选择试卷</strong><small>上传或粘贴原始内容</small></div></li>
                 <li><span>2</span><div><strong>解析配置</strong><small>范围、策略与配图</small></div></li>
                 <li><span>3</span><div><strong>AI 拆解</strong><small>切分题目并匹配属性</small></div></li>
                 <li><span>4</span><div><strong>审查入库</strong><small>校对后批量保存</small></div></li>
@@ -2373,7 +2375,7 @@
                             <i class="fa-solid fa-robot animate-bounce"></i>
                         </div>
                         <div>
-                            <h4 class="ui-state-title font-bold text-slate-700 text-sm">等待拆解</h4>
+                            <h2 class="ui-state-title font-bold text-slate-700 text-sm">等待拆解</h2>
                             <p class="ui-state-description text-xs text-slate-500 max-w-sm mt-1.5 leading-relaxed">
                                 上传 PDF、Word、TeX 或 MD 文件，或展开文本输入区选择格式并粘贴内容，再点击“开始解析”。
                             </p>
@@ -2386,7 +2388,7 @@
                             <i class="fa-solid fa-circle-notch fa-spin text-brand-600 text-3xl inline-block"></i>
                         </div>
                         <div class="space-y-1.5 w-full max-w-xs flex flex-col items-center">
-                            <h4 class="ui-state-title font-bold text-slate-700 text-sm" id="importLoadingText">正在整理插图映射并预备上传...</h4>
+                            <h2 class="ui-state-title font-bold text-slate-700 text-sm" id="importLoadingText">正在整理插图映射并预备上传...</h2>
                             <!-- Progress bar -->
                             <div class="w-full bg-slate-200 rounded-full h-1.5 mt-2 hidden" id="importProgressBarContainer">
                                 <div class="bg-brand-600 h-1.5 rounded-full transition-all duration-300" style="width: 0%" id="importProgressBar"></div>

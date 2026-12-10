@@ -63,12 +63,15 @@ def test_mixed_queue_keeps_results_separate_and_requires_manual_import(browser):
         new File(['source'], '03-pdf.pdf'),
         new File(['last'], '04-lost.docx')
     ]).then(() => true)""")
+    declared_step = "document.querySelector('.import-workspace-steps [aria-current=step] strong').textContent"
     browser.command("wait", "--fn", "document.querySelectorAll('#documentQueueList li').length === 4")
+    assert browser.evaluate(declared_step) == "解析配置"
     assert browser.evaluate("queueTestCalls.length === 0")
     browser.command("fill", '#documentQueueList li:nth-child(3) input', "3")
     browser.command("select", '#documentQueueList li:nth-child(3) select', "native_preferred")
     browser.evaluate("MathBankDocumentQueue.start(); true")
     browser.command("wait", "--fn", "queueTestCalls.length === 1")
+    assert browser.evaluate(declared_step) == "AI 拆解"
     browser.evaluate("document.getElementById('documentQueuePause').click(); queueTestReleaseFirst = true")
     browser.command("wait", "--fn", "!MathBankDocumentQueue.active()")
     assert browser.evaluate("""queueTestCalls.length === 1
@@ -83,6 +86,7 @@ def test_mixed_queue_keeps_results_separate_and_requires_manual_import(browser):
                 ['03-pdf.pdf','3','native_preferred'],['04-lost.docx',null,null]]);
     })()""")
 
+    assert browser.evaluate(declared_step) == "审查入库"
     browser.evaluate("document.querySelector('#documentQueueList li:nth-child(2) button').click()")
     browser.command("wait", "--fn", """!MathBankDocumentQueue.active()
         && document.querySelector('.card-content-textarea')?.value.includes('02-partial.pdf')""")

@@ -32,15 +32,23 @@ globalThis.MathBankSafe={escapeAttribute:value=>String(value),escapeText:value=>
 """ + source[start:end] + r"""
 const current='deepseek-ai/DeepSeek-V4.1-Flash';
 const old='deepseek-ai/DeepSeek-V4-Flash';
-for(const task of ['solve','parse','classify','draw']) {
+const provider = label => ({
+  value: 'siliconflow',
+  getAttribute: attr => attr === 'aria-label' ? label + '供应商' : null,
+});
+const taskLabels = {
+  solve: 'AI 解题模型', parse: '试卷拆解模型', classify: '题目分类模型', draw: 'TikZ 绘图模型',
+};
+for(const [task, label] of Object.entries(taskLabels)) {
   assert.ok(getPresetModels('siliconflow',task).includes(current));
   assert.ok(!getPresetModels('siliconflow',task).includes(old));
   const container={innerHTML:''};elements.set(task+'ModelValueContainer',container);
+  elements.set(task+'ModelProvider',provider(label));
   renderModelSelector(task,'siliconflow','Qwen/Qwen3.8-27B');
   assert.ok(container.innerHTML.includes('value="Qwen/Qwen3.8-27B" selected'));
+  assert.ok(container.innerHTML.includes('aria-label="'+label+'名称"'));
   renderModelSelector(task,'siliconflow',old);
   assert.ok(container.innerHTML.includes('value="'+old+'" selected'),'saved legacy choices stay visible');
-  elements.set(task+'ModelProvider',{value:'siliconflow'});
   window.onModelProviderChange(task);
   assert.ok(container.innerHTML.includes('value="'+current+'" selected'));
 }
@@ -48,7 +56,7 @@ const ocr=getModelListForProvider('siliconflow','ocr');
 assert.ok(ocr.includes('Qwen/Qwen3.8-27B'));
 assert.ok(ocr.includes(current),'verified V4.1 Flash vision preset is available');
 assert.deepEqual(ocr.filter(name=>name.toLowerCase().includes('deepseek')),[current]);
-elements.set('ocrModelProvider',{value:'siliconflow'});
+elements.set('ocrModelProvider',provider('公式识图模型'));
 elements.set('ocrModelValueContainer',{innerHTML:''});
 window.onModelProviderChange('ocr');
 assert.ok(elements.get('ocrModelValueContainer').innerHTML.includes('value="Qwen/Qwen3-VL-8B-Instruct" selected'));

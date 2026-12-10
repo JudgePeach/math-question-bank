@@ -139,9 +139,16 @@
     function render() {
         const list = element('documentQueueList');
         if (!list) return;
+        const hasRunnableJobs = jobs.some(job => runnable.has(job.status) || job.status === 'saving');
+        const needsRetention = jobs.some(job => job.taskId && ['review', 'partial'].includes(job.status));
+        const panel = element('documentQueuePanel');
+        let step = '';
+        if (running) step = 'parsing';
+        else if (hasRunnableJobs) step = 'configure';
+        else if (needsRetention) step = 'review';
+        if (panel.dataset.importStep !== step) panel.dataset.importStep = step;
         element('parsedCardsContainer').inert = running || editing;
-        element('documentQueueStart').disabled = running || editing
-            || !jobs.some(job => runnable.has(job.status) || job.status === 'saving');
+        element('documentQueueStart').disabled = running || editing || !hasRunnableJobs;
         element('documentQueuePause').disabled = !running || stopRequested;
         element('documentQueueFiles').disabled = running || editing;
         element('documentQueueSummary').textContent = `${jobs.length} 份试卷`
@@ -187,7 +194,6 @@
             list.append(row);
         });
         list.scrollTop = scroll;
-        const needsRetention = jobs.some(job => job.taskId && ['review', 'partial'].includes(job.status));
         if (needsRetention && !leaseTimer) leaseTimer = setInterval(retainQueue, 600000);
         if (!needsRetention && leaseTimer) { clearInterval(leaseTimer); leaseTimer = null; }
     }

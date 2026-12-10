@@ -1,0 +1,332 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-28T12:27:41.014Z",
+  "title": "Design System: MathBank",
+  "extensions": {
+    "colorMeta": {
+      "action-fill": {
+        "role": "primary",
+        "displayName": "朱砂红操作",
+        "canonical": "#ac3b30",
+        "tonalRamp": [
+          "#61261f",
+          "#8c3027",
+          "#9f3127",
+          "#ac3b30",
+          "#b8473a",
+          "#edc3b7",
+          "#f8e2db",
+          "#fdf4f0"
+        ]
+      },
+      "review-ink": {
+        "role": "tertiary",
+        "displayName": "易错题读数",
+        "canonical": "#ac3b30",
+        "tonalRamp": [
+          "#61261f",
+          "#8c3027",
+          "#9f3127",
+          "#ac3b30",
+          "#b8473a",
+          "#edc3b7",
+          "#f8e2db",
+          "#fdf4f0"
+        ]
+      },
+      "workspace-canvas": {
+        "role": "neutral",
+        "displayName": "暖灰画布",
+        "canonical": "#eeece7",
+        "tonalRamp": [
+          "oklch(15% 0.0032 88.6)",
+          "oklch(27% 0.0053 88.6)",
+          "oklch(39% 0.0066 88.6)",
+          "oklch(51% 0.0070 88.6)",
+          "oklch(63% 0.0064 88.6)",
+          "oklch(75% 0.0050 88.6)",
+          "oklch(87% 0.0028 88.6)",
+          "oklch(95% 0.0011 88.6)"
+        ]
+      },
+      "workspace-surface": {
+        "role": "neutral",
+        "displayName": "象牙白面板",
+        "canonical": "#fbfaf7",
+        "tonalRamp": [
+          "oklch(15% 0.0019 91.4)",
+          "oklch(27% 0.0031 91.4)",
+          "oklch(39% 0.0039 91.4)",
+          "oklch(51% 0.0041 91.4)",
+          "oklch(63% 0.0038 91.4)",
+          "oklch(75% 0.0029 91.4)",
+          "oklch(87% 0.0016 91.4)",
+          "oklch(95% 0.0006 91.4)"
+        ]
+      },
+      "workspace-border": {
+        "role": "neutral",
+        "displayName": "列表分隔线",
+        "canonical": "#c4c0b7",
+        "tonalRamp": [
+          "oklch(15% 0.0060 86.8)",
+          "oklch(27% 0.0099 86.8)",
+          "oklch(39% 0.0125 86.8)",
+          "oklch(51% 0.0132 86.8)",
+          "oklch(63% 0.0121 86.8)",
+          "oklch(75% 0.0094 86.8)",
+          "oklch(87% 0.0053 86.8)",
+          "oklch(95% 0.0021 86.8)"
+        ]
+      },
+      "control-edge": {
+        "role": "neutral",
+        "displayName": "控件边线",
+        "canonical": "#9b978e",
+        "tonalRamp": [
+          "oklch(15% 0.0063 86.9)",
+          "oklch(27% 0.0104 86.9)",
+          "oklch(39% 0.0130 86.9)",
+          "oklch(51% 0.0138 86.9)",
+          "oklch(63% 0.0127 86.9)",
+          "oklch(75% 0.0098 86.9)",
+          "oklch(87% 0.0055 86.9)",
+          "oklch(95% 0.0022 86.9)"
+        ]
+      },
+      "text-primary": {
+        "role": "neutral",
+        "displayName": "炭黑正文",
+        "canonical": "#20201e",
+        "tonalRamp": [
+          "oklch(15% 0.0017 106.7)",
+          "oklch(27% 0.0028 106.7)",
+          "oklch(39% 0.0035 106.7)",
+          "oklch(51% 0.0037 106.7)",
+          "oklch(63% 0.0034 106.7)",
+          "oklch(75% 0.0026 106.7)",
+          "oklch(87% 0.0015 106.7)",
+          "oklch(95% 0.0006 106.7)"
+        ]
+      },
+      "text-secondary": {
+        "role": "neutral",
+        "displayName": "次要说明",
+        "canonical": "#55534d",
+        "tonalRamp": [
+          "oklch(15% 0.0045 91.6)",
+          "oklch(27% 0.0075 91.6)",
+          "oklch(39% 0.0094 91.6)",
+          "oklch(51% 0.0100 91.6)",
+          "oklch(63% 0.0091 91.6)",
+          "oklch(75% 0.0070 91.6)",
+          "oklch(87% 0.0040 91.6)",
+          "oklch(95% 0.0016 91.6)"
+        ]
+      },
+      "action-on-fill": {
+        "role": "neutral",
+        "displayName": "实心按钮文字",
+        "canonical": "white",
+        "tonalRamp": [
+          "oklch(15% 0.0000 342.1)",
+          "oklch(27% 0.0000 342.1)",
+          "oklch(39% 0.0000 342.1)",
+          "oklch(51% 0.0000 342.1)",
+          "oklch(63% 0.0000 342.1)",
+          "oklch(75% 0.0000 342.1)",
+          "oklch(87% 0.0000 342.1)",
+          "oklch(95% 0.0000 342.1)"
+        ]
+      },
+      "dark-canvas": {
+        "role": "neutral",
+        "displayName": "深色画布",
+        "canonical": "#22221f",
+        "tonalRamp": [
+          "oklch(15% 0.0025 106.8)",
+          "oklch(27% 0.0042 106.8)",
+          "oklch(39% 0.0052 106.8)",
+          "oklch(51% 0.0055 106.8)",
+          "oklch(63% 0.0051 106.8)",
+          "oklch(75% 0.0039 106.8)",
+          "oklch(87% 0.0022 106.8)",
+          "oklch(95% 0.0009 106.8)"
+        ]
+      },
+      "dark-surface": {
+        "role": "neutral",
+        "displayName": "深色面板",
+        "canonical": "#2b2b27",
+        "tonalRamp": [
+          "oklch(15% 0.0032 106.8)",
+          "oklch(27% 0.0053 106.8)",
+          "oklch(39% 0.0067 106.8)",
+          "oklch(51% 0.0071 106.8)",
+          "oklch(63% 0.0065 106.8)",
+          "oklch(75% 0.0050 106.8)",
+          "oklch(87% 0.0028 106.8)",
+          "oklch(95% 0.0011 106.8)"
+        ]
+      },
+      "dark-text": {
+        "role": "neutral",
+        "displayName": "深色正文",
+        "canonical": "#f4f2eb",
+        "tonalRamp": [
+          "oklch(15% 0.0043 93.6)",
+          "oklch(27% 0.0071 93.6)",
+          "oklch(39% 0.0090 93.6)",
+          "oklch(51% 0.0095 93.6)",
+          "oklch(63% 0.0087 93.6)",
+          "oklch(75% 0.0067 93.6)",
+          "oklch(87% 0.0038 93.6)",
+          "oklch(95% 0.0015 93.6)"
+        ]
+      },
+      "dark-review": {
+        "role": "tertiary",
+        "displayName": "深色易错提示",
+        "canonical": "#ffa38f",
+        "tonalRamp": [
+          "oklch(15% 0.0517 32.9)",
+          "oklch(27% 0.0853 32.9)",
+          "oklch(39% 0.1070 32.9)",
+          "oklch(51% 0.1137 32.9)",
+          "oklch(63% 0.1044 32.9)",
+          "oklch(75% 0.0804 32.9)",
+          "oklch(87% 0.0452 32.9)",
+          "oklch(95% 0.0178 32.9)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "首页主标题",
+        "purpose": "首页主标题"
+      },
+      "stat-value": {
+        "displayName": "首页统计数值",
+        "purpose": "首页统计数值"
+      },
+      "section-title": {
+        "displayName": "工作台分区标题",
+        "purpose": "工作台分区标题"
+      },
+      "body": {
+        "displayName": "题库详情正文",
+        "purpose": "题库详情正文"
+      },
+      "caption": {
+        "displayName": "日期及辅助说明",
+        "purpose": "日期及辅助说明"
+      }
+    },
+    "shadows": [
+      {
+        "name": "overlay",
+        "value": "0 12px 38px rgba(25, 24, 20, 0.19)",
+        "purpose": "浮动菜单和弹窗"
+      }
+    ],
+    "motion": [
+      {
+        "name": "control-transition",
+        "value": "160ms cubic-bezier(0.4, 0, 0.2, 1)",
+        "purpose": "常用控件状态过渡"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "dashboard-compact",
+        "value": "1100px"
+      },
+      {
+        "name": "mobile-nav",
+        "value": "768px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "新建题目",
+      "kind": "button",
+      "refersTo": "primary-button",
+      "description": "新建题目",
+      "html": "<button class=\"ds-primary-button\">新建题目</button>",
+      "css": ".ds-primary-button{font:600 14px/1.5 Inter,\"Microsoft YaHei\",sans-serif;cursor:pointer;background:var(--action-fill,#ac3b30);color:var(--action-on-fill,white);border:1px solid var(--action-fill,#ac3b30);border-radius:6px;padding:8px 14px;}.ds-primary-button:hover{filter:brightness(.92)}.ds-primary-button:active{transform:translateY(.5px)}.ds-primary-button:focus-visible{outline:2px solid var(--action-ink,#ac3b30);outline-offset:2px}"
+    },
+    {
+      "name": "继续编辑",
+      "kind": "button",
+      "refersTo": "resume-button",
+      "description": "继续编辑",
+      "html": "<button class=\"ds-resume-button\">继续编辑</button>",
+      "css": ".ds-resume-button{font:600 14px/1.5 Inter,\"Microsoft YaHei\",sans-serif;cursor:pointer;border:1px solid var(--control-edge,#9b978e);border-radius:6px;color:var(--action-ink,#ac3b30);background:var(--workspace-surface,#fbfaf7);padding:.45rem .85rem;min-height:44px;}.ds-resume-button:hover{background:var(--surface-hover,#e6e3db)}.ds-resume-button:focus-visible{outline:2px solid var(--action-ink,#ac3b30);outline-offset:2px}"
+    },
+    {
+      "name": "题库搜索",
+      "kind": "input",
+      "refersTo": "search-input",
+      "description": "题库搜索",
+      "html": "<input class=\"ds-search-input\" type=\"search\" aria-label=\"搜索题目\" placeholder=\"搜索题干、知识点或来源…\">",
+      "css": ".ds-search-input{font:14px \"Microsoft YaHei\",sans-serif;color:var(--text-primary,#20201e);background:var(--workspace-surface,#fbfaf7);border:1px solid var(--control-edge,#9b978e);border-radius:6px;height:34px;padding:0 10px;caret-color:var(--action-ink,#ac3b30);}.ds-search-input:focus{border-color:var(--action-ink,#ac3b30)}.ds-search-input:focus-visible{outline:2px solid var(--action-ink,#ac3b30);outline-offset:2px}"
+    },
+    {
+      "name": "当前工作区",
+      "kind": "nav",
+      "refersTo": "current-nav",
+      "description": "当前工作区",
+      "html": "<button class=\"ds-current-nav\" aria-current=\"page\">题库管理</button>",
+      "css": ".ds-current-nav{font:600 14px/1.5 Inter,\"Microsoft YaHei\",sans-serif;cursor:pointer;text-align:left;background:var(--text-primary,#20201e);color:var(--workspace-surface,#fbfaf7);border:1px solid transparent;border-radius:6px;min-height:44px;padding:.65rem .8rem;}.ds-current-nav:active{transform:scale(.985)}.ds-current-nav:focus-visible{outline:2px solid var(--action-ink,#ac3b30);outline-offset:2px}"
+    },
+    {
+      "name": "当前问答分类",
+      "kind": "chip",
+      "refersTo": "category-chip",
+      "description": "当前问答分类",
+      "html": "<button class=\"ds-category-chip\" aria-pressed=\"true\">全部</button>",
+      "css": ".ds-category-chip{font:600 14px/1.5 Inter,\"Microsoft YaHei\",sans-serif;cursor:pointer;font-size:13px;min-height:44px;background:var(--text-primary,#20201e);color:var(--workspace-surface,#fbfaf7);border:1px solid var(--action-ink,#ac3b30);border-radius:10px;padding:8px 14px;}.ds-category-chip:focus-visible{outline:2px solid var(--action-ink,#ac3b30);outline-offset:2px}"
+    },
+    {
+      "name": "题库中的一道题",
+      "kind": "card",
+      "refersTo": "question-card",
+      "description": "题库中的一道题",
+      "html": "<article class=\"ds-question-card\"><strong>填空题</strong><p>已知集合 A 有 3 个元素，求 A 的子集个数。</p></article>",
+      "css": ".ds-question-card{font:14px/1.65 \"Microsoft YaHei\",sans-serif;padding:12px;background:var(--workspace-surface,#fbfaf7);color:var(--text-primary,#20201e);border:1px solid var(--workspace-border,#c4c0b7);border-radius:12px;}.ds-question-card:hover{background:var(--surface-hover,#e6e3db)}.ds-question-card p{margin:6px 0 0}.ds-question-card:focus-visible{outline:2px solid var(--action-ink,#ac3b30);outline-offset:2px}"
+    },
+    {
+      "name": "首页统计读数",
+      "kind": "custom",
+      "refersTo": "stat-value",
+      "description": "等宽数字和紧邻的文字标签",
+      "html": "<div class=\"ds-stat\"><span>题库总量</span><strong>128</strong></div>",
+      "css": ".ds-stat{color:var(--text-primary,#20201e);font:650 14px/1.5 Inter,\"Microsoft YaHei\",sans-serif;border-top:3px solid currentColor;border-bottom:1px solid currentColor;padding:1.05rem 0}.ds-stat strong{display:block;font:650 clamp(2.7rem,4.7vw,4.25rem)/1.08 Inter,\"Segoe UI\",sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.04em}"
+    }
+  ],
+  "narrative": {
+    "northStar": "字样手册",
+    "overview": "教师检索题目、校对公式和编排试卷时，视线先落到题干、卷名或统计数字，再读来源、日期和操作。字样手册用字号、字重和分隔线组织这些信息。",
+    "keyCharacteristics": [
+      "暖灰画布上，标题、题目和统计数字用炭黑字。",
+      "同组数值使用等宽数字，同行操作沿右侧对齐。",
+      "行与行之间用细线分隔，当前工作区用整行反白表示。"
+    ],
+    "rules": [
+      {
+        "name": "等宽读数",
+        "body": "同组统计采用等宽数字，题数变化时各位数字占用的宽度一致。",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "长题干和公式保留阅读空间，来源、日期和数量排在下一层。",
+      "统计列缩窄时保留标签、数字和说明的阅读顺序。"
+    ],
+    "donts": [
+      "避免用四色卡片区分首页的四项统计。",
+      "避免让界面暗色主题渗入白纸预览。"
+    ]
+  }
+}

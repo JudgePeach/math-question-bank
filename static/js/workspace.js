@@ -3,31 +3,47 @@
 
     const workspaceIds = ['dashboard', 'bank', 'import', 'paper', 'records', 'qa'];
 
-    function closeWorkspaceDropdown() {
-        const menu = document.getElementById('workspaceDropdownMenu');
-        if (!menu) return;
-        menu.classList.add('scale-90', 'opacity-0', 'pointer-events-none');
-        menu.classList.remove('scale-100', 'opacity-100');
-        document.getElementById('workspaceDropdownBtn')?.setAttribute('aria-expanded', 'false');
-        document.getElementById('workspaceDropdownArrow')?.classList.remove('rotate-180');
-        document.removeEventListener('click', closeWorkspaceDropdown);
+    function bindHeaderDisclosure(prefix) {
+        const container = document.getElementById(prefix + 'DropdownContainer');
+        const trigger = document.getElementById(prefix + 'DropdownBtn');
+        const options = document.getElementById(prefix + 'DropdownMenu');
+        const arrow = document.getElementById(prefix + 'DropdownArrow');
+        if (!container || !trigger || !options) return;
+
+        function setOpen(open) {
+            options.hidden = !open;
+            trigger.setAttribute('aria-expanded', String(open));
+            arrow?.classList.toggle('rotate-180', open);
+        }
+
+        function closeAndReturnFocus() {
+            trigger.focus();
+            setOpen(false);
+        }
+
+        trigger.addEventListener('click', () => setOpen(options.hidden));
+        options.addEventListener('click', event => {
+            if (event.target.closest('button')) closeAndReturnFocus();
+        });
+        container.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !options.hidden) {
+                event.preventDefault();
+                closeAndReturnFocus();
+            }
+        });
+        container.addEventListener('focusout', event => {
+            if (event.relatedTarget && !container.contains(event.relatedTarget)) setOpen(false);
+        });
+        document.addEventListener('click', event => {
+            if (!container.contains(event.target) && !options.hidden) {
+                if (options.contains(document.activeElement)) closeAndReturnFocus();
+                else setOpen(false);
+            }
+        });
     }
 
-    window.toggleWorkspaceDropdown = function (event) {
-        event.stopPropagation();
-        const menu = document.getElementById('workspaceDropdownMenu');
-        if (!menu) return;
-        if (!menu.classList.contains('pointer-events-none')) {
-            closeWorkspaceDropdown();
-            return;
-        }
-        closeThemeDropdown();
-        menu.classList.remove('scale-90', 'opacity-0', 'pointer-events-none');
-        menu.classList.add('scale-100', 'opacity-100');
-        document.getElementById('workspaceDropdownBtn')?.setAttribute('aria-expanded', 'true');
-        document.getElementById('workspaceDropdownArrow')?.classList.add('rotate-180');
-        document.addEventListener('click', closeWorkspaceDropdown);
-    };
+    bindHeaderDisclosure('workspace');
+    bindHeaderDisclosure('theme');
 
     function updateNavigation(workspaceId, workspaceName) {
         document.querySelectorAll('[data-app-nav-target]').forEach(button => {
@@ -42,9 +58,11 @@
 
         for (const id of workspaceIds) {
             document.getElementById(`ws-check-${id}`)?.classList.toggle('hidden', id !== workspaceId);
-            document.getElementById(`ws-btn-${id}`)?.classList.toggle('font-medium', id === workspaceId);
+            const button = document.getElementById(`ws-btn-${id}`);
+            button?.classList.toggle('font-medium', id === workspaceId);
+            if (id === workspaceId) button?.setAttribute('aria-current', 'page');
+            else button?.removeAttribute('aria-current');
         }
-        closeWorkspaceDropdown();
     }
 
     window.selectWorkspace = function (workspaceId, workspaceName) {

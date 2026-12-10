@@ -26,6 +26,7 @@ def markdown_import_script():
     shipped = "\n".join([
         FRONTEND_TIMEOUTS,
         section("window.currentImportSourceFormat = 'tex'", "function openImportModal()"),
+        section("function syncImportStep()", "document.addEventListener('DOMContentLoaded'"),
         section("function setupImportFileHandlers()", "function demoteCurrentImportLog"),
         section("function runAIPaperParse()", "let documentImportTaskGeneration = 0"),
         section("function clearAllImportInputs()", "function resetImportState("),
@@ -38,13 +39,13 @@ class Element extends EventTarget {
   constructor() {
     super(); this.value=''; this.disabled=false; this.hidden=false; this.open=false;
     this.textContent=''; this.innerHTML=''; this.checked=false; this.style={}; this.files=[];
-    this.classList={add(){},remove(){},toggle(){}};
+    this.classList={add(){},remove(){},toggle(){},contains(){return false;}};
   }
   click() { this.clicked=true; }
   querySelector() { return null; }
   focus() {}
 }
-const document={getElementById:id=>elements.get(id)||null};
+const document={getElementById:id=>elements.get(id)||null,querySelectorAll:()=>[]};
 for (const id of ['texDropzone','texFileInput','texFileName','texFileIcon','importLatexContent',
   'importPaperTitle','importSourceFormat','importSourceLabel','importImagesLabel','importImagesHint',
   'importMarkdownNote','importSourceDetails','importFileSummary','texImagesSection','runParseBtn',
