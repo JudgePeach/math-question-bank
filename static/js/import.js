@@ -3502,6 +3502,10 @@
         }
 
         function blockImportResetWhileSaving() {
+            if (window.MathBankDocumentQueue?.active()) {
+                showToast('批量队列正在处理，请在当前卷完成后暂停。', 'info');
+                return true;
+            }
             if (parsedQuestionSaveInFlight.size === 0 && !parsedBatchSaveInFlight) return false;
             const activeCount = Math.max(parsedQuestionSaveInFlight.size, parsedBatchSaveInFlight ? 1 : 0);
             showToast(`仍有 ${activeCount} 个导入任务正在处理，请等待完成后再重置或关闭`, 'info');
@@ -5168,6 +5172,7 @@
         }
 
         function beginDocumentImportTask(options = {}) {
+            if (!options.skipQueueSnapshot) window.MathBankDocumentQueue?.remember();
             const previousTaskId = activeDocumentPoll?.taskId;
             const previousCreation = activeDocumentCreation;
             if (options.skipCancellation !== true && (previousTaskId || previousCreation)) {
@@ -5417,6 +5422,7 @@
                         renderParsedQuestionsList(parsedQuestionsData, {diagnostics: task.diagnostics,
                             partial: task.partial === true, saveDraft: !workingCopyRestore});
                         renderSourceIntegrityReport(task.diagnostics);
+                        window.MathBankDocumentQueue?.remember();
                         
                         document.getElementById('importLoadingState').classList.add('hidden');
                         document.getElementById('parsedQuestionsWrapper').classList.remove('hidden');
@@ -8919,3 +8925,63 @@
         window.closeParsedDuplicateReviewModal = closeParsedDuplicateReviewModal;
         window.associateRelatedQuestion = associateRelatedQuestion;
         window.clearRelatedQuestion = clearRelatedQuestion;
+
+        // Queue review follows the same editor and import receipt path as a single document.
+        window.MathBankDocumentQueueImport = {
+            ready(allowUnsaved) {
+                return !activeDocumentCreation && !activeDocumentPoll && !parsedBatchSaveInFlight
+                    && !parsedQuestionSaveInFlight.size
+                    && !(window.activePdfCropSession && !window.activePdfCropSession.closed)
+                    && (allowUnsaved || !parsedQuestionsData.some(question => !question.saved));
+            },
+            options(kind) {
+                if (kind === 'docx') {
+                    return {docx_verify_suspicions: String(selectedDocxSourceVerification())};
+                }
+                const engine = document.getElementById('pdfOcrEngine')?.value || 'existing';
+                const provider = document.getElementById('pdfParseProvider')?.value || '';
+                const model = document.getElementById('pdfParseModel')?.value.trim() || '';
+                return {
+                    pdf_strategy: selectedPdfStrategy(),
+                    page_range: '',
+                    pdf_verify_suspicions: String(document.getElementById('pdfVerifySuspicions')?.checked !== false),
+                    pdf_ocr_engine: engine,
+                    pdf_mineru_figures: engine === 'mineru' ? '' : document.getElementById('pdfMineruFigures')?.value || 'system',
+                    whole_page_ocr_dpi: document.getElementById('pdfWholePageOcrDpi')?.value || '150',
+                    pdf_parse_model: provider && model ? `${provider}/${model}` : '',
+                };
+            },
+            snapshot() {
+                parsedQuestionsData.forEach((question, index) => updateParsedSavedState(index));
+                return window.MathBankDocumentImportSession.snapshotQueueReview();
+            },
+            show(job) {
+                const session = window.MathBankDocumentImportSession;
+                const task = job.task;
+                session.prepareNewImport();
+                beginDocumentImportTask({skipCancellation: true, skipQueueSnapshot: true});
+                invalidateImportTextRead();
+                window.currentPdfFile = null;
+                window.currentDocxFile = null;
+                window.currentPdfTaskId = job.taskId;
+                window.currentDocumentClientRequestId = job.id;
+                window.pdfPageImages = task.page_images || [];
+                window.pdfPageNumbers = task.page_numbers || [];
+                document.getElementById('importLatexContent').value = '';
+                document.getElementById('texFileName').textContent = job.name;
+                document.getElementById('importPaperTitle').value = job.title;
+                updateImportSourceView(job.kind);
+                const questions = JSON.parse(JSON.stringify(job.questions));
+                session.begin({documentType: job.kind, taskId: job.taskId, clientRequestId: job.id,
+                    phase: task.status, paperTitle: job.title, partial: task.partial === true,
+                    diagnostics: task.diagnostics, canResume: task.can_resume, resumeAction: task.resume_action,
+                    sourceAvailable: task.source_available, projectId: task.project_id, projectRevision: task.project_revision});
+                session.showQuestions(questions);
+                renderSourceIntegrityReport(task.diagnostics);
+                session.completed(task, parsedQuestionsData);
+                startDocumentResultRetention(job.taskId);
+                document.getElementById('importPlaceholder').classList.add('hidden');
+                document.getElementById('importLoadingState').classList.add('hidden');
+                document.getElementById('parsedQuestionsWrapper').classList.remove('hidden');
+            },
+        };

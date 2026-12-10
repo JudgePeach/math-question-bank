@@ -163,15 +163,19 @@ def test_real_confirmed_port_start_memory_reuse_and_cooperative_shutdown(
     original_spawn = launcher.subprocess.Popen
 
     def owned_spawn(command, **kwargs):
+        port = int(command[command.index("--port") + 1])
         child = original_spawn(command, **kwargs)
         children.append(child)
         record_property("owned_child", json.dumps({
             "pid": child.pid, "purpose": "disposable Uvicorn launcher protocol test",
-            "port": int(command[-1]),
+            "port": port,
         }))
         return child
 
-    monkeypatch.setattr(launcher.subprocess, "Popen", owned_spawn)
+    # Keep the storage preflight on the real subprocess module.
+    launcher_subprocess = SimpleNamespace(**vars(launcher.subprocess))
+    launcher_subprocess.Popen = owned_spawn
+    monkeypatch.setattr(launcher, "subprocess", launcher_subprocess)
     port = _free_port()
     try:
         with _unrelated_application() as occupied:

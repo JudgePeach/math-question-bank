@@ -1,4 +1,8 @@
-"""Preview and commit manual question deletion."""
+"""Preview and commit manual question deletion.
+
+The impact preview adapts WSJ-Ray's reviewed deletion design in PR #23.
+https://github.com/JudgePeach/math-question-bank/pull/23
+"""
 
 from collections import defaultdict
 import hashlib

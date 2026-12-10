@@ -98,6 +98,7 @@ flowchart LR
 ## 🔍 Import, Classification & Paper Building Details
 
 ### 1. Single-Question OCR & Import Resilience
+- **Mixed Word and PDF queue (current source)**. Expand **批量导入 Word 与 PDF** in the import workspace. Set page ranges and strategies individually for PDFs. The queue parses papers in order for review and manual saving. Word entries can reconnect after a refresh. PDF entries and partial results stay in the current page.
 - **Reviewed Diagrams at Original Positions**: Single-question OCR locates multiple diagrams across the stem, choices, and table cells. With TikZ disabled, verified source crops stay at their original positions without needing local LaTeX; with TikZ enabled, failed compilation or preview verification falls back to a verified source crop, or leaves a pending slot for manual cropping.
 - **Edit Protection During Recognition**: If you edit a question while OCR is running, your current text is kept and the OCR result waits for you to click **Load recognition result (载入识别结果)**. Late replies or manual crops from an outdated question state are rejected.
 - **Partial-Failure Retention & Reconnection**:
@@ -111,9 +112,10 @@ flowchart LR
 - **Classification Quality Profiles & Single-Question Precise Review**: Classification quality defaults to **Quick (快速)** and can be switched to **Precise (精细)** in Settings. During a Quick preview, click **本题精细复核** to re-analyze only the current question with the Precise profile (failed or cancelled waits keep the Quick suggestions; for relay B's `gemini-3.8-flash-high`, the model alias is preserved and only the output budget is increased).
 - **Combine keyword filters** (current source): In the local bank, drafts, or Paper Studio, open **筛选** (Filters) and select **添加条件** (Add condition). Each rule can include or exclude literal text in the stem, solution, teacher review, source, tags, or all text fields. Results must satisfy every inclusion and match no exclusion. Remove individual rules from the collapsed summary. Filters open in a popover below the toolbar in all three views. In Paper Studio, manual and AI selection use the same rules and keep the questions already on the paper.
 - **Exact Question-Number Search & Image Path Filtering**: Enter `#123` to find displayed question 123 exactly; plain numbers match both displayed numbers and text. Searches exclude image file paths in stems, solutions, and teacher reviews while keeping image descriptions searchable. Teacher-review images are preserved across saves, drafts, and full backups.
-- **Preview deletion impact (development build)**. Click the delete icon in the question list to see affected saved papers, printed question numbers, points, paper totals before and after deletion, and how many other questions reference the item. If the impact changes before you confirm, MathBank refreshes the preview and asks again.
+- **Preview deletion impact (current source)**. Click the delete icon in the question list to see affected saved papers, printed question numbers, points, paper totals before and after deletion, and how many other questions reference the item. If the impact changes before you confirm, MathBank refreshes the preview and asks again.
 
 ### 3. AI Paper Selection & PDF Diagnostics
+- **Chinese text in LaTeX/PDF export (current source)**. Export separates a fill-in macro from adjacent Chinese text and renders fullwidth parentheses and Chinese punctuation inside formulas. Stored question text retains its original form.
 - **Jump to a question list page** (current source): In the paper workspace, enter a page number at the bottom of the All Questions or Selected Questions list, then press Enter or click **跳转** (Go). The field appears when the list has more than one page.
 - **AI Selection with Gaokao References & Curriculum Standards**: In **AI 选题** (1–30 questions; explicit counts in your prompt take priority), selection respects your current filters, excludes questions already in the draft, optionally references recent complete Gaokao papers in your bank for style and difficulty progression, and automatically attaches matched excerpts from the bundled curriculum standards with clause and page citations.
 - **On-Demand Full Reading for Finalists**: Initial screening retains sub-question outlines, and long or illustrated finalists can receive one additional full-stem read with the same model. Missing images, budget overflow, or unavailable AI fall back to clearly labeled local selection rules for teacher review.
@@ -173,6 +175,8 @@ Both launchers check Python and required packages, and open an already-running M
 ---
 
 ## 🔑 API Configuration & LLM Selection Guide
+
+The current source build can select Chat Completions or Responses for relay A or B in System Settings. Automatic detection selects Responses for a complete `/responses` URL. Existing model choices and credentials are reused. [PR #28 · Arlen-LT](https://github.com/JudgePeach/math-question-bank/pull/28)
 
 The source build can use a MinerU precision API token from **System Settings → API** to prioritize PDF figure locations. Smart PDF import offers per-file choices for MinerU OCR, figure localization and whole-page OCR resolution, plus the API and model used for question splitting. The default is the existing native and visual extraction path. The optional 300 DPI input applies to whole-page model OCR; figure checks still use the 150 DPI page and crops come from the original PDF. Eligible tasks send the original PDF to MinerU when enabled. See the local source build for availability. [MinerU website](https://mineru.net/) · [Precision API documentation](https://mineru.net/apiManage/docs)
 
@@ -359,6 +363,8 @@ Before disabling or rolling back code, stop the service, connect the correct dis
 
 ## 📂 Source Repository & Portable Package Contents
 
+Mixed document parsing is coordinated by document-import-queue.js. [document-import-queue.js](static/js/document-import-queue.js)
+
 The tree below describes the **source repository** and its runtime data locations. Portable ZIPs contain the allowlisted application and normal user components, excluding internal batch tools, `tests/`, `docs/`, and `scripts/build_release.py`.
 
 ```text
@@ -430,9 +436,13 @@ The tree below describes the **source repository** and its runtime data location
 └── .env.example                # Environment variable configuration template
 ```
 
+### Backend module index
+
 Saved-paper routes and export inputs are handled by paper_api.py. Shared typography and answer-space settings are in paper_layout.py. [paper_api.py](mathbank/paper_api.py) · [paper_layout.py](mathbank/paper_layout.py)
 
 Deletion previews, confirmation checks, and the delete transaction are handled by question_delete_api.py. [question_delete_api.py](mathbank/question_delete_api.py)
+
+System settings, including relay protocols, local version information and update checks, are served by settings_api.py. The Responses adapter handles requests and results in ai_responses.py. [settings_api.py](mathbank/settings_api.py) · [ai_responses.py](mathbank/ai_responses.py)
 
 ---
 

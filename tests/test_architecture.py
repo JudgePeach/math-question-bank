@@ -357,6 +357,8 @@ def test_application_routes_are_implemented_in_domain_modules():
         ("/api/papers/{paper_id}", "DELETE"): "mathbank.paper_api",
         ("/api/questions/{question_id}/delete-impact", "GET"): "mathbank.question_delete_api",
         ("/api/questions/{question_id}", "DELETE"): "mathbank.question_delete_api",
+        ("/api/settings", "GET"): "mathbank.settings_api",
+        ("/api/settings/save", "POST"): "mathbank.settings_api",
     }
     endpoints = [
         ((route.path, method), route.endpoint.__module__)

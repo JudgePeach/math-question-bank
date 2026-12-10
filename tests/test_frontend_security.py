@@ -42,15 +42,76 @@ def test_untrusted_html_uses_dompurify_and_local_image_allowlist():
     assert "decodedPath.startsWith('/static/uploads/')" in api_source
     assert "url.origin !== window.location.origin" in api_source
 
-    assert "sanitizeRichHtml(preprocessFormulaForKaTeX(text, imageLayouts, options))" in editor_source
     assert "MathBankSafe.safeImageUrl(src)" in editor_source
     assert "MathBankSafe.safeImageUrl(m[1])" in paper_source
-    assert "window.parseMarkdownWithMath(source, imageLayouts, paperContentReferenceContext(source, qid), {paperParagraphs})" in paper_source
     assert "MathBankSafe.sanitizeRichHtml(html)" in import_source
     assert "MathBankSafe.escapeAttribute(rawModel)" in api_source
     assert r"\.(?:png|jpe?g|gif|webp)$" in api_source
     assert "return url.pathname;" in api_source
     assert "return url.pathname + url.search;" not in api_source
+
+    node = shutil.which("node")
+    assert node, "Node.js is required for the frontend executable regression"
+    start = editor_source.index("function parseMarkdownWithMath(")
+    end = editor_source.index("window.parseMarkdownWithMath = parseMarkdownWithMath;", start)
+    stem_start = paper_source.index("const renderStem =")
+    stem_end = paper_source.index("const stemFragment =", stem_start)
+    script = r"""
+const assert = require('node:assert/strict');
+const layouts = {example: {}};
+const options = {limit: 20};
+const context = {references: []};
+const entries = [{}];
+const sanitized = [];
+const window = {MathBankSafe: {sanitizeRichHtml(html) {
+    sanitized.push(html);
+    return 'safe HTML';
+}}};
+function preprocessFormulaForKaTeX(text, receivedLayouts, receivedOptions) {
+    assert.equal(receivedLayouts, layouts);
+    assert.equal(receivedOptions, options);
+    return '<p>' + text + '</p>';
+}
+const QuestionReferenceTools = {
+    prepare(text, receivedContext) {
+        assert.equal(receivedContext, context);
+        return {source: text + ' with references', entries};
+    },
+    appendControls(html, receivedEntries) {
+        assert.equal(html, 'safe HTML');
+        assert.equal(receivedEntries, entries);
+        return html + ' with controls';
+    }
+};
+""" + editor_source[start:end] + r"""
+assert.equal(parseMarkdownWithMath('question', layouts, null, options), 'safe HTML');
+assert.equal(parseMarkdownWithMath('question', layouts, context, options), 'safe HTML with controls');
+const imageLayouts = layouts;
+const qid = 42;
+const paperParagraphs = true;
+function paperContentReferenceContext(source, questionId) {
+    assert.equal(source, 'paper question');
+    assert.equal(questionId, qid);
+    return context;
+}
+window.parseMarkdownWithMath = (source, imageLayouts, referenceContext, paperOptions) => {
+    assert.equal(paperOptions.paperParagraphs, true);
+    return parseMarkdownWithMath(source, imageLayouts, referenceContext, options);
+};
+""" + paper_source[stem_start:stem_end] + r"""
+assert.equal(renderStem('paper question'), 'safe HTML with controls');
+delete window.parseMarkdownWithMath;
+assert.equal(renderStem('fallback'), 'safe HTML');
+assert.deepEqual(sanitized, [
+    '<p>question</p>', '<p>question with references</p>',
+    '<p>paper question with references</p>', 'fallback',
+]);
+"""
+    result = subprocess.run(
+        [node, "-"], input=script, encoding="utf-8", cwd=PROJECT_ROOT,
+        capture_output=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_plain_text_helpers_preserve_math_comparison_signs_in_real_js():
@@ -1113,12 +1174,6 @@ def test_shared_question_preview_pipeline_is_used_by_editor_and_duplicate_review
     assert "return preparedHtml" in helper_source
     assert ".replace(/<img\\b[^>]*>/gi, '')" in helper_source
     assert "window.renderQuestionPreviewContent = renderQuestionPreviewContent;" in editor_source
-
-    parse_start = editor_source.index("function parseMarkdownWithMath(text,")
-    parse_end = editor_source.index("window.parseMarkdownWithMath = parseMarkdownWithMath;", parse_start)
-    parse_source = editor_source[parse_start:parse_end]
-    assert "sanitizeRichHtml(preprocessFormulaForKaTeX(text, imageLayouts, options))" in parse_source
-    assert "sanitizeRichHtml(preprocessFormulaForKaTeX(prepared.source, imageLayouts, options))" in parse_source
 
     update_start = editor_source.index("const updateContentPreview = () =>")
     update_end = editor_source.index("const updateAnswerPreview = () =>", update_start)
