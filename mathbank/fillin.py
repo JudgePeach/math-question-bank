@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from bisect import bisect_right
 
 from mathbank.math_markdown import _is_escaped
@@ -31,6 +32,41 @@ def _group_end(value: str, start: int) -> int | None:
             return None
     return None
 
+
+def normalize_fillin_cjk_boundaries(value: str) -> str:
+    r"""Separate an exam-zh blank from adjacent Han text in an export copy.
+
+    XeTeX reads ``\fillin后`` as a single control word, while the browser
+    recognizes the fillin prefix. An empty group terminates the command without
+    introducing a visible space or changing its optional/starred arguments.
+    Other control words, source examples and asset references stay untouched.
+    """
+    if not isinstance(value, str) or r"\fillin" not in value:
+        return value or ""
+    chars = list(_mask_literals(value))
+    ranges = markdown_literal_ranges(value)
+    ranges.extend(match.span() for match in re.finditer(
+        r"<mathbank-math\b[^>]*>[\s\S]*?(?:</mathbank-math\s*>|\Z)|"
+        r"</?[A-Za-z][A-Za-z0-9:_-]*(?:\s+[^<>]*|/?)>", value, re.IGNORECASE,
+    ))
+    # Unlike text/math formatting commands, these arguments are literal source
+    # or drawing programs. Protect the complete balanced group, not a prefix.
+    for match in re.finditer(r"\\(?:texttt|tikz)(?![A-Za-z])\*?\s*(?:\[[^\]\n]*\]\s*)?\{", value):
+        if not _is_escaped(value, match.start()):
+            ranges.append((match.start(), _group_end(value, match.end() - 1) or len(value)))
+    for start, end in ranges:
+        chars[start:end] = " " * (end - start)
+    scan = "".join(chars)
+    pieces, copied = [], 0
+    for match in re.finditer(r"\\fillin(?=[^\x00-\x7f])", scan):
+        if _is_escaped(value, match.start()) or not unicodedata.name(value[match.end()], "").startswith(
+            ("CJK UNIFIED IDEOGRAPH-", "CJK COMPATIBILITY IDEOGRAPH-")
+        ):
+            continue
+        pieces.extend((value[copied:match.end()], "{}"))
+        copied = match.end()
+    pieces.append(value[copied:])
+    return "".join(pieces)
 
 def normalize_fillin_math_wrappers(value: str) -> str:
     r"""Unwrap only a complete math span consisting of fill-in macros.

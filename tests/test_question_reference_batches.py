@@ -13,6 +13,9 @@ from mathbank.question_references import (
 from mathbank.sync_helper import serialize_exchange_questions
 
 
+_SQLITE_LEGACY_BIND_LIMIT = 999
+
+
 @pytest.fixture
 def reference_database(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'reference-batches.db'}")
@@ -23,7 +26,7 @@ def reference_database(tmp_path):
         # Python 3.10 has neither setlimit nor SQLITE_LIMIT_VARIABLE_NUMBER.
         # Query assertions below also enforce the bound on that runtime.
         if hasattr(connection, "setlimit"):
-            connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+            connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, _SQLITE_LEGACY_BIND_LIMIT)
 
     Base.metadata.create_all(engine)
     with engine.begin() as connection:
@@ -55,15 +58,19 @@ def _expected_payload(row, sequence, *, portable=False):
 
 
 def _record_bounded_queries(engine):
-    queries = []
+    bind_counts = []
 
     def record(_connection, _cursor, statement, parameters, _context, _many):
-        if statement.lstrip().upper().startswith("SELECT") and " IN (" in statement:
+        kind = statement.lstrip().split(None, 1)[0].upper()
+        if kind not in {"SELECT", "WITH"}:
+            return
+        assert len(parameters) <= _SQLITE_LEGACY_BIND_LIMIT
+        if kind == "SELECT" and " IN (" in statement:
             assert len(parameters) <= 500
-            queries.append((statement, len(parameters)))
+        bind_counts.append(len(parameters))
 
     event.listen(engine, "before_cursor_execute", record)
-    return queries, record
+    return bind_counts, record
 
 
 def test_thousand_sources_keep_references_labels_and_portable_order(reference_database):
@@ -85,7 +92,7 @@ def test_thousand_sources_keep_references_labels_and_portable_order(reference_da
         ])
         connection.execute(QuestionReference.__table__.insert(), refs)
         connection.execute(QuestionSourceLabel.__table__.insert(), labels)
-    queries, listener = _record_bounded_queries(engine)
+    bind_counts, listener = _record_bounded_queries(engine)
     try:
         with Session(engine) as db:
             # Exercise the standalone reader, which can receive a whole page
@@ -111,7 +118,7 @@ def test_thousand_sources_keep_references_labels_and_portable_order(reference_da
                 }
     finally:
         event.remove(engine, "before_cursor_execute", listener)
-    assert any(count == 500 for _, count in queries)
+    assert 500 in bind_counts
 
 
 def test_one_share_batch_can_resolve_more_than_999_distinct_targets(reference_database):
@@ -132,7 +139,7 @@ def test_one_share_batch_can_resolve_more_than_999_distinct_targets(reference_da
             {"id": target_id, "content": f"目标{target_id}"} for target_id in target_ids
         ])
         connection.execute(QuestionReference.__table__.insert(), refs)
-    queries, listener = _record_bounded_queries(engine)
+    bind_counts, listener = _record_bounded_queries(engine)
     try:
         with Session(engine) as db:
             questions = db.query(Question).filter(Question.id <= 128).order_by(Question.id).all()
@@ -150,5 +157,6 @@ def test_one_share_batch_can_resolve_more_than_999_distinct_targets(reference_da
                 assert portable[source_id]["source_labels"] == []
     finally:
         event.remove(engine, "before_cursor_execute", listener)
-    target_query_sizes = [count for statement, count in queries if "row_number()" in statement]
-    assert target_query_sizes == [500, 500, 152, 500, 500, 152]
+    # Allow both batch ranking and a single ordered scan per reader while
+    # rejecting a separate lookup for each of the 1,152 targets.
+    assert 0 < len(bind_counts) <= 20

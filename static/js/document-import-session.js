@@ -1349,9 +1349,24 @@
         if (state && (state.taskId || state.clientRequestId)) reconnect();
     }
 
+    function snapshotQueueReview() {
+        if (!state?.taskId || state.taskId !== window.currentPdfTaskId) return null;
+        return {
+            questions: questionsSnapshot(),
+            title: element('importPaperTitle')?.value || '',
+            task: {
+                task_id: state.taskId, status: state.phase, partial: state.partial === true,
+                diagnostics: state.diagnostics, error: state.error, can_resume: state.canResume === true,
+                resume_action: state.resumeAction, source_available: state.sourceAvailable === true,
+                page_images: (window.pdfPageImages || []).slice(), page_numbers: (window.pdfPageNumbers || []).slice(),
+            },
+        };
+    }
+
     window.MathBankDocumentImportSession = { begin, update, completed, mergeCompletion, previewLocalDraft, previewPdfReview, pdfReviewInProgress,
         saveSoon, flush, clear, prepareNewImport: clear, reconnect, resume, refreshCatalogs, isRestored: () => restored, isProject: () => validId(state?.projectId), getProjectId: () => state?.projectId || null,
-        refreshProjects, openProject, deleteProject, saveServerNow, forkProject, analyzeProject, prepareQuestionImport, renderCandidate };
+        refreshProjects, openProject, deleteProject, saveServerNow, forkProject, analyzeProject, prepareQuestionImport, renderCandidate,
+        snapshotQueueReview, showQuestions };
     document.addEventListener('input', event => {
         if (event.target.closest?.('#parsedCardsContainer, #importPaperTitle')) {
             if (validId(state?.projectId)) restored = true;
