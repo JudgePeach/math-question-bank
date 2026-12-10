@@ -167,6 +167,8 @@ Both launchers check Python and required packages, and open an already-running M
 
    **V3.0.3 launchers**: The launchers default to port 8000 and reuse a running service from this project directory. If an older service remains after an update, they open it or ask you to close it normally from its original page before restarting. If another application occupies the port, the launcher suggests an available port and switches and remembers it only after an explicit `y`; later launches prefer that address. `MATHBANK_PORT` can select a fixed port; direct Uvicorn commands still require `--port`. Browser drafts, the question basket, and unsaved paper information are stored separately for each address. Changing ports does not migrate them; the originals remain in the original browser and address. Save your work before switching.
 
+   **LAN binding (source build)**. The server listens on `127.0.0.1` by default. On a trusted LAN, set `MATHBANK_HOST` in `.env` to the server's LAN IP, or use `0.0.0.0` to listen on all IPv4 interfaces. Set `MATHBANK_PORT` if you need a fixed port. Stop the running service normally and restart, then open `http://SERVER_LAN_IP:PORT` from other devices. Anyone with access can read and modify the question bank. Use an authenticated reverse proxy on shared networks. Drafts remain under their original browser addresses. The batch queue needs HTTPS or a loopback address. The source build can also run in the foreground with `python -m scripts.serve`. [PR #28 · Arlen-LT](https://github.com/JudgePeach/math-question-bank/pull/28)
+
 > [!TIP]
 > **PDF & Word Smart Parsing Recommendations**:
 > 1. **PDF Strategy Selection**: For illustrated papers, keep the default **Smart Text & Image Extraction (智能图文提取（推荐）)** and first try 1–3 pages containing complete questions. Check figure ownership, crops, and cross-page content. **Text First (文字优先)** and **Full-Page Recognition (全页识图)** remain available but require manual figure insertion. Model recognition and automatic review do not replace checking the original.
@@ -443,6 +445,8 @@ Saved-paper routes and export inputs are handled by paper_api.py. Shared typogra
 Deletion previews, confirmation checks, and the delete transaction are handled by question_delete_api.py. [question_delete_api.py](mathbank/question_delete_api.py)
 
 System settings, including relay protocols, local version information and update checks, are served by settings_api.py. The Responses adapter handles requests and results in ai_responses.py. [settings_api.py](mathbank/settings_api.py) · [ai_responses.py](mathbank/ai_responses.py)
+
+The desktop and foreground launchers share bind address and port settings from server_config.py. The desktop launcher checks readiness and reuses running services. [server_config.py](mathbank/server_config.py) · [local_launcher.py](scripts/local_launcher.py) · [serve.py](scripts/serve.py)
 
 ---
 

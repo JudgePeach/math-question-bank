@@ -92,7 +92,7 @@ def _disposable_source(root):
     root.mkdir()
     for relative in (
         "scripts/local_launcher.py", "scripts/windows_launcher.py",
-        "mathbank/paths.py", "mathbank/storage_access.py",
+        "mathbank/paths.py", "mathbank/storage_access.py", "mathbank/server_config.py",
     ):
         target = root / relative
         target.parent.mkdir(exist_ok=True)
@@ -143,13 +143,16 @@ def _unrelated_application():
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["current-service", "old-service-after-update"])
+@pytest.mark.parametrize("bind_host", ["127.0.0.1", "0.0.0.0"], ids=["loopback", "all-interfaces"])
 def test_real_confirmed_port_start_memory_reuse_and_cooperative_shutdown(
-    tmp_path, monkeypatch, legacy, record_property,
+    tmp_path, monkeypatch, legacy, bind_host, record_property,
 ):
     pytest.importorskip("uvicorn")
     root = tmp_path / "中文 空格题库"
     _disposable_source(root)
     monkeypatch.delenv("MATHBANK_PORT", raising=False)
+    monkeypatch.setenv("MATHBANK_HOST", bind_host)
+    monkeypatch.setattr(launcher, "HOST", bind_host)
     monkeypatch.setenv("MATHBANK_SYNTHETIC_LEGACY", "1" if legacy else "0")
     monkeypatch.setattr(launcher, "ACTIVE_ROOT", root)
     monkeypatch.setattr(launcher, "PORT", 8000)
@@ -163,6 +166,7 @@ def test_real_confirmed_port_start_memory_reuse_and_cooperative_shutdown(
     original_spawn = launcher.subprocess.Popen
 
     def owned_spawn(command, **kwargs):
+        assert command[command.index("--host") + 1] == bind_host
         port = int(command[command.index("--port") + 1])
         child = original_spawn(command, **kwargs)
         children.append(child)

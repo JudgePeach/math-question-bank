@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -18,9 +19,11 @@ import uuid
 from pathlib import Path
 
 from mathbank.paths import PROJECT_ROOT, project_instance_id
+from mathbank.server_config import configured_host, probe_host, server_port
 from mathbank.storage_access import StorageAccessError, check_startup_storage
 
 PORT = 8000
+HOST = "127.0.0.1"
 BASE_URL = f"http://127.0.0.1:{PORT}"
 ACTIVE_ROOT = PROJECT_ROOT
 MAX_PORT_ATTEMPTS = 20
@@ -44,7 +47,14 @@ class PortBusyError(LauncherError):
 def _set_port(port: int) -> None:
     global PORT, BASE_URL
     PORT = port
-    BASE_URL = f"http://127.0.0.1:{port}"
+    BASE_URL = _port_url(port)
+
+
+def _port_url(port: int) -> str:
+    address = probe_host(HOST)
+    if ":" in address:
+        address = "[" + address.replace("%", "%25") + "]"
+    return f"http://{address}:{port}"
 
 
 def _valid_port(value) -> bool:
@@ -53,12 +63,12 @@ def _valid_port(value) -> bool:
 
 def configured_port(root: Path) -> tuple[int, bool]:
     """A remembered port is a preference; an explicit environment port is fixed."""
-    override = os.environ.get("MATHBANK_PORT")
+    try:
+        override = server_port(env_file=root / ".env", default=None)
+    except ValueError as exc:
+        raise LauncherError(str(exc)) from exc
     if override is not None:
-        if (not 1 <= len(override) <= 5 or not override.isascii()
-                or not override.isdecimal() or not _valid_port(int(override))):
-            raise LauncherError("MATHBANK_PORT 必须是 1 至 65535 的整数。")
-        return int(override), True
+        return override, True
     try:
         with (root / ".system_generated" / "launcher-settings.json").open(
             encoding="utf-8-sig"
@@ -196,8 +206,8 @@ def existing_service_ready() -> bool:
 
 
 def confirm_port_change(previous: int, proposed: int) -> None:
-    print(f"端口 {previous} 被其他应用占用。可改用 http://127.0.0.1:{proposed}。")
-    print(f"草稿、选题篮和未保存的卷面信息仍保留在原地址 http://127.0.0.1:{previous}；换端口不会自动搬迁。")
+    print(f"端口 {previous} 被其他应用占用。可改用 {_port_url(proposed)}。")
+    print(f"草稿、选题篮和未保存的卷面信息仍保留在原地址 {_port_url(previous)}；换端口不会自动搬迁。")
     if not sys.stdin or not sys.stdin.isatty():
         raise LauncherError(
             "请在终端中运行启动器并确认换端口；也可通过 MATHBANK_PORT 指定端口。当前未更换地址。"
@@ -212,16 +222,21 @@ def confirm_port_change(previous: int, proposed: int) -> None:
 
 def port_in_use() -> bool:
     try:
-        # Match Uvicorn's bind semantics: POSIX permits restarting after
-        # TIME_WAIT. Windows must keep exclusive ownership (no SO_REUSEADDR).
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            if os.name != "nt":
-                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            elif hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-                probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            probe.bind(("127.0.0.1", PORT))
+        # POSIX permits restarting after TIME_WAIT; Windows uses an exclusive bind.
+        family = socket.AF_INET6 if ":" in HOST else socket.AF_INET
+        # BSD can allow wildcard and loopback listeners on the same port.
+        # Check the health probe's address too, so it reaches our server.
+        for address in dict.fromkeys((HOST, probe_host(HOST))):
+            with socket.socket(family, socket.SOCK_STREAM) as probe:
+                if os.name != "nt":
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                elif hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                probe.bind((address, PORT))
         return False
-    except OSError:
+    except OSError as exc:
+        if exc.errno in {errno.EADDRNOTAVAIL, 10049}:
+            raise LauncherError("MATHBANK_HOST 的监听地址未分配给本机，请检查网络设置。") from exc
         return True
 
 
@@ -372,7 +387,7 @@ def start_server(root: Path, python: Path) -> None:
     environment = os.environ.copy()
     environment["MATHBANK_LAUNCH_ID"] = launch_id
     command = [str(python), "-u", "-m", "uvicorn", "main:app",
-               "--host", "127.0.0.1", "--port", str(PORT)]
+               "--host", HOST, "--port", str(PORT)]
     options = {}
     if os.name == "nt":
         options["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
@@ -413,9 +428,13 @@ def start_server(root: Path, python: Path) -> None:
 
 
 def run_launcher(root: Path = PROJECT_ROOT) -> None:
-    global ACTIVE_ROOT
+    global ACTIVE_ROOT, HOST
     root = Path(root).resolve()
     ACTIVE_ROOT = root
+    try:
+        HOST = configured_host(env_file=root / ".env")
+    except ValueError as exc:
+        raise LauncherError(str(exc)) from exc
     UNVERIFIED_PORTS.clear()
     preferred, fixed = configured_port(root)
     _set_port(preferred)

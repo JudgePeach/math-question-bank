@@ -17,8 +17,10 @@ from scripts import local_launcher as launcher
 
 @pytest.fixture(autouse=True)
 def isolated_address(tmp_path, monkeypatch):
+    monkeypatch.delenv("MATHBANK_HOST", raising=False)
     monkeypatch.delenv("MATHBANK_PORT", raising=False)
     monkeypatch.setattr(launcher, "ACTIVE_ROOT", tmp_path)
+    monkeypatch.setattr(launcher, "HOST", "127.0.0.1")
     monkeypatch.setattr(launcher, "PORT", 8000)
     monkeypatch.setattr(launcher, "BASE_URL", "http://127.0.0.1:8000")
 

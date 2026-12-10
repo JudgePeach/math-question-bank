@@ -166,6 +166,8 @@ flowchart LR
 
    **V3.0.3 启动器**：双击启动器默认使用 8000，并优先复用本目录已运行的题库；更新后旧服务未关闭时，会打开旧服务或提示先在原网页正常关闭，不另开一份。若端口被其他应用占用，启动器会建议可用端口，明确输入 `y` 后才切换并记住，下次优先使用记住的地址。可用环境变量 `MATHBANK_PORT` 固定端口；直接运行 Uvicorn 仍须使用 `--port`。浏览器草稿、选题篮及未保存的卷面信息按地址保存，换端口不会自动搬迁，原数据仍留在原浏览器、原地址；切换前请先保存需要保留的工作。
 
+   **局域网监听（源码版）**。默认只监听 `127.0.0.1`。在可信局域网内，可在 `.env` 将 `MATHBANK_HOST` 设为主机的局域网 IP，或填 `0.0.0.0` 监听全部 IPv4 网卡。可用 `MATHBANK_PORT` 固定端口。正常关闭原服务并重启后，其他设备通过 `http://主机局域网IP:端口` 访问。能连到题库的人可以查看和修改题库。共享网络应使用带鉴权的反向代理。草稿留在原浏览器地址。批量拆题队列需要 HTTPS 或本机回环地址。源码也可用 `python -m scripts.serve` 前台运行。 [PR #28 · Arlen-LT](https://github.com/JudgePeach/math-question-bank/pull/28)
+
 > [!TIP]
 > **PDF & Word 试卷智能拆解建议**：
 > 1. **PDF 策略选型**：含图试卷优先保持默认的**【智能图文提取（推荐）】**，首次先试 1–3 页包含完整题目的页面，并核对配图归属、裁剪与跨页内容。**【文字优先】**和**【全页识图】**仍可选择，但需手动补充配图；模型识别与自动核验均不能替代原卷检查。
@@ -442,6 +444,8 @@ python3 -m scripts.tiered_storage status
 手动删题的影响预览、复核和删除事务由 question_delete_api.py 处理。 [question_delete_api.py](mathbank/question_delete_api.py)
 
 系统设置（含中转站协议）、本地版本和更新查询由 settings_api.py 提供，Responses 请求与回包由 ai_responses.py 适配。 [settings_api.py](mathbank/settings_api.py) · [ai_responses.py](mathbank/ai_responses.py)
+
+监听地址和端口由 server_config.py 统一读取。桌面启动器处理就绪探测和端口复用，serve.py 提供前台启动入口。 [server_config.py](mathbank/server_config.py) · [local_launcher.py](scripts/local_launcher.py) · [serve.py](scripts/serve.py)
 
 ---
 
