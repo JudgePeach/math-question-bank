@@ -52,6 +52,7 @@ load_dotenv(ENV_FILE)
 from mathbank.ai_timeouts import AI_REQUEST_TIMEOUT_SECONDS
 from mathbank.processing_timeouts import TIKZ_COMPILE_TIMEOUT_SECONDS
 from mathbank.processing_limits import LIMITS, public_processing_limits
+from mathbank.settings_api import create_settings_router, get_settings
 from mathbank.classification_policy import resolve_classification_policy, public_classification_policy
 
 from mathbank.database import (
@@ -64,8 +65,6 @@ from mathbank.database import (
     KnowledgePointCurriculum,
     QuestionSubKnowledge,
     QuestionFingerprint as StoredQuestionFingerprint,
-    Paper,
-    PaperQuestion,
     engine,
     get_db,
     init_db,
@@ -73,6 +72,7 @@ from mathbank.database import (
 )
 from mathbank.sub_knowledge import detect_curriculum_version, normalize_sub_knowledge
 from mathbank.question_reads import find_association_candidates, question_summary_load_options
+from mathbank.question_delete_api import create_question_delete_router
 from mathbank.question_queries import QuestionReadSnapshot, page_questions
 from mathbank.agent_api import create_agent_router
 from mathbank.paper_api import PaperExportValidationError, create_paper_router, prepare_paper_export_questions
@@ -92,7 +92,6 @@ from mathbank.ai_classification import (
 )
 from mathbank.question_references import (
     reference_payloads,
-    refresh_reference_targets_for_labels,
     sync_question_references,
     sync_question_source_labels,
 )
@@ -924,7 +923,7 @@ def read_index():
         
         # Inject dynamic cache-busting version parameter based on file mtime
         js_files = [
-            "api.js", "editor.js", "ocr.js", "import.js", "document-import-session.js",
+            "api.js", "editor.js", "ocr.js", "import.js", "document-import-session.js", "document-import-queue.js",
             "paper.js", "dashboard.js", "workspace.js", "qa-data.js", "qa.js",
         ]
         for js in js_files:
@@ -1689,330 +1688,7 @@ def ai_solve(
 
 # ----------------- Save ENV Settings from UI -----------------
 
-@app.get("/api/settings")
-def get_settings():
-    from mathbank.mineru_api import MINERU_API_DOCS, MINERU_HOMEPAGE, mineru_api_token, mineru_pdf_figures_enabled
-
-    ds_key = os.getenv("DEEPSEEK_API_KEY", "")
-    sf_key = os.getenv("SILICONFLOW_API_KEY", "")
-    ali_key = os.getenv("ALI_BAILIAN_API_KEY", "")
-    
-    # 兼容老版 ZHONGZHAN 环境变量
-    zz_gpt_key = os.getenv("ZHONGZHAN_GPT_API_KEY") or os.getenv("ZHONGZHAN_API_KEY", "")
-    zz_gpt_base = os.getenv("ZHONGZHAN_GPT_BASE_URL") or os.getenv("ZHONGZHAN_BASE_URL", "")
-    zz_gpt_ocr_model = os.getenv("ZHONGZHAN_GPT_OCR_MODEL") or os.getenv("ZHONGZHAN_OCR_MODEL", "gpt-4o")
-    
-    zz_claude_key = os.getenv("ZHONGZHAN_CLAUDE_API_KEY", "")
-    zz_claude_base = os.getenv("ZHONGZHAN_CLAUDE_BASE_URL", "")
-    zz_claude_ocr_model = os.getenv("ZHONGZHAN_CLAUDE_OCR_MODEL", "claude-3-5-sonnet")
-    
-    prefer_engine = os.getenv("OCR_PREFER_ENGINE", "siliconflow")
-    ds_model = os.getenv("DEEPSEEK_OCR_MODEL") or "deepseek-flash"
-    sf_model = os.getenv("SILICONFLOW_OCR_MODEL", "Qwen/Qwen3-VL-8B-Instruct")
-    ali_model = os.getenv("ALI_BAILIAN_OCR_MODEL", "qwen3.7-flash")
-    prefer_solve_model = os.getenv("PREFER_SOLVE_MODEL", "deepseek-v4-pro")
-    prefer_parse_model = os.getenv("PREFER_PARSE_MODEL", "deepseek-flash")
-    prefer_classify_model = os.getenv("PREFER_CLASSIFY_MODEL") or os.getenv("DEEPSEEK_CLASSIFY_MODEL", "deepseek-flash")
-    prefer_draw_model = os.getenv("PREFER_DRAW_MODEL", "Qwen/Qwen3-VL-32B-Instruct")
-    
-    masked_ds = ""
-    if ds_key:
-        masked_ds = ds_key[:4] + "••••" + ds_key[-4:] if len(ds_key) > 8 else "••••••••"
-        
-    masked_sf = ""
-    if sf_key:
-        masked_sf = sf_key[:4] + "••••" + sf_key[-4:] if len(sf_key) > 8 else "••••••••"
-        
-    masked_ali = ""
-    if ali_key:
-        masked_ali = ali_key[:4] + "••••" + ali_key[-4:] if len(ali_key) > 8 else "••••••••"
-
-    masked_zz_gpt = ""
-    if zz_gpt_key:
-        masked_zz_gpt = zz_gpt_key[:4] + "••••" + zz_gpt_key[-4:] if len(zz_gpt_key) > 8 else "••••••••"
-        
-    masked_zz_claude = ""
-    if zz_claude_key:
-        masked_zz_claude = zz_claude_key[:4] + "••••" + zz_claude_key[-4:] if len(zz_claude_key) > 8 else "••••••••"
-        
-    return {
-        "deepseek_key": masked_ds,
-        "mineru_api_token": "••••••••" if mineru_api_token() else "",
-        "mineru_pdf_figures": mineru_pdf_figures_enabled(),
-        "mineru_homepage": MINERU_HOMEPAGE,
-        "mineru_api_docs": MINERU_API_DOCS,
-        "siliconflow_key": masked_sf,
-        "ali_bailian_key": masked_ali,
-        "zhongzhan_gpt_key": masked_zz_gpt,
-        "zhongzhan_gpt_base_url": zz_gpt_base,
-        "zhongzhan_gpt_ocr_model": zz_gpt_ocr_model,
-        "zhongzhan_claude_key": masked_zz_claude,
-        "zhongzhan_claude_base_url": zz_claude_base,
-        "zhongzhan_claude_ocr_model": zz_claude_ocr_model,
-        "prefer_engine": prefer_engine,
-        "deepseek_model": ds_model,
-        "siliconflow_model": sf_model,
-        "ali_bailian_model": ali_model,
-        "prefer_solve_model": prefer_solve_model,
-        "prefer_parse_model": prefer_parse_model,
-        "prefer_classify_model": prefer_classify_model,
-        "prefer_draw_model": prefer_draw_model,
-        "request_timeouts": {
-            "ai_seconds": AI_REQUEST_TIMEOUT_SECONDS,
-            "document_seconds": DOCUMENT_AI_TIMEOUT_SECONDS,
-        },
-        "processing_limits": public_processing_limits(),
-        "classification_policy": public_classification_policy(),
-    }
-
-@app.post("/api/settings/save")
-def save_settings(
-    deepseek_key: str = Form(""),
-    siliconflow_key: str = Form(""),
-    ali_bailian_key: str = Form(""),
-    zhongzhan_gpt_key: str = Form(""),
-    zhongzhan_gpt_base_url: str = Form(""),
-    zhongzhan_gpt_ocr_model: str = Form(""),
-    zhongzhan_claude_key: str = Form(""),
-    zhongzhan_claude_base_url: str = Form(""),
-    zhongzhan_claude_ocr_model: str = Form(""),
-    prefer_engine: str = Form("siliconflow"),
-    deepseek_model: str | None = Form(None),
-    siliconflow_model: str = Form("Qwen/Qwen3-VL-8B-Instruct"),
-    ali_bailian_model: str = Form("qwen3.7-flash"),
-    prefer_solve_model: str = Form("deepseek-v4-pro"),
-    prefer_parse_model: str = Form("deepseek-flash"),
-    prefer_classify_model: str = Form("deepseek-flash"),
-    prefer_draw_model: str = Form("Qwen/Qwen3-VL-32B-Instruct"),
-    classify_quality: Optional[str] = Form(None),
-    mineru_api_token_value: Optional[str] = Form(None, alias="mineru_api_token"),
-    mineru_pdf_figures: Optional[bool] = Form(None),
-):
-    from mathbank.mineru_api import MineruAPIError, mineru_api_token, mineru_pdf_figures_enabled, validate_mineru_api_token
-
-    mineru_updates = {}
-    try:
-        if isinstance(mineru_api_token_value, str) or type(mineru_pdf_figures) is bool:
-            token = mineru_api_token()
-            if isinstance(mineru_api_token_value, str) and mineru_api_token_value != "••••••••":
-                token = validate_mineru_api_token(mineru_api_token_value)
-            enabled = mineru_pdf_figures if type(mineru_pdf_figures) is bool else mineru_pdf_figures_enabled()
-            if enabled and not token:
-                raise MineruAPIError("请先填写 MinerU API Token 再开启 PDF 配图定位。")
-            mineru_updates = {"MINERU_API_TOKEN": token, "MINERU_PDF_FIGURES": str(enabled).lower()}
-    except MineruAPIError as exc:
-        return JSONResponse(content={"status": "error", "message": str(exc)}, status_code=400)
-    try:
-        selected_quality = resolve_classification_policy(
-            mode=classify_quality if isinstance(classify_quality, str) else None).mode
-    except ValueError as exc:
-        return JSONResponse(content={"status": "error", "message": str(exc)}, status_code=400)
-    try:
-        # Older clients and other OCR providers may omit this new field.
-        deepseek_model = deepseek_model or os.getenv("DEEPSEEK_OCR_MODEL") or "deepseek-flash"
-        settings_values = {
-            "deepseek_key": deepseek_key,
-            "siliconflow_key": siliconflow_key,
-            "ali_bailian_key": ali_bailian_key,
-            "zhongzhan_gpt_key": zhongzhan_gpt_key,
-            "zhongzhan_gpt_base_url": zhongzhan_gpt_base_url,
-            "zhongzhan_gpt_ocr_model": zhongzhan_gpt_ocr_model,
-            "zhongzhan_claude_key": zhongzhan_claude_key,
-            "zhongzhan_claude_base_url": zhongzhan_claude_base_url,
-            "zhongzhan_claude_ocr_model": zhongzhan_claude_ocr_model,
-            "prefer_engine": prefer_engine,
-            "deepseek_model": deepseek_model,
-            "siliconflow_model": siliconflow_model,
-            "ali_bailian_model": ali_bailian_model,
-            "prefer_solve_model": prefer_solve_model,
-            "prefer_parse_model": prefer_parse_model,
-            "prefer_classify_model": prefer_classify_model,
-            "prefer_draw_model": prefer_draw_model,
-            "classify_quality": selected_quality,
-        }
-        if any("\r" in value or "\n" in value for value in settings_values.values()):
-            raise ValueError("配置值不能包含换行符。")
-
-        # If masked, preserve current key
-        if "••••" in deepseek_key:
-            deepseek_key = os.getenv("DEEPSEEK_API_KEY", "")
-        if "••••" in siliconflow_key:
-            siliconflow_key = os.getenv("SILICONFLOW_API_KEY", "")
-        if "••••" in ali_bailian_key:
-            ali_bailian_key = os.getenv("ALI_BAILIAN_API_KEY", "")
-        if "••••" in zhongzhan_gpt_key:
-            zhongzhan_gpt_key = os.getenv("ZHONGZHAN_GPT_API_KEY") or os.getenv("ZHONGZHAN_API_KEY", "")
-        if "••••" in zhongzhan_claude_key:
-            zhongzhan_claude_key = os.getenv("ZHONGZHAN_CLAUDE_API_KEY", "")
-            
-        # Read current .env
-        env_lines = []
-        if ENV_FILE.exists():
-            with ENV_FILE.open("r", encoding="utf-8") as f:
-                env_lines = f.readlines()
-        
-        keys_replaced = {
-            "DEEPSEEK_API_KEY": False,
-            "DEEPSEEK_OCR_MODEL": False,
-            "SILICONFLOW_API_KEY": False,
-            "ALI_BAILIAN_API_KEY": False,
-            "ZHONGZHAN_GPT_API_KEY": False,
-            "ZHONGZHAN_GPT_BASE_URL": False,
-            "ZHONGZHAN_GPT_OCR_MODEL": False,
-            "ZHONGZHAN_CLAUDE_API_KEY": False,
-            "ZHONGZHAN_CLAUDE_BASE_URL": False,
-            "ZHONGZHAN_CLAUDE_OCR_MODEL": False,
-            "OCR_PREFER_ENGINE": False,
-            "SILICONFLOW_OCR_MODEL": False,
-            "ALI_BAILIAN_OCR_MODEL": False,
-            "PREFER_SOLVE_MODEL": False,
-            "PREFER_PARSE_MODEL": False,
-            "PREFER_CLASSIFY_MODEL": False,
-            "MATHBANK_CLASSIFY_MODE": False,
-            "PREFER_DRAW_MODEL": False
-        }
-        new_lines = []
-        
-        for line in env_lines:
-            line_strip = line.strip()
-            if line_strip.removeprefix("export ").partition("=")[0].strip() in mineru_updates:
-                continue
-            # Skip old Pix2Text settings to clean .env
-            if line_strip.startswith("PIX2TEXT_API_KEY=") or line_strip.startswith("PIX2TEXT_SERVER_TYPE="):
-                continue
-                
-            if line_strip.startswith("DEEPSEEK_API_KEY="):
-                new_lines.append(f"DEEPSEEK_API_KEY={deepseek_key}\n")
-                keys_replaced["DEEPSEEK_API_KEY"] = True
-            elif line_strip.startswith("DEEPSEEK_OCR_MODEL="):
-                new_lines.append(f"DEEPSEEK_OCR_MODEL={deepseek_model}\n")
-                keys_replaced["DEEPSEEK_OCR_MODEL"] = True
-            elif line_strip.startswith("SILICONFLOW_API_KEY="):
-                new_lines.append(f"SILICONFLOW_API_KEY={siliconflow_key}\n")
-                keys_replaced["SILICONFLOW_API_KEY"] = True
-            elif line_strip.startswith("ALI_BAILIAN_API_KEY="):
-                new_lines.append(f"ALI_BAILIAN_API_KEY={ali_bailian_key}\n")
-                keys_replaced["ALI_BAILIAN_API_KEY"] = True
-            elif line_strip.startswith("ZHONGZHAN_GPT_API_KEY="):
-                new_lines.append(f"ZHONGZHAN_GPT_API_KEY={zhongzhan_gpt_key}\n")
-                keys_replaced["ZHONGZHAN_GPT_API_KEY"] = True
-            elif line_strip.startswith("ZHONGZHAN_GPT_BASE_URL="):
-                new_lines.append(f"ZHONGZHAN_GPT_BASE_URL={zhongzhan_gpt_base_url}\n")
-                keys_replaced["ZHONGZHAN_GPT_BASE_URL"] = True
-            elif line_strip.startswith("ZHONGZHAN_GPT_OCR_MODEL="):
-                new_lines.append(f"ZHONGZHAN_GPT_OCR_MODEL={zhongzhan_gpt_ocr_model}\n")
-                keys_replaced["ZHONGZHAN_GPT_OCR_MODEL"] = True
-            elif line_strip.startswith("ZHONGZHAN_CLAUDE_API_KEY="):
-                new_lines.append(f"ZHONGZHAN_CLAUDE_API_KEY={zhongzhan_claude_key}\n")
-                keys_replaced["ZHONGZHAN_CLAUDE_API_KEY"] = True
-            elif line_strip.startswith("ZHONGZHAN_CLAUDE_BASE_URL="):
-                new_lines.append(f"ZHONGZHAN_CLAUDE_BASE_URL={zhongzhan_claude_base_url}\n")
-                keys_replaced["ZHONGZHAN_CLAUDE_BASE_URL"] = True
-            elif line_strip.startswith("ZHONGZHAN_CLAUDE_OCR_MODEL="):
-                new_lines.append(f"ZHONGZHAN_CLAUDE_OCR_MODEL={zhongzhan_claude_ocr_model}\n")
-                keys_replaced["ZHONGZHAN_CLAUDE_OCR_MODEL"] = True
-            elif line_strip.startswith("OCR_PREFER_ENGINE="):
-                new_lines.append(f"OCR_PREFER_ENGINE={prefer_engine}\n")
-                keys_replaced["OCR_PREFER_ENGINE"] = True
-            elif line_strip.startswith("SILICONFLOW_OCR_MODEL="):
-                new_lines.append(f"SILICONFLOW_OCR_MODEL={siliconflow_model}\n")
-                keys_replaced["SILICONFLOW_OCR_MODEL"] = True
-            elif line_strip.startswith("ALI_BAILIAN_OCR_MODEL="):
-                new_lines.append(f"ALI_BAILIAN_OCR_MODEL={ali_bailian_model}\n")
-                keys_replaced["ALI_BAILIAN_OCR_MODEL"] = True
-            elif line_strip.startswith("PREFER_SOLVE_MODEL="):
-                new_lines.append(f"PREFER_SOLVE_MODEL={prefer_solve_model}\n")
-                keys_replaced["PREFER_SOLVE_MODEL"] = True
-            elif line_strip.startswith("PREFER_PARSE_MODEL="):
-                new_lines.append(f"PREFER_PARSE_MODEL={prefer_parse_model}\n")
-                keys_replaced["PREFER_PARSE_MODEL"] = True
-            elif line_strip.startswith("PREFER_CLASSIFY_MODEL=") or line_strip.startswith("DEEPSEEK_CLASSIFY_MODEL="):
-                new_lines.append(f"PREFER_CLASSIFY_MODEL={prefer_classify_model}\n")
-                keys_replaced["PREFER_CLASSIFY_MODEL"] = True
-            elif line_strip.startswith("MATHBANK_CLASSIFY_MODE="):
-                new_lines.append(f"MATHBANK_CLASSIFY_MODE={selected_quality}\n")
-                keys_replaced["MATHBANK_CLASSIFY_MODE"] = True
-            elif line_strip.startswith("PREFER_DRAW_MODEL="):
-                new_lines.append(f"PREFER_DRAW_MODEL={prefer_draw_model}\n")
-                keys_replaced["PREFER_DRAW_MODEL"] = True
-            else:
-                new_lines.append(line)
-                
-        # Append keys if not replaced
-        if not keys_replaced["DEEPSEEK_API_KEY"]:
-            new_lines.append(f"DEEPSEEK_API_KEY={deepseek_key}\n")
-        if not keys_replaced["DEEPSEEK_OCR_MODEL"]:
-            new_lines.append(f"DEEPSEEK_OCR_MODEL={deepseek_model}\n")
-        if not keys_replaced["SILICONFLOW_API_KEY"]:
-            new_lines.append(f"SILICONFLOW_API_KEY={siliconflow_key}\n")
-        if not keys_replaced["ALI_BAILIAN_API_KEY"]:
-            new_lines.append(f"ALI_BAILIAN_API_KEY={ali_bailian_key}\n")
-        if not keys_replaced["ZHONGZHAN_GPT_API_KEY"]:
-            new_lines.append(f"ZHONGZHAN_GPT_API_KEY={zhongzhan_gpt_key}\n")
-        if not keys_replaced["ZHONGZHAN_GPT_BASE_URL"]:
-            new_lines.append(f"ZHONGZHAN_GPT_BASE_URL={zhongzhan_gpt_base_url}\n")
-        if not keys_replaced["ZHONGZHAN_GPT_OCR_MODEL"]:
-            new_lines.append(f"ZHONGZHAN_GPT_OCR_MODEL={zhongzhan_gpt_ocr_model}\n")
-        if not keys_replaced["ZHONGZHAN_CLAUDE_API_KEY"]:
-            new_lines.append(f"ZHONGZHAN_CLAUDE_API_KEY={zhongzhan_claude_key}\n")
-        if not keys_replaced["ZHONGZHAN_CLAUDE_BASE_URL"]:
-            new_lines.append(f"ZHONGZHAN_CLAUDE_BASE_URL={zhongzhan_claude_base_url}\n")
-        if not keys_replaced["ZHONGZHAN_CLAUDE_OCR_MODEL"]:
-            new_lines.append(f"ZHONGZHAN_CLAUDE_OCR_MODEL={zhongzhan_claude_ocr_model}\n")
-        if not keys_replaced["OCR_PREFER_ENGINE"]:
-            new_lines.append(f"OCR_PREFER_ENGINE={prefer_engine}\n")
-        if not keys_replaced["SILICONFLOW_OCR_MODEL"]:
-            new_lines.append(f"SILICONFLOW_OCR_MODEL={siliconflow_model}\n")
-        if not keys_replaced["ALI_BAILIAN_OCR_MODEL"]:
-            new_lines.append(f"ALI_BAILIAN_OCR_MODEL={ali_bailian_model}\n")
-        if not keys_replaced["PREFER_SOLVE_MODEL"]:
-            new_lines.append(f"PREFER_SOLVE_MODEL={prefer_solve_model}\n")
-        if not keys_replaced["PREFER_PARSE_MODEL"]:
-            new_lines.append(f"PREFER_PARSE_MODEL={prefer_parse_model}\n")
-        if not keys_replaced["PREFER_CLASSIFY_MODEL"]:
-            new_lines.append(f"PREFER_CLASSIFY_MODEL={prefer_classify_model}\n")
-        if not keys_replaced["MATHBANK_CLASSIFY_MODE"]:
-            new_lines.append(f"MATHBANK_CLASSIFY_MODE={selected_quality}\n")
-        if not keys_replaced["PREFER_DRAW_MODEL"]:
-            new_lines.append(f"PREFER_DRAW_MODEL={prefer_draw_model}\n")
-            
-        if mineru_updates:
-            if new_lines and not new_lines[-1].endswith("\n"):
-                new_lines[-1] += "\n"
-            new_lines.extend(f"{key}={value}\n" for key, value in mineru_updates.items())
-        write_private_text_atomic(ENV_FILE, "".join(new_lines))
-        os.environ.update(mineru_updates)
-
-        # Clean current process env
-        os.environ.pop("PIX2TEXT_API_KEY", None)
-        os.environ.pop("PIX2TEXT_SERVER_TYPE", None)
-        
-        os.environ["DEEPSEEK_API_KEY"] = deepseek_key
-        os.environ["DEEPSEEK_OCR_MODEL"] = deepseek_model
-        os.environ["SILICONFLOW_API_KEY"] = siliconflow_key
-        os.environ["ALI_BAILIAN_API_KEY"] = ali_bailian_key
-        os.environ["ZHONGZHAN_GPT_API_KEY"] = zhongzhan_gpt_key
-        os.environ["ZHONGZHAN_GPT_BASE_URL"] = zhongzhan_gpt_base_url
-        os.environ["ZHONGZHAN_GPT_OCR_MODEL"] = zhongzhan_gpt_ocr_model
-        os.environ["ZHONGZHAN_CLAUDE_API_KEY"] = zhongzhan_claude_key
-        os.environ["ZHONGZHAN_CLAUDE_BASE_URL"] = zhongzhan_claude_base_url
-        os.environ["ZHONGZHAN_CLAUDE_OCR_MODEL"] = zhongzhan_claude_ocr_model
-        
-        os.environ["OCR_PREFER_ENGINE"] = prefer_engine
-        os.environ["SILICONFLOW_OCR_MODEL"] = siliconflow_model
-        os.environ["ALI_BAILIAN_OCR_MODEL"] = ali_bailian_model
-        os.environ["PREFER_SOLVE_MODEL"] = prefer_solve_model
-        os.environ["PREFER_PARSE_MODEL"] = prefer_parse_model
-        os.environ["PREFER_CLASSIFY_MODEL"] = prefer_classify_model
-        os.environ["MATHBANK_CLASSIFY_MODE"] = selected_quality
-        os.environ["PREFER_DRAW_MODEL"] = prefer_draw_model
-        
-        return {"status": "success", "message": "API 与首选大模型配置已成功保存并即时生效！"}
-    except Exception as e:
-        return JSONResponse(
-            content={"status": "error", "message": f"保存配置失败: {str(e)}"},
-            status_code=500
-        )
+app.include_router(create_settings_router(get_env_file=lambda: ENV_FILE))
 
 # ----------------- Version & Update Check API -----------------
 
@@ -4464,75 +4140,11 @@ def remove_association(
         db.rollback()
         raise HTTPException(status_code=400, detail=f"解除关联失败: {str(e)}")
 
-@app.delete("/api/questions/{question_id}")
-@serialize_asset_lifecycle
-def delete_question(
-    question_id: int,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db)
-):
-    db_question = db.query(Question).filter(Question.id == question_id).first()
-    if not db_question:
-        raise HTTPException(status_code=404, detail="未找到对应的题目")
-        
-    image_paths_to_check = list(db_question.image_paths)
-    try:
-        from sqlalchemy import func
-        from mathbank.database import QuestionSourceLabel
-
-        affected_reference_labels = {
-            (row.book_key, row.label_key)
-            for row in db.query(QuestionSourceLabel).filter_by(question_id=question_id)
-        }
-
-        affected_paper_ids = [
-            paper_id
-            for (paper_id,) in db.query(PaperQuestion.paper_id)
-            .filter(PaperQuestion.question_id == question_id)
-            .distinct()
-            .all()
-        ]
-        if affected_paper_ids:
-            remaining_scores = dict(
-                db.query(
-                    PaperQuestion.paper_id,
-                    func.coalesce(func.sum(PaperQuestion.score), 0),
-                )
-                .filter(
-                    PaperQuestion.paper_id.in_(affected_paper_ids),
-                    PaperQuestion.question_id != question_id,
-                )
-                .group_by(PaperQuestion.paper_id)
-                .all()
-            )
-            for paper in db.query(Paper).filter(
-                Paper.id.in_(affected_paper_ids)
-            ):
-                paper.total_score = int(remaining_scores.get(paper.id, 0))
-        db.delete(db_question)
-        db.flush()
-        refresh_reference_targets_for_labels(db, affected_reference_labels)
-        db.commit()
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(status_code=400, detail=f"删除题目失败: {str(e)}")
-
-    # The database delete is complete.  Image cleanup is intentionally
-    # best-effort so a locked/missing file cannot make the client believe the
-    # question still exists and submit a duplicate delete.
-    try:
-        delete_unreferenced_question_assets(db, image_paths_to_check)
-    except Exception as cleanup_exc:
-        print(
-            "[Storage Cleanup] Post-commit delete cleanup failed "
-            f"(type={type(cleanup_exc).__name__}); it will be retried by "
-            "the startup orphan cleanup."
-        )
-
-    # Auto export database to files for Git synchronization and AI referencing (Async Background Task)
-    schedule_database_export(background_tasks, operation="delete_question")
-
-    return {"status": "success", "message": "题目删除成功"}
+app.include_router(create_question_delete_router(
+    get_question_types=lambda: METADATA_CACHE.get("question_types", []),
+    delete_unreferenced_assets=lambda db, paths: delete_unreferenced_question_assets(db, paths),
+    schedule_database_export=schedule_database_export,
+))
 
 # ----------------- Category Hierarchy Autocomplete API -----------------
 

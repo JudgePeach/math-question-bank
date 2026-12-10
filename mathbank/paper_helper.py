@@ -9,7 +9,7 @@ from .content_sources import (
     content_sources_notice,
 )
 from .export_preflight import assert_tex_image_files
-from .fillin import normalize_fillin_math_wrappers
+from .fillin import normalize_fillin_cjk_boundaries, normalize_fillin_math_wrappers
 from .paper_layout import PAPER_TYPOGRAPHY_BP, SOLUTION_LINE_BP, item_solution_space_cm, solution_space_line_count
 from .content_locks import _reference_literal_ranges
 from .question_assets import image_reference_spans, markdown_literal_ranges
@@ -28,7 +28,9 @@ from io import BytesIO
 from sqlalchemy.orm import Session
 from mathbank.database import Question, Paper, PaperQuestion, QuestionCurriculum
 from mathbank.paths import TEMPLATES_DIR
-from mathbank.question_types import PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type, paper_type_order
+from mathbank.question_types import (
+    EXAM_19_STARTS, PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type, paper_type_order,
+)
 from mathbank.latex_diagnostics import build_local_latex_diagnostic, extract_missing_glyphs
 from mathbank.asset_security import AssetSecurityError, resolve_upload_asset
 from mathbank.processing_timeouts import LATEX_EXPORT_TIMEOUT_SECONDS
@@ -650,7 +652,9 @@ def clean_content_for_latex(
     # Repair legacy/model-only math wrappers in the export copy. Do not run
     # general underscore normalization over historical question source here.
     from .fillin_placeholders import normalize_fillin_placeholder_clusters
-    text = normalize_fillin_placeholder_clusters(normalize_fillin_math_wrappers(text))
+    text = normalize_fillin_cjk_boundaries(
+        normalize_fillin_placeholder_clusters(normalize_fillin_math_wrappers(text))
+    )
     visual_tokens = set(tikz_blocks)
     text = normalize_school_math_symbols(text, target="latex")
     text = _normalize_display_array_tags(text)
@@ -925,10 +929,15 @@ def build_latex_document(
     lines.append(r"\tracinglostchars=3")
     # Fandol ships with TeX Live and avoids platform-specific ctex font names
     # such as STHeiti, which XeLaTeX may fail to resolve on macOS.
+    # xeCJK puts Chinese characters and punctuation in a CJK math family.
+    lines.append(r"\PassOptionsToPackage{CJKmath=true}{xeCJK}")
     lines.append(r"\documentclass[fontset=fandol]{exam-zh}")
     # Stable high-school mathematics baseline. Keep packages that alter core
     # math semantics (for example physics/unicode-math) out of this default.
     lines.append(r"\usepackage{amsmath,mathtools,cancel,cases,mhchem,siunitx,extarrows}")
+    # Alias fullwidth delimiters after the math font has been initialized.
+    lines.append(r'\AtBeginDocument{\Umathcode"FF08=4 0 "0028\relax\Umathcode"FF09=5 0 "0029\relax'
+                 r'\Udelcode"FF08=0 "0028\relax\Udelcode"FF09=0 "0029\relax}')
     fraction_sources = []
     for item in questions_data:
         question = item.get("question", {})
@@ -1133,24 +1142,11 @@ def build_latex_document(
         sec_score = sum(it.get("score", 5) for it in items)
         unit_score = items[0].get("score", 5) if count > 0 else 5
         
-        # For exam_19, set fixed starting question number according to Gaokao layout:
-        # 单选: 1
-        # 多选: 9
-        # 填空: 12
-        # 解答: 15
-        if paper_type == "exam_19":
-            question_number = {
-                "single_choice": 1, "multi_choice": 9,
-                "fill_in_blank": 12, "detailed_answer": 15,
-            }.get(q_type, question_number)
-            if q_type == "single_choice":
-                lines.append(r"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {1} \ExplSyntaxOff")
-            elif q_type == "multi_choice":
-                lines.append(r"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {9} \ExplSyntaxOff")
-            elif q_type == "fill_in_blank":
-                lines.append(r"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {12} \ExplSyntaxOff")
-            elif q_type == "detailed_answer":
-                lines.append(r"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {15} \ExplSyntaxOff")
+        if paper_type == "exam_19" and q_type in EXAM_19_STARTS:
+            question_number = EXAM_19_STARTS[q_type]
+            lines.append(
+                rf"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {{{question_number}}} \ExplSyntaxOff"
+            )
 
         if paper_type == "quiz":
             if q_type == "single_choice":

@@ -10,7 +10,7 @@
 
 It provides second-level real-time previews of LaTeX formulas and geometric figures, deeply integrated with one-click exam paper creation, A4 simulation canvas layout, Gaokao-level PDF / Word exam export, AI problem solving, and one-click formula OCR recognition. No frontend build step is required: the Windows 10/11 x64 portable package bundles Python and its matching app-local VC++ Runtime so it runs right after extraction; the macOS package automatically detects Python 3.10+ on your Mac and prepares an isolated `venv`.
 
-The screenshots show a local demo library. The workspace defaults to vermilion and remembers your preferred accent color.
+The screenshots show a demo library running the current GitHub source. A fresh workspace defaults to vermilion and remembers the selected accent color. The V3.1.1 portable archives use the interface from that release.
 
 ![MathBank Home Dashboard (Vermilion Theme)](docs/images/screenshot1.png)
 
@@ -100,6 +100,7 @@ flowchart LR
 ## 🔍 Import, Classification & Paper Building Details
 
 ### 1. Single-Question OCR & Import Resilience
+- **Mixed Word and PDF queue (current source)**. Expand **批量导入 Word 与 PDF** in the import workspace. Set page ranges and strategies individually for PDFs. The queue parses papers in order for review and manual saving. Word entries can reconnect after a refresh. PDF entries and partial results stay in the current page.
 - **Reviewed Diagrams at Original Positions**: Single-question OCR locates multiple diagrams across the stem, choices, and table cells. With TikZ disabled, verified source crops stay at their original positions without needing local LaTeX; with TikZ enabled, failed compilation or preview verification falls back to a verified source crop, or leaves a pending slot for manual cropping.
 - **Edit Protection During Recognition**: If you edit a question while OCR is running, your current text is kept and the OCR result waits for you to click **Load recognition result (载入识别结果)**. Late replies or manual crops from an outdated question state are rejected.
 - **Partial-Failure Retention & Reconnection**:
@@ -113,8 +114,10 @@ flowchart LR
 - **Classification Quality Profiles & Single-Question Precise Review**: Classification quality defaults to **Quick (快速)** and can be switched to **Precise (精细)** in Settings. During a Quick preview, click **本题精细复核** to re-analyze only the current question with the Precise profile (failed or cancelled waits keep the Quick suggestions; for relay B's `gemini-3.8-flash-high`, the model alias is preserved and only the output budget is increased).
 - **Combine keyword filters** (current source): In the local bank, drafts, or Paper Studio, open **筛选** (Filters) and select **添加条件** (Add condition). Each rule can include or exclude literal text in the stem, solution, teacher review, source, tags, or all text fields. Results must satisfy every inclusion and match no exclusion. Remove individual rules from the collapsed summary. Filters open in a popover below the toolbar in all three views. In Paper Studio, manual and AI selection use the same rules and keep the questions already on the paper.
 - **Exact Question-Number Search & Image Path Filtering**: Enter `#123` to find displayed question 123 exactly; plain numbers match both displayed numbers and text. Searches exclude image file paths in stems, solutions, and teacher reviews while keeping image descriptions searchable. Teacher-review images are preserved across saves, drafts, and full backups.
+- **Preview deletion impact (current source)**. Click the delete icon in the question list to see affected saved papers, printed question numbers, points, paper totals before and after deletion, and how many other questions reference the item. If the impact changes before you confirm, MathBank refreshes the preview and asks again.
 
 ### 3. AI Paper Selection & PDF Diagnostics
+- **Chinese text in LaTeX/PDF export (current source)**. Export separates a fill-in macro from adjacent Chinese text and renders fullwidth parentheses and Chinese punctuation inside formulas. Stored question text retains its original form.
 - **Build a paper with the keyboard** (current source). Press Tab to reach a question’s move-up or move-down button, then press Enter to move it within its question type. Focus follows the question. On a narrow screen, focus **选题** (Select Questions) or **卷面预览** (Paper Preview) and use the Left and Right arrow keys to switch tabs.
 - **Jump to a question list page** (current source): In the paper workspace, enter a page number at the bottom of the All Questions or Selected Questions list, then press Enter or click **跳转** (Go). The field appears when the list has more than one page.
 - **AI Selection with Gaokao References & Curriculum Standards**: In **AI 选题** (1–30 questions; explicit counts in your prompt take priority), selection respects your current filters, excludes questions already in the draft, optionally references recent complete Gaokao papers in your bank for style and difficulty progression, and automatically attaches matched excerpts from the bundled curriculum standards with clause and page citations.
@@ -133,7 +136,7 @@ flowchart LR
 
 ## 🚀 Quick Start
 
-**Version and downloads (verified 2026-11-28)**: Source version **3.1.1** and the latest official GitHub portable download is [**V3.1.1**](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.1), published on **November 23, 2026** (China Standard Time). This release fixes where screenshots are inserted when pasted into the solution editor and improves TikZ spatial projection, point-label placement, and 3D redrawing.
+**Version and downloads**. As of December 10, 2026, the source version is **3.1.1**. The latest official GitHub portable download is [**V3.1.1**](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.1), published on **November 23, 2026** (China Standard Time). It fixes where screenshots are inserted when pasted into the solution editor and improves TikZ spatial projection, point-label placement, and 3D redrawing.
 
 ### 📦 Option 1: Download Portable Package (Recommended for Teachers)
 
@@ -167,6 +170,8 @@ Both launchers check Python and required packages, and open an already-running M
 
    **V3.0.3 launchers**: The launchers default to port 8000 and reuse a running service from this project directory. If an older service remains after an update, they open it or ask you to close it normally from its original page before restarting. If another application occupies the port, the launcher suggests an available port and switches and remembers it only after an explicit `y`; later launches prefer that address. `MATHBANK_PORT` can select a fixed port; direct Uvicorn commands still require `--port`. Browser drafts, the question basket, and unsaved paper information are stored separately for each address. Changing ports does not migrate them; the originals remain in the original browser and address. Save your work before switching.
 
+   **LAN binding (source build)**. The server listens on `127.0.0.1` by default. On a trusted LAN, set `MATHBANK_HOST` in `.env` to the server's LAN IP, or use `0.0.0.0` to listen on all IPv4 interfaces. Set `MATHBANK_PORT` if you need a fixed port. Stop the running service normally and restart, then open `http://SERVER_LAN_IP:PORT` from other devices. Anyone with access can read and modify the question bank. Use an authenticated reverse proxy on shared networks. Drafts remain under their original browser addresses. The batch queue needs HTTPS or a loopback address. The source build can also run in the foreground with `python -m scripts.serve`. [PR #28 · Arlen-LT](https://github.com/JudgePeach/math-question-bank/pull/28)
+
 > [!TIP]
 > **PDF & Word Smart Parsing Recommendations**:
 > 1. **PDF Strategy Selection**: For illustrated papers, keep the default **Smart Text & Image Extraction (智能图文提取（推荐）)** and first try 1–3 pages containing complete questions. Check figure ownership, crops, and cross-page content. **Text First (文字优先)** and **Full-Page Recognition (全页识图)** remain available but require manual figure insertion. Model recognition and automatic review do not replace checking the original.
@@ -175,6 +180,8 @@ Both launchers check Python and required packages, and open an already-running M
 ---
 
 ## 🔑 API Configuration & LLM Selection Guide
+
+The current source build can select Chat Completions or Responses for relay A or B in System Settings. Automatic detection selects Responses for a complete `/responses` URL. Existing model choices and credentials are reused. [PR #28 · Arlen-LT](https://github.com/JudgePeach/math-question-bank/pull/28)
 
 The source build can use a MinerU precision API token from **System Settings → API** to prioritize PDF figure locations. Smart PDF import offers per-file choices for MinerU OCR, figure localization and whole-page OCR resolution, plus the API and model used for question splitting. The default is the existing native and visual extraction path. The optional 300 DPI input applies to whole-page model OCR; figure checks still use the 150 DPI page and crops come from the original PDF. Eligible tasks send the original PDF to MinerU when enabled. See the local source build for availability. [MinerU website](https://mineru.net/) · [Precision API documentation](https://mineru.net/apiManage/docs)
 
@@ -361,6 +368,8 @@ Before disabling or rolling back code, stop the service, connect the correct dis
 
 ## 📂 Source Repository & Portable Package Contents
 
+Mixed document parsing is coordinated by document-import-queue.js. [document-import-queue.js](static/js/document-import-queue.js)
+
 The tree below describes the **source repository** and its runtime data locations. Portable ZIPs contain the allowlisted application and normal user components, excluding internal batch tools, `tests/`, `docs/`, and `scripts/build_release.py`.
 
 ```text
@@ -432,7 +441,15 @@ The tree below describes the **source repository** and its runtime data location
 └── .env.example                # Environment variable configuration template
 ```
 
+### Backend module index
+
 Saved-paper routes and export inputs are handled by paper_api.py. Shared typography and answer-space settings are in paper_layout.py. [paper_api.py](mathbank/paper_api.py) · [paper_layout.py](mathbank/paper_layout.py)
+
+Deletion previews, confirmation checks, and the delete transaction are handled by question_delete_api.py. [question_delete_api.py](mathbank/question_delete_api.py)
+
+System settings, including relay protocols, local version information and update checks, are served by settings_api.py. The Responses adapter handles requests and results in ai_responses.py. [settings_api.py](mathbank/settings_api.py) · [ai_responses.py](mathbank/ai_responses.py)
+
+The desktop and foreground launchers share bind address and port settings from server_config.py. The desktop launcher checks readiness and reuses running services. [server_config.py](mathbank/server_config.py) · [local_launcher.py](scripts/local_launcher.py) · [serve.py](scripts/serve.py)
 
 ---
 

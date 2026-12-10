@@ -4,6 +4,7 @@ import re
 
 
 PAPER_TYPE_ORDER = ("single_choice", "multi_choice", "fill_in_blank", "detailed_answer")
+EXAM_19_STARTS = {"single_choice": 1, "multi_choice": 9, "fill_in_blank": 12, "detailed_answer": 15}
 
 
 def normalize_section_order(value) -> list[str]:

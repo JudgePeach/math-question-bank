@@ -5,7 +5,7 @@ from PIL import Image
 import pytest
 from sqlalchemy import event
 
-from mathbank.database import Paper, PaperQuestion, Question, QuestionCurriculum
+from mathbank.database import Paper, PaperQuestion, Question, QuestionCurriculum, QuestionReference
 
 
 def _payload(**overrides):
@@ -522,6 +522,88 @@ def test_question_delete_cascades_paper_link_and_recalculates_total(
     db_session.expire_all()
     assert db_session.query(PaperQuestion).filter_by(paper_id=paper_id).count() == 1
     assert db_session.get(Paper, paper_id).total_score == 7
+
+
+def test_delete_preview_uses_printed_numbers_and_counts_incoming_references(client, db_session):
+    target = Question(content="待删除填空题", question_type="fill_in_blank")
+    single = Question(content="保留选择题", question_type="single_choice")
+    written = Question(content="保留解答题", question_type="detailed_answer")
+    quiz = Paper(
+        title="周测 <示例>", paper_type="quiz", total_score=11,
+        metadata_json=json.dumps({"section_order": ["detailed_answer", "fill_in_blank"]}),
+    )
+    exam = Paper(title="高考练习", paper_type="exam_19", total_score=9)
+    db_session.add_all([target, single, written, quiz, exam])
+    db_session.flush()
+    target_id, quiz_id, exam_id = target.id, quiz.id, exam.id
+    db_session.add_all([
+        PaperQuestion(paper_id=quiz_id, question_id=target_id, order_index=2, score=0),
+        PaperQuestion(paper_id=quiz_id, question_id=single.id, order_index=5, score=4),
+        PaperQuestion(paper_id=quiz_id, question_id=written.id, order_index=8, score=7),
+        PaperQuestion(paper_id=exam_id, question_id=single.id, order_index=3, score=4),
+        PaperQuestion(paper_id=exam_id, question_id=target_id, order_index=9, score=5),
+    ])
+    for source_id, destination_id, field, start in (
+        (written.id, target_id, "answer_markdown", 0),
+        (written.id, target_id, "review", 5),
+        (target_id, single.id, "content", 2),
+    ):
+        db_session.add(QuestionReference(
+            source_question_id=source_id, target_question_id=destination_id,
+            field=field, start=start, end=start + 2, text="例1",
+            field_sha256="0" * 64, resolution_state="resolved",
+        ))
+    db_session.commit()
+
+    response = client.get(f"/api/questions/{target_id}/delete-impact")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    preview = response.json()
+    assert preview["seq_num"] == 1
+    assert preview["papers"] == [
+        {"paper_id": quiz_id, "title": "周测 <示例>", "total_before": 11, "total_after": 11,
+         "questions": [{"number": 2, "position": 1, "score": 0}]},
+        {"paper_id": exam_id, "title": "高考练习", "total_before": 9, "total_after": 4,
+         "questions": [{"number": 12, "position": 2, "score": 5}]},
+    ]
+    assert (preview["referencing_question_count"], preview["reference_count"]) == (1, 2)
+    assert db_session.get(Question, target_id) is not None
+    assert db_session.get(Paper, exam_id).total_score == 9
+
+
+def test_confirmed_delete_rechecks_impact_changed_after_preview(client, db_session):
+    question = Question(content="用于确认的示例题", question_type="single_choice")
+    db_session.add(question)
+    db_session.flush()
+    question_id = question.id
+    db_session.commit()
+    endpoint = f"/api/questions/{question_id}"
+
+    preview = client.get(f"{endpoint}/delete-impact").json()
+    assert preview["papers"] == []
+    assert preview["reference_count"] == 0
+
+    paper = Paper(title="确认前新保存的试卷", paper_type="quiz", total_score=5)
+    db_session.add(paper)
+    db_session.flush()
+    paper_id = paper.id
+    db_session.add(PaperQuestion(paper_id=paper_id, question_id=question_id, order_index=1, score=5))
+    db_session.commit()
+
+    headers = {**_headers(), "X-Question-Delete-Revision": preview["revision"]}
+    assert client.delete(endpoint, headers=headers).status_code == 409
+    assert db_session.get(Question, question_id) is not None
+    assert db_session.get(Paper, paper_id).total_score == 5
+
+    preview = client.get(f"{endpoint}/delete-impact").json()
+    assert preview["papers"][0]["title"] == "确认前新保存的试卷"
+    # The fixture shares one Session across requests. Close the GET snapshot as
+    # the normal request dependency would before the DELETE acquires a write lock.
+    db_session.rollback()
+    headers["X-Question-Delete-Revision"] = preview["revision"]
+    assert client.delete(endpoint, headers=headers).status_code == 200
+    assert client.get(f"{endpoint}/delete-impact").status_code == 404
+    assert db_session.get(Paper, paper_id).total_score == 0
 
 
 def test_metadata_file_and_cache_are_restored_when_db_commit_fails(

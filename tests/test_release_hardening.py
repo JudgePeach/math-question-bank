@@ -710,8 +710,10 @@ def test_release_copy_excludes_internal_tools_and_preserves_runtime_imports(
         *(("mathbank.sub_knowledge",) if (PROJECT_ROOT / "mathbank/sub_knowledge.py").is_file() else ()),
         "mathbank.question_assets",
         "mathbank.curriculums",
+        "mathbank.server_config",
         "mathbank.storage_access",
         "scripts.local_launcher",
+        "scripts.serve",
         "scripts.windows_launcher",
         "scripts.release_overlay",
     )

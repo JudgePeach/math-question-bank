@@ -4,6 +4,8 @@ from typing import Any, Dict, Optional, Protocol
 
 import requests
 
+from .ai_responses import ResponsesAdapter, responses_payload
+
 
 class ChatProviderConfig(Protocol):
     provider_label: str
@@ -102,12 +104,13 @@ def post_chat_completion(
     if not provider.chat_completions_url:
         raise ValueError(f"未配置对应的 API Base ({provider.provider_label})")
 
+    use_responses = getattr(provider, "api_protocol", "chat_completions") == "responses"
     request_kwargs = {
         "headers": build_bearer_headers(provider.api_key),
-        "json": payload,
+        "json": responses_payload(payload) if use_responses else payload,
         "timeout": timeout,
     }
-    if stream:
+    if stream or use_responses:
         request_kwargs["stream"] = True
     if not retry_connection:
         request_kwargs["retry_connection"] = False
@@ -133,7 +136,9 @@ def post_chat_completion(
                 or ""
             )
         suffix = f" (request_id={request_id})" if request_id else ""
+        if use_responses:
+            response.close()
         raise AIProviderHTTPError(
             f"{display_name} 接口错误: HTTP {response.status_code}{suffix}"
         )
-    return response
+    return ResponsesAdapter(response) if use_responses and response.status_code == 200 else response

@@ -16,8 +16,10 @@ from scripts import local_launcher as launcher
 
 @pytest.fixture(autouse=True)
 def isolated_launcher_address(monkeypatch, tmp_path):
+    monkeypatch.delenv("MATHBANK_HOST", raising=False)
     monkeypatch.delenv("MATHBANK_PORT", raising=False)
     monkeypatch.setattr(launcher, "ACTIVE_ROOT", tmp_path)
+    monkeypatch.setattr(launcher, "HOST", "127.0.0.1")
     monkeypatch.setattr(launcher, "PORT", 8000)
     monkeypatch.setattr(launcher, "BASE_URL", "http://127.0.0.1:8000")
 
@@ -117,7 +119,7 @@ def test_bootstrap_preflight_runs_without_application_or_database_imports(tmp_pa
     source_root = Path(launcher.__file__).resolve().parents[1]
     for relative in (
         "scripts/local_launcher.py", "scripts/windows_launcher.py",
-        "mathbank/__init__.py", "mathbank/paths.py", "mathbank/storage_access.py",
+        "mathbank/__init__.py", "mathbank/paths.py", "mathbank/storage_access.py", "mathbank/server_config.py",
     ):
         target = root / relative
         target.parent.mkdir(exist_ok=True)

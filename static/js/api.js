@@ -1562,8 +1562,12 @@
                     
                     document.getElementById('settingsZhongzhanGptKey').value = settings.zhongzhan_gpt_key || '';
                     document.getElementById('settingsZhongzhanGptBaseUrl').value = settings.zhongzhan_gpt_base_url || '';
+                    const gptProtocol = document.getElementById('settingsZhongzhanGptProtocol');
+                    if (gptProtocol) gptProtocol.value = settings.zhongzhan_gpt_api_protocol || 'auto';
                     document.getElementById('settingsZhongzhanClaudeKey').value = settings.zhongzhan_claude_key || '';
                     document.getElementById('settingsZhongzhanClaudeBaseUrl').value = settings.zhongzhan_claude_base_url || '';
+                    const claudeProtocol = document.getElementById('settingsZhongzhanClaudeProtocol');
+                    if (claudeProtocol) claudeProtocol.value = settings.zhongzhan_claude_api_protocol || 'auto';
                     
                     // 1. AI 智能解题模型
                     const solveCfg = parseModelConfig(settings.prefer_solve_model, 'deepseek', 'deepseek-flash');
@@ -1795,9 +1799,13 @@
             
             formData.append('zhongzhan_gpt_key', zhongzhanGptKey);
             formData.append('zhongzhan_gpt_base_url', zhongzhanGptBaseUrl);
+            const gptProtocol = document.getElementById('settingsZhongzhanGptProtocol')?.value;
+            if (gptProtocol) formData.append('zhongzhan_gpt_api_protocol', gptProtocol);
             formData.append('zhongzhan_gpt_ocr_model', zhongzhanGptOcrModel);
             formData.append('zhongzhan_claude_key', zhongzhanClaudeKey);
             formData.append('zhongzhan_claude_base_url', zhongzhanClaudeBaseUrl);
+            const claudeProtocol = document.getElementById('settingsZhongzhanClaudeProtocol')?.value;
+            if (claudeProtocol) formData.append('zhongzhan_claude_api_protocol', claudeProtocol);
             formData.append('zhongzhan_claude_ocr_model', zhongzhanClaudeOcrModel);
             
             formData.append('prefer_engine', preferEngine);

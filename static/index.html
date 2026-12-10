@@ -1499,6 +1499,12 @@
                                     <label class="block text-[11px] font-semibold text-slate-500">中转站 A Base URL</label>
                                     <input type="text" id="settingsZhongzhanGptBaseUrl" placeholder="https://api.openai.com/v1"
                                            class="glass-input w-full px-3 py-2.5 rounded-xl text-xs font-mono">
+                                    <label for="settingsZhongzhanGptProtocol" class="block text-[11px] font-semibold text-slate-500">中转站 A API 协议</label>
+                                    <select id="settingsZhongzhanGptProtocol" class="glass-select w-full rounded-xl px-3 py-2 text-xs">
+                                        <option value="auto">按地址识别</option>
+                                        <option value="chat_completions">Chat Completions</option>
+                                        <option value="responses">Responses</option>
+                                    </select>
                                 </div>
                             </div>
 
@@ -1515,6 +1521,12 @@
                                     <label class="block text-[11px] font-semibold text-slate-500">中转站 B Base URL</label>
                                     <input type="text" id="settingsZhongzhanClaudeBaseUrl" placeholder="https://api.openai.com/v1"
                                            class="glass-input w-full px-3 py-2.5 rounded-xl text-xs font-mono">
+                                    <label for="settingsZhongzhanClaudeProtocol" class="block text-[11px] font-semibold text-slate-500">中转站 B API 协议</label>
+                                    <select id="settingsZhongzhanClaudeProtocol" class="glass-select w-full rounded-xl px-3 py-2 text-xs">
+                                        <option value="auto">按地址识别</option>
+                                        <option value="chat_completions">Chat Completions</option>
+                                        <option value="responses">Responses</option>
+                                    </select>
                                 </div>
                                 <div class="space-y-2">
                                     <div class="flex items-center justify-between gap-2">
@@ -2200,6 +2212,18 @@
                             <span class="text-xs text-slate-600 font-medium" id="texFileName">点击或拖放 .tex / .md / .pdf / .docx 试卷文件</span>
                         </div>
                         <input id="texFileInput" type="file" accept=".tex,.md,.MD,.pdf,.docx,text/markdown,application/x-tex,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden">
+                        <details id="documentQueuePanel" class="my-2 shrink-0 text-xs">
+                            <summary class="cursor-pointer py-2 font-semibold">批量导入 Word 与 PDF</summary>
+                            <p class="my-2 text-slate-500 dark:text-slate-300">按顺序拆题，逐卷核对后入库。刷新可找回 Word 队列。PDF 队列和稿件保留在当前页面。</p>
+                            <input id="documentQueueFiles" type="file" accept=".docx,.pdf" multiple
+                                   class="my-2 min-h-[44px] w-full min-w-0 text-xs" aria-label="添加 Word 或 PDF 到队列">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button id="documentQueueStart" type="button" class="glass-btn min-h-[44px] px-3 py-2" disabled>开始 / 继续队列</button>
+                                <button id="documentQueuePause" type="button" class="glass-btn min-h-[44px] px-3 py-2" disabled>当前卷完成后暂停</button>
+                                <span id="documentQueueSummary" role="status">0 份试卷</span>
+                            </div>
+                            <ul id="documentQueueList" class="max-h-60 overflow-y-auto" aria-label="试卷处理队列"></ul>
+                        </details>
                         <details id="importSourceDetails" class="import-source-details"><summary id="importSourceLabel">粘贴或编辑 LaTeX 源码</summary>
                         <div class="flex items-center gap-2 my-2">
                             <label for="importSourceFormat" class="text-[11px] text-slate-500">文本格式</label>
@@ -2521,6 +2545,7 @@
     <script src="/static/js/ocr.js"></script>
     <script src="/static/js/import.js"></script>
     <script src="/static/js/document-import-session.js"></script>
+    <script src="/static/js/document-import-queue.js"></script>
     <script src="/static/js/paper.js"></script>
     <script src="/static/js/dashboard.js"></script>
     <script src="/static/js/workspace.js"></script>
