@@ -111,6 +111,7 @@ flowchart LR
 - **Classification Quality Profiles & Single-Question Precise Review**: Classification quality defaults to **Quick (快速)** and can be switched to **Precise (精细)** in Settings. During a Quick preview, click **本题精细复核** to re-analyze only the current question with the Precise profile (failed or cancelled waits keep the Quick suggestions; for relay B's `gemini-3.8-flash-high`, the model alias is preserved and only the output budget is increased).
 - **Combine keyword filters** (current source): In the local bank, drafts, or Paper Studio, open **筛选** (Filters) and select **添加条件** (Add condition). Each rule can include or exclude literal text in the stem, solution, teacher review, source, tags, or all text fields. Results must satisfy every inclusion and match no exclusion. Remove individual rules from the collapsed summary. Filters open in a popover below the toolbar in all three views. In Paper Studio, manual and AI selection use the same rules and keep the questions already on the paper.
 - **Exact Question-Number Search & Image Path Filtering**: Enter `#123` to find displayed question 123 exactly; plain numbers match both displayed numbers and text. Searches exclude image file paths in stems, solutions, and teacher reviews while keeping image descriptions searchable. Teacher-review images are preserved across saves, drafts, and full backups.
+- **Preview deletion impact (development build)**. Click the delete icon in the question list to see affected saved papers, printed question numbers, points, paper totals before and after deletion, and how many other questions reference the item. If the impact changes before you confirm, MathBank refreshes the preview and asks again.
 
 ### 3. AI Paper Selection & PDF Diagnostics
 - **Jump to a question list page** (current source): In the paper workspace, enter a page number at the bottom of the All Questions or Selected Questions list, then press Enter or click **跳转** (Go). The field appears when the list has more than one page.
@@ -430,6 +431,8 @@ The tree below describes the **source repository** and its runtime data location
 ```
 
 Saved-paper routes and export inputs are handled by paper_api.py. Shared typography and answer-space settings are in paper_layout.py. [paper_api.py](mathbank/paper_api.py) · [paper_layout.py](mathbank/paper_layout.py)
+
+Deletion previews, confirmation checks, and the delete transaction are handled by question_delete_api.py. [question_delete_api.py](mathbank/question_delete_api.py)
 
 ---
 

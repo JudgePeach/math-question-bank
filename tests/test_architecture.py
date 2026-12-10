@@ -349,20 +349,21 @@ def test_application_routes_are_implemented_in_domain_modules():
     from fastapi.routing import APIRoute, iter_route_contexts
     from main import app
 
-    paper_routes = {
-        ("/api/paper/questions", "GET"),
-        ("/api/paper/save", "POST"),
-        ("/api/papers", "GET"),
-        ("/api/papers/{paper_id}", "GET"),
-        ("/api/papers/{paper_id}", "DELETE"),
+    expected = {
+        ("/api/paper/questions", "GET"): "mathbank.paper_api",
+        ("/api/paper/save", "POST"): "mathbank.paper_api",
+        ("/api/papers", "GET"): "mathbank.paper_api",
+        ("/api/papers/{paper_id}", "GET"): "mathbank.paper_api",
+        ("/api/papers/{paper_id}", "DELETE"): "mathbank.paper_api",
+        ("/api/questions/{question_id}/delete-impact", "GET"): "mathbank.question_delete_api",
+        ("/api/questions/{question_id}", "DELETE"): "mathbank.question_delete_api",
     }
     endpoints = [
-        (route.path, method, route.endpoint.__module__)
+        ((route.path, method), route.endpoint.__module__)
         for context in iter_route_contexts(app.routes)
         if isinstance(route := context.route, APIRoute)
         for method in route.methods
-        if (route.path, method) in paper_routes
+        if (route.path, method) in expected
     ]
-    assert len(endpoints) == len(paper_routes)
-    assert {(path, method) for path, method, _ in endpoints} == paper_routes
-    assert {module for _, _, module in endpoints} == {"mathbank.paper_api"}
+    assert len(endpoints) == len(expected)
+    assert dict(endpoints) == expected

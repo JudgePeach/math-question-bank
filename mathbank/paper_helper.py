@@ -28,7 +28,9 @@ from io import BytesIO
 from sqlalchemy.orm import Session
 from mathbank.database import Question, Paper, PaperQuestion, QuestionCurriculum
 from mathbank.paths import TEMPLATES_DIR
-from mathbank.question_types import PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type, paper_type_order
+from mathbank.question_types import (
+    EXAM_19_STARTS, PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type, paper_type_order,
+)
 from mathbank.latex_diagnostics import build_local_latex_diagnostic, extract_missing_glyphs
 from mathbank.asset_security import AssetSecurityError, resolve_upload_asset
 from mathbank.processing_timeouts import LATEX_EXPORT_TIMEOUT_SECONDS
@@ -1133,24 +1135,11 @@ def build_latex_document(
         sec_score = sum(it.get("score", 5) for it in items)
         unit_score = items[0].get("score", 5) if count > 0 else 5
         
-        # For exam_19, set fixed starting question number according to Gaokao layout:
-        # 单选: 1
-        # 多选: 9
-        # 填空: 12
-        # 解答: 15
-        if paper_type == "exam_19":
-            question_number = {
-                "single_choice": 1, "multi_choice": 9,
-                "fill_in_blank": 12, "detailed_answer": 15,
-            }.get(q_type, question_number)
-            if q_type == "single_choice":
-                lines.append(r"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {1} \ExplSyntaxOff")
-            elif q_type == "multi_choice":
-                lines.append(r"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {9} \ExplSyntaxOff")
-            elif q_type == "fill_in_blank":
-                lines.append(r"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {12} \ExplSyntaxOff")
-            elif q_type == "detailed_answer":
-                lines.append(r"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {15} \ExplSyntaxOff")
+        if paper_type == "exam_19" and q_type in EXAM_19_STARTS:
+            question_number = EXAM_19_STARTS[q_type]
+            lines.append(
+                rf"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {{{question_number}}} \ExplSyntaxOff"
+            )
 
         if paper_type == "quiz":
             if q_type == "single_choice":

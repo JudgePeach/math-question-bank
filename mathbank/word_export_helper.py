@@ -32,7 +32,9 @@ from docx.oxml.ns import nsdecls, qn
 from docx.shared import Cm, Emu, Inches, Pt, RGBColor
 
 from mathbank.runtime_components import find_usable_pandoc
-from mathbank.question_types import PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type, paper_type_order
+from mathbank.question_types import (
+    EXAM_19_STARTS, PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type, paper_type_order,
+)
 from mathbank.geometry_symbols import normalize_school_math_symbols
 from mathbank.markdown_tables import find_markdown_tables, normalize_table_cell_math
 from mathbank.source_comments import strip_source_attribution_comment
@@ -55,12 +57,6 @@ TYPE_LABELS = {
     "detailed_answer": "解答题",
 }
 TYPE_ORDER = PAPER_TYPE_ORDER
-EXAM_19_STARTS = {
-    "single_choice": 1,
-    "multi_choice": 9,
-    "fill_in_blank": 12,
-    "detailed_answer": 15,
-}
 from .image_layout import (
     split_image_anchors, image_key, normalize_image_layouts, SIZE_CM,
     DETACHED_FIGURE_SIZE_CM, TABLE_IMAGE_MAX_HEIGHT_CM, COMPACT_CHOICE_IMAGE_SIZE_CM,
