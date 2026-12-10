@@ -114,6 +114,7 @@ const getTypeText = () => '';
 const showToast = () => {};
 const localStorage = {getItem: () => ''};
 let requests = [], hold = null;
+const deleteImpact = {revision: 'synthetic-delete-preview'};
 const response = body => ({ok: true, json: async () => body});
 const question = (id, seq_num = id) => ({id, seq_num, question_type: 'single_choice', content: 'Synthetic question ' + id});
 const candidatePage = (items, page = 1, total = 1000) => ({items, page, total, page_size: 20, total_pages: Math.ceil(total / 20)});
@@ -122,6 +123,7 @@ const fetch = async (url, options = {}) => {
   assert.notEqual(url, '/api/questions', 'picker cannot download the full bank');
   if (hold && (!hold.matches || hold.matches(url, options))) {const captured = hold; hold = null; return new Promise(resolve => {captured.resolve = resolve;});}
   if (options.method === 'DELETE') return response({status: 'success'});
+  if (url.endsWith('/delete-impact')) return response(deleteImpact);
   if (url.endsWith('/associated')) return response([]);
   const params = new URL(url, 'http://localhost').searchParams;
   if (params.has('question_id')) return response(candidatePage([question(Number(params.get('question_id')), 12)]));
@@ -158,9 +160,14 @@ def _picker_source():
 
 def test_association_picker_is_lazy_bounded_and_preserves_user_state():
     imports = (ROOT / 'static/js/import.js').read_text()
-    deletion = imports[imports.index('function deleteQuestion(id)'):imports.index('// Toggle Paper Analysis reveal')]
+    deletion = imports[
+        imports.index('async function loadQuestionDeleteImpact'):imports.index('// Toggle Paper Analysis reveal')
+    ]
     _run_node(PICKER_SETUP + _picker_source() + r"""
-const confirm = () => true;
+async function confirmQuestionDeletion(impact) {
+  assert.equal(impact, deleteImpact);
+  return true;
+}
 function blockEditorSessionChangeWhileSaving() {return false;}
 function loadQuestions() {}
 function loadCategories() {}
@@ -244,8 +251,10 @@ function startNewQuestion() {clean(null);}
   await loadRelatedQuestionCandidates({page: 1});
   dropdown.value = '120'; dropdown.listeners.change(); backupEditorState(17);
   const beforeDelete = requests.length;
-  deleteQuestion(50); await flush();
-  assert.equal(requests.length - beforeDelete, 2, 'one DELETE plus one bounded exact read');
+  await deleteQuestion(50); await flush();
+  assert.equal(requests.length - beforeDelete, 3, 'one preview, one DELETE and one bounded exact read');
+  assert.equal(requests[beforeDelete].url, '/api/questions/50/delete-impact');
+  assert.equal(requests[beforeDelete + 1].options.headers['X-Question-Delete-Revision'], deleteImpact.revision);
   assert.equal(new URL(requests.at(-1).url, 'http://localhost').searchParams.get('question_id'), '120');
   assert.equal(dropdown.value, '120');
   assert.equal(elements.editRelatedQuestionNum.value, '12', 'continuous display number refreshes after deletion');
@@ -257,7 +266,7 @@ function startNewQuestion() {clean(null);}
   clean(); renderRelatedQuestionOptions([question(23, 21)], '23'); backupEditorState(17);
   elements.editContent.value = 'unsaved stem stays';
   const missing = hold = {matches: url => url.includes('/association-candidates?')};
-  deleteQuestion(50); await flush();
+  await deleteQuestion(50); await flush();
   missing.resolve(response(candidatePage([], 1, 0))); await flush();
   assert.equal(dropdown.value, ''); assert.equal(elements.editRelatedQuestionNum.value, '');
   assert.equal(originalQuestionState.related_question_id, '');
@@ -266,7 +275,7 @@ function startNewQuestion() {clean(null);}
   // A failed lookup is no evidence of deletion and cannot clear the target.
   clean(); renderRelatedQuestionOptions([question(23, 21)], '23'); backupEditorState(17);
   const failed = hold = {matches: url => url.includes('/association-candidates?')};
-  deleteQuestion(50); await flush(); failed.resolve({ok: false}); await flush();
+  await deleteQuestion(50); await flush(); failed.resolve({ok: false}); await flush();
   assert.equal(dropdown.value, '23'); assert.equal(elements.editRelatedQuestionNum.value, '21');
   assert.equal(originalQuestionState.related_question_id, '23'); assert.equal(isEditorModified(), false);
 
@@ -274,7 +283,7 @@ function startNewQuestion() {clean(null);}
   for (const switchSession of [false, true]) {
     clean(); renderRelatedQuestionOptions([question(23, 21), question(31, 30)], '23'); backupEditorState(17);
     const lateDelete = hold = {matches: url => url.includes('/association-candidates?')};
-    deleteQuestion(50); await flush();
+    await deleteQuestion(50); await flush();
     if (switchSession) clean(31);
     else {dropdown.value = '31'; dropdown.listeners.change();}
     lateDelete.resolve(response(candidatePage([], 1, 0))); await flush();
