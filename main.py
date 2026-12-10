@@ -64,8 +64,6 @@ from mathbank.database import (
     KnowledgePointCurriculum,
     QuestionSubKnowledge,
     QuestionFingerprint as StoredQuestionFingerprint,
-    Paper,
-    PaperQuestion,
     engine,
     get_db,
     init_db,
@@ -73,6 +71,7 @@ from mathbank.database import (
 )
 from mathbank.sub_knowledge import detect_curriculum_version, normalize_sub_knowledge
 from mathbank.question_reads import find_association_candidates, question_summary_load_options
+from mathbank.question_delete_api import create_question_delete_router
 from mathbank.question_queries import QuestionReadSnapshot, page_questions
 from mathbank.agent_api import create_agent_router
 from mathbank.paper_api import PaperExportValidationError, create_paper_router, prepare_paper_export_questions
@@ -92,7 +91,6 @@ from mathbank.ai_classification import (
 )
 from mathbank.question_references import (
     reference_payloads,
-    refresh_reference_targets_for_labels,
     sync_question_references,
     sync_question_source_labels,
 )
@@ -4464,75 +4462,11 @@ def remove_association(
         db.rollback()
         raise HTTPException(status_code=400, detail=f"解除关联失败: {str(e)}")
 
-@app.delete("/api/questions/{question_id}")
-@serialize_asset_lifecycle
-def delete_question(
-    question_id: int,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db)
-):
-    db_question = db.query(Question).filter(Question.id == question_id).first()
-    if not db_question:
-        raise HTTPException(status_code=404, detail="未找到对应的题目")
-        
-    image_paths_to_check = list(db_question.image_paths)
-    try:
-        from sqlalchemy import func
-        from mathbank.database import QuestionSourceLabel
-
-        affected_reference_labels = {
-            (row.book_key, row.label_key)
-            for row in db.query(QuestionSourceLabel).filter_by(question_id=question_id)
-        }
-
-        affected_paper_ids = [
-            paper_id
-            for (paper_id,) in db.query(PaperQuestion.paper_id)
-            .filter(PaperQuestion.question_id == question_id)
-            .distinct()
-            .all()
-        ]
-        if affected_paper_ids:
-            remaining_scores = dict(
-                db.query(
-                    PaperQuestion.paper_id,
-                    func.coalesce(func.sum(PaperQuestion.score), 0),
-                )
-                .filter(
-                    PaperQuestion.paper_id.in_(affected_paper_ids),
-                    PaperQuestion.question_id != question_id,
-                )
-                .group_by(PaperQuestion.paper_id)
-                .all()
-            )
-            for paper in db.query(Paper).filter(
-                Paper.id.in_(affected_paper_ids)
-            ):
-                paper.total_score = int(remaining_scores.get(paper.id, 0))
-        db.delete(db_question)
-        db.flush()
-        refresh_reference_targets_for_labels(db, affected_reference_labels)
-        db.commit()
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(status_code=400, detail=f"删除题目失败: {str(e)}")
-
-    # The database delete is complete.  Image cleanup is intentionally
-    # best-effort so a locked/missing file cannot make the client believe the
-    # question still exists and submit a duplicate delete.
-    try:
-        delete_unreferenced_question_assets(db, image_paths_to_check)
-    except Exception as cleanup_exc:
-        print(
-            "[Storage Cleanup] Post-commit delete cleanup failed "
-            f"(type={type(cleanup_exc).__name__}); it will be retried by "
-            "the startup orphan cleanup."
-        )
-
-    # Auto export database to files for Git synchronization and AI referencing (Async Background Task)
-    schedule_database_export(background_tasks, operation="delete_question")
-
-    return {"status": "success", "message": "题目删除成功"}
+app.include_router(create_question_delete_router(
+    get_question_types=lambda: METADATA_CACHE.get("question_types", []),
+    delete_unreferenced_assets=lambda db, paths: delete_unreferenced_question_assets(db, paths),
+    schedule_database_export=schedule_database_export,
+))
 
 # ----------------- Category Hierarchy Autocomplete API -----------------
 
