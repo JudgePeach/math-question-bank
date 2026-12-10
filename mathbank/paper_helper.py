@@ -9,7 +9,7 @@ from .content_sources import (
     content_sources_notice,
 )
 from .export_preflight import assert_tex_image_files
-from .fillin import normalize_fillin_math_wrappers
+from .fillin import normalize_fillin_cjk_boundaries, normalize_fillin_math_wrappers
 from .paper_layout import PAPER_TYPOGRAPHY_BP, SOLUTION_LINE_BP, item_solution_space_cm, solution_space_line_count
 from .content_locks import _reference_literal_ranges
 from .question_assets import image_reference_spans, markdown_literal_ranges
@@ -650,7 +650,9 @@ def clean_content_for_latex(
     # Repair legacy/model-only math wrappers in the export copy. Do not run
     # general underscore normalization over historical question source here.
     from .fillin_placeholders import normalize_fillin_placeholder_clusters
-    text = normalize_fillin_placeholder_clusters(normalize_fillin_math_wrappers(text))
+    text = normalize_fillin_cjk_boundaries(
+        normalize_fillin_placeholder_clusters(normalize_fillin_math_wrappers(text))
+    )
     visual_tokens = set(tikz_blocks)
     text = normalize_school_math_symbols(text, target="latex")
     text = _normalize_display_array_tags(text)
@@ -925,10 +927,15 @@ def build_latex_document(
     lines.append(r"\tracinglostchars=3")
     # Fandol ships with TeX Live and avoids platform-specific ctex font names
     # such as STHeiti, which XeLaTeX may fail to resolve on macOS.
+    # xeCJK puts Chinese characters and punctuation in a CJK math family.
+    lines.append(r"\PassOptionsToPackage{CJKmath=true}{xeCJK}")
     lines.append(r"\documentclass[fontset=fandol]{exam-zh}")
     # Stable high-school mathematics baseline. Keep packages that alter core
     # math semantics (for example physics/unicode-math) out of this default.
     lines.append(r"\usepackage{amsmath,mathtools,cancel,cases,mhchem,siunitx,extarrows}")
+    # Alias fullwidth delimiters after the math font has been initialized.
+    lines.append(r'\AtBeginDocument{\Umathcode"FF08=4 0 "0028\relax\Umathcode"FF09=5 0 "0029\relax'
+                 r'\Udelcode"FF08=0 "0028\relax\Udelcode"FF09=0 "0029\relax}')
     fraction_sources = []
     for item in questions_data:
         question = item.get("question", {})

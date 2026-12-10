@@ -494,6 +494,9 @@
 - **API设置布局**：API设置保持原来的服务商密钥与各任务模型双列同屏布局，保留原有模型选择、推理强度及保存行为，不使用新增的服务商向导、折叠高级区或连接测试接口。
 
 ## 7. 开发与运行指令
+- **PR #28 的导出兼容**。导出稿为紧接汉字的裸 `\fillin` 补命令分隔。默认 exam-zh 模板按数学字形处理全角括号并用 xeCJK 渲染公式内的中文标点。题库原文继续按原样保存。专项为 `tests/test_fillin_cjk_export.py`、`tests/test_pdf_fullwidth_parentheses.py` 和 `tests/test_pdf_cjk_math.py`。
+- **混合批量拆题**。`static/js/document-import-queue.js` 按原请求编号逐卷调用现有 Word/PDF 接口。人工确认后入库。PDF 队列、页图和部分稿留在当前页面。Word 可按原任务恢复。专项为 `tests/test_document_import_queue_browser.py`。
+- **中转站接口协议**。`mathbank.settings_api` 管理 A/B 协议设置和已有配置读写。省略协议时沿用原值，默认按完整 `/responses` 地址识别。`mathbank.ai_responses` 适配共享 HTTP 请求及结果，断流或未完成时不换协议重发。专项为 `tests/test_ai_responses.py`。
 - **大题库启动浏览器专项**：`MATHBANK_TEST_BROWSER=1 python3 -B -m pytest --noconftest tests/test_large_library_browser.py tests/test_preview_browser.py::test_association_switching_and_real_unsaved_changes` 在独立临时服务中验证首屏和快速切题不发起全库请求、候选分页保留已选目标、编号精确定位及旧草稿关联恢复；真实坐标点击前须等待编辑器平滑滚动与布局稳定。
 - **排序复合索引**：schema v15 保留原日期排序索引，`init_db` 在原迁移验证后幂等核查 `(created_at,id)` 等价排序索引；已有同向BINARY非部分等价索引复用，缺失先生成并校验数据库快照，再事务补建。新库由ORM声明索引，不改题文或关系；默认及日期范围排序收益不代表任意组合筛选均免排序。专项 `tests/test_question_sort_index.py`，仅用隔离库演练。
 - **Python 版本**：最低 Python 3.10。
