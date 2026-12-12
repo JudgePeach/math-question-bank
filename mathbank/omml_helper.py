@@ -725,11 +725,13 @@ def _convert_omml_element_to_latex(elem, diagnostics: Optional[MutableMapping] =
         base_elem = elem.find('m:e', NS)
         base_str = _convert_omml_element_to_latex(base_elem, diagnostics).strip() if base_elem is not None else ""
         bar_pr = elem.find('m:barPr', NS)
-        position = "top"
+        # Word writes its underbar with no m:pos: Office's default is "bot"
+        # (MS-OE376 on ECMA-376 Part 4, 7.1.2.84); the overbar says "top".
+        position = "bot"
         if bar_pr is not None:
             pos_elem = bar_pr.find('m:pos', NS)
             if pos_elem is not None:
-                position = pos_elem.attrib.get('{http://schemas.openxmlformats.org/officeDocument/2006/math}val', "top")
+                position = pos_elem.attrib.get('{http://schemas.openxmlformats.org/officeDocument/2006/math}val', "bot")
         command = r"\underline" if position == "bot" else r"\overline"
         return f"{command}{{{base_str}}}"
 
@@ -756,8 +758,10 @@ def _convert_omml_element_to_latex(elem, diagnostics: Optional[MutableMapping] =
         base_elem = elem.find('m:e', NS)
         base_str = _convert_omml_element_to_latex(base_elem, diagnostics).strip() if base_elem is not None else ""
         group_pr = elem.find('m:groupChrPr', NS)
-        char_value = "⏞"
-        position = "top"
+        # ECMA-376 groupChrPr: when omitted, U+23DF (bottom curly bracket)
+        # is the chr and pos is bot.
+        char_value = "⏟"
+        position = "bot"
         if group_pr is not None:
             chr_elem = group_pr.find('m:chr', NS)
             pos_elem = group_pr.find('m:pos', NS)

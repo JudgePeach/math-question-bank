@@ -108,6 +108,19 @@ def test_unknown_delimiters_remain_pending_only_in_diagnostics(begin, end):
     assert any(token.startswith('delimiter:') for token in diagnostics['unsupported_omml_tags'])
 
 
+
+@pytest.mark.parametrize('props,expected', [
+    (None, r'\underbrace{a+b}'),
+    ('', r'\underbrace{a+b}'),
+    ('<m:pos m:val="bot"/>', r'\underbrace{a+b}'),
+    ('<m:chr m:val="⏞"/><m:pos m:val="top"/>', r'\overbrace{a+b}'),
+])
+def test_group_character_uses_the_ecma_default_bottom_brace(props, expected):
+    # ECMA-376 groupChrPr: omitted, the chr is U+23DF (bottom brace) at bot.
+    properties = '' if props is None else '<m:groupChrPr>' + props + '</m:groupChrPr>'
+    latex, _ = convert('<m:groupChr>' + properties + '<m:e>' + run('a+b') + '</m:e></m:groupChr>')
+    assert latex == expected
+
 def test_array_has_no_brace_unless_the_source_has_an_outer_delimiter():
     bare, diagnostics = convert(array('x+y=3', 'x-y=1'))
     assert bare == r'\begin{aligned} x+y=3 \\ x-y=1 \end{aligned}'
