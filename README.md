@@ -3,6 +3,8 @@
 [中文](README.md) | [English](README_EN.md)
 
 > **原生重构分支**：`native/` 包含 Rust 基础模块、隔离测试工具和 Tauri 2 离线公式渲染原型。日常使用仍按下文启动 Python 版 3.1.1。当前原型不能用于管理题库，尚未切换数据目录或发布原生桌面版。
+>
+> **仅限隔离源码副本的查重加速**：在项目根目录运行 `cargo build --locked --manifest-path native/Cargo.toml -p mathbank-python-bridge --features extension --release`。启动 Python 服务前，在当前终端设置环境变量 `MATHBANK_RUST_DUPLICATES=1`（PowerShell：`$env:MATHBANK_RUST_DUPLICATES='1'`）。默认关闭，设为 `0` 后重启可恢复 Python 计算。沿用指纹 v3，无需重建索引。已在 Windows 进行对照，macOS 尚待实机验收。
 
 📖 **使用帮助**：[MathBank 帮助网页](https://mathbank.pages.dev/)
 

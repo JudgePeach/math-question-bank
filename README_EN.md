@@ -3,6 +3,8 @@
 [中文](README.md) | [English](README_EN.md)
 
 > **Native migration branch:** `native/` contains Rust infrastructure, isolated validation tools and a Tauri 2 offline math rendering prototype. Continue to run the Python edition of MathBank 3.1.1 as described below. The prototype cannot manage a library. No data directory has been switched and no native desktop build has been released.
+>
+> **Optional duplicate detection acceleration for isolated source copies only:** From the repository root run `cargo build --locked --manifest-path native/Cargo.toml -p mathbank-python-bridge --features extension --release`. Set `MATHBANK_RUST_DUPLICATES=1` in the terminal before starting the Python service (PowerShell: `$env:MATHBANK_RUST_DUPLICATES='1'`). This defaults to off. Set it to `0` and restart to return to Python. Both implementations use fingerprint v3, with no index rebuild. Windows comparison tests have passed; native macOS checks are pending.
 
 📖 **User Guide**: [MathBank Help Site](https://mathbank.pages.dev/)
 

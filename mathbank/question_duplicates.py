@@ -24,6 +24,7 @@ import unicodedata
 from typing import Iterable, Literal, Mapping, Sequence
 
 from mathbank.source_comments import strip_source_attribution_comment
+from mathbank.native_duplicates import engine as _native
 
 
 FINGERPRINT_VERSION = 3
@@ -1012,6 +1013,8 @@ def build_question_fingerprint(
         if isinstance(question, QuestionDuplicateInput)
         else QuestionDuplicateInput.from_mapping(question)
     )
+    if _native is not None:
+        return build_question_fingerprints([source])[0]
     canonical_text, stem, choices, markdown_figure_count = _build_canonical_content(
         source.content
     )
@@ -1069,6 +1072,22 @@ def build_question_fingerprint(
         visible_image_signatures=source.visible_image_signatures,
         tikz_signatures=source.tikz_signatures,
     )
+
+
+def build_question_fingerprints(
+    inputs: Sequence[QuestionDuplicateInput],
+) -> list[QuestionFingerprint]:
+    if _native is None:
+        return [build_question_fingerprint(item) for item in inputs]
+    payload = json.dumps([item.to_dict() for item in inputs], ensure_ascii=False)
+    results = json.loads(_native.fingerprints(payload))
+    if len(results) != len(inputs):
+        raise ValueError("incomplete fingerprint batch")
+    return [QuestionFingerprint.from_mapping(item) for item in results]
+
+
+def _comparison_from_native(data):
+    return DuplicateComparison(**{**data, "reasons": tuple(data["reasons"])})
 
 
 def _char_ngrams(value: str, width: int = 3) -> Counter[str]:
@@ -1239,6 +1258,10 @@ def compare_question_fingerprints(
 ) -> DuplicateComparison:
     """Compare two fingerprints conservatively and explain the result."""
 
+    if _native is not None:
+        payload = json.dumps([left.to_dict(), right.to_dict()], ensure_ascii=False)
+        return _comparison_from_native(json.loads(_native.comparison(payload)))
+
     if left.fingerprint_version != right.fingerprint_version:
         return DuplicateComparison(
             classification="none",
@@ -1360,6 +1383,24 @@ def compare_questions(
     )
 
 
+_default_compare = compare_question_fingerprints
+
+
+def _scan_from_native(data):
+    groups = []
+    for group in data["groups"]:
+        pairs = tuple(
+            BatchPairComparison(
+                pair["left_index"], pair["right_index"], _comparison_from_native(pair["comparison"])
+            )
+            for pair in group["comparisons"]
+        )
+        groups.append(BatchDuplicateGroup(
+            tuple(group["member_indexes"]), group["strongest_classification"], pairs
+        ))
+    return BatchDuplicateScan(**{**data, "groups": tuple(groups)})
+
+
 def rank_duplicate_candidates(
     query: QuestionFingerprint,
     candidates: Sequence[QuestionFingerprint],
@@ -1370,6 +1411,12 @@ def rank_duplicate_candidates(
 
     if limit < 1:
         return ()
+    if _native is not None:
+        payload = json.dumps([query.to_dict(), [x.to_dict() for x in candidates]], ensure_ascii=False)
+        return tuple(
+            RankedDuplicateCandidate(row["candidate_index"], _comparison_from_native(row["comparison"]))
+            for row in json.loads(_native.ranking(payload, min(limit, len(candidates))))
+        )
     ranking = {
         "exact": 3,
         "probable": 2,
@@ -1414,6 +1461,13 @@ def find_batch_duplicate_groups(
         raise ValueError("max_candidates_per_item must be positive")
     if not fingerprints:
         return BatchDuplicateScan((), 0, 0, 0, 0, 0)
+    # A caller that supplied an instrumented comparator still needs every callback.
+    if _native is not None and compare_question_fingerprints is _default_compare:
+        payload = json.dumps([item.to_dict() for item in fingerprints], ensure_ascii=False)
+        return _scan_from_native(json.loads(_native.batch(
+            payload, min(max_bucket_size, len(fingerprints) + 1),
+            min(max_candidates_per_item, 2 * len(fingerprints)),
+        )))
 
     exact_groups: dict[str, list[int]] = defaultdict(list)
     simhash_buckets: dict[tuple[int, int], list[int]] = defaultdict(list)
@@ -1589,6 +1643,7 @@ __all__ = [
     "QuestionFingerprint",
     "RankedDuplicateCandidate",
     "build_question_fingerprint",
+    "build_question_fingerprints",
     "compare_question_fingerprints",
     "compare_questions",
     "compute_simhash_128",

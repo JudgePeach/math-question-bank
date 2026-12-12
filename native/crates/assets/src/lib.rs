@@ -1,5 +1,20 @@
 use mathbank_core::paths::Project;
+use sha2::{Digest, Sha256};
 use std::path::PathBuf;
+
+/// Input is a tightly packed RGBA buffer after applying EXIF orientation.
+pub fn pixel_signature(width: u32, height: u32, rgba: &[u8]) -> Option<String> {
+    let len = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
+    if len == 0 || len != rgba.len() {
+        return None;
+    }
+    let mut hash = Sha256::new();
+    hash.update(format!("{width}x{height}:RGBA:"));
+    hash.update(rgba);
+    Some(format!("{:x}", hash.finalize()))
+}
 
 pub struct Assets {
     pub static_dir: PathBuf,

@@ -2,6 +2,9 @@
 use mathbank_core::{paths::Project, Error};
 use mathbank_storage::RuntimeLock;
 
+#[cfg(feature = "extension")]
+mod duplicates;
+
 pub fn fixture_lock(project: &Project) -> Result<RuntimeLock, Error> {
     if project.database().try_exists()? || !project.root().join(".native-lock-fixture").is_file() {
         return Err(Error::InvalidPath);

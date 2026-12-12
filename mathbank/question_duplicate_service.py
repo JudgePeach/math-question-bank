@@ -25,6 +25,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, noload
 
 from mathbank.asset_security import resolve_upload_asset
+from mathbank.native_duplicates import engine as _native
 from mathbank.database import Question, QuestionFingerprint as StoredFingerprint
 from mathbank.question_duplicates import (
     EMPTY_TEXT_BAND,
@@ -163,6 +164,8 @@ def _decoded_pixel_signature(
     del modified_ns, file_size
     with Image.open(path_value) as source:
         image = ImageOps.exif_transpose(source).convert("RGBA")
+        if _native is not None:
+            return _native.pixels(image.width, image.height, image.tobytes())
         digest = hashlib.sha256()
         digest.update(f"{image.width}x{image.height}:RGBA:".encode("ascii"))
         digest.update(image.tobytes())

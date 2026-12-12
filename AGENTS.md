@@ -1,13 +1,16 @@
 # AGENTS.md - 本地化数学题库管理系统 开发与 AI 代理指南
 
-## Rust / Tauri 隔离重构（P0、P1）
+## Rust / Tauri 隔离重构（P0 至 P2）
 
-- 原版基线为 `7522ac3aa20f3cfe58eec81697a5934f3568fe8a`，MathBank 3.1.1、SQLite schema 16、指纹 v3、分享 ZIP v1、备份 v1～v3。仅在独立源码工作树开发；现有 Python 服务仍独占业务读写，原版启动、CLI、Agent 及便携包使用方式不变。原生代码不接管正式目录。每阶段按计划验收后才继续，P1 必须在 Windows x64、Intel Mac 与 Apple Silicon Mac 原生编译并执行跨语言对照。`cargo check --target` 和 Rosetta 不能替代真机验收。
+- 原版基线为 `7522ac3aa20f3cfe58eec81697a5934f3568fe8a`，MathBank 3.1.1、SQLite schema 16、指纹 v3、分享 ZIP v1、备份 v1～v3。仅在独立源码工作树开发；现有 Python 服务仍独占业务读写，原版启动、CLI、Agent 及便携包使用方式不变。原生代码不接管正式目录。按用户指定先做 Windows，单独保留 macOS 验收门槛：P1 起必须在 Windows x64、Intel Mac 与 Apple Silicon Mac 原生编译并执行跨语言对照。`cargo check --target` 和 Rosetta 不能替代真机验收。
 - `native/Cargo.toml` 统一管理 Cargo 工作区与锁文件。默认成员是 `crates/` 下的核心模块，按需编译 `desktop/` 与 `validation/documents/` 原型。`core::paths::Project` 只接受显式绝对根目录，路径与 `mathbank.paths` 对照；`core::config` 目前只读取容量、超时、QA 和监听设置。诊断只写结构化事件，不输出原配置、题文、凭据或绝对路径。`storage::RuntimeLock` 与 Python 共用 `.system_generated/runtime.lock`，Windows 锁第 0 字节、Unix 使用整文件锁。CLI `inspect` 仅输出对照数据，`test-lock` 仅限无数据库且带 `.native-lock-fixture` 标记的试验目录。尚无原生检索、写库或网页服务。
 - 从项目根目录运行 `python -B -m native.validation.baseline`，用 Git 归档冻结提交，生成 413 文件覆盖表、接口与 schema 清单、查重样本、1 万/5 万/10 万合成库和 P50/P95。`--suite` 另建源码副本执行原版回归；`--queries-only` 用于空闲复测。`python -B -m native.validation.browser <p0-运行名>` 需要独立测试环境中的 Playwright、psutil 及 Edge 或 Chrome；不向产品添加依赖。`python -B -m native.validation.report <p0-运行名> --quiet <复测名> --browser <browser-运行名> --fidelity <fidelity-运行名> --junit <首轮XML> <复测XML>` 核对快照并生成报告。原始报告、合成库、截图、源码副本只留在 `.system_generated/native-validation/` 或 `tests/artifacts/`，不得提交或进入发行包。
 
 - `python -B -m native.validation.fidelity` 用匹配的 MuPDF SDK（可用 `--sdk` 指定含 include/lib 的目录）、合成 PDF、现有字体样本、合成 DOCX 及独立 MTEF 流核对文本、RGB 哈希和数学结构；`--word-only` 只跑 Word 子集。P0 不覆盖 OLE 解包、完整公式集、PDF 拆题及模型请求。`desktop/build.rs` 只暂存原型 HTML/JS、KaTeX 和指定字体，拒绝意外文件；Tauri 隐藏窗口测试不监听端口，不提供文件命令。
 - P1 从根目录运行 `cargo test --locked --manifest-path native/Cargo.toml` 及 `python -B -m native.crates.python_bridge.parity --release`。校验中文空格路径、配置与超时、两端轮流持锁和测试子进程中断后重取。仅在真实目标系统留存同一源码摘要的验证结果，不能凭路径存在或跨编译检查签收。`cargo fmt --manifest-path native/Cargo.toml --all --check` 和 `cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings` 检查全工作区。原型和验证工具不进入原版发行包；在双平台验收通过前不得替换原版入口、启动器或正式数据目录。
+
+- P2 `mathbank-search` 负责 v3 规范化、SimHash、分片 MinHash、指纹、相似度、排序与有界批量扫描；`mathbank-assets` 仅接收已校正方向的 RGBA 像素。路径校验、解码、查库、保存、重复确认与事务仍在 Python。`mathbank.native_duplicates` 仅在进程启动前设置 `MATHBANK_RUST_DUPLICATES=1` 时从本工作树 `native/target/release` 加载 PyO3 扩展，未启用或不可加载时使用 Python。两条路径共用指纹 v3，不重建旧库、不自动合并。扩展不属于原版便携包。
+- 在隔离工作树运行 `cargo build --locked --manifest-path native/Cargo.toml -p mathbank-python-bridge --features extension --release`，启用开关后运行 `python -B -m native.validation.duplicates <p0-运行名>`。对照冻结指纹、候选顺序、理由、分组、图片签名及上限，分别报告包含桥接开销的 P50、P95 和加速比。报告只保存在 `.system_generated/native-validation/`。开关为 `0` 和 `1` 时分别执行 `python -B -m pytest tests/test_question_duplicates.py tests/test_question_duplicate_api.py tests/test_question_fingerprint_batches.py tests/test_math_key_equivalence.py tests/test_source_comments.py`，另用 `cargo clippy --locked --manifest-path native/Cargo.toml -p mathbank-python-bridge --features extension --all-targets -- -D warnings` 检查可选扩展。
 
 ## 智学归档只读预览工具（本机内部工具）
 
