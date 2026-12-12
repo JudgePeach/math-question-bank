@@ -1,0 +1,10 @@
+[package]
+name = "mathbank-api"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+mathbank-core.workspace = true
+serde.workspace = true

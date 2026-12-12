@@ -1,0 +1,23 @@
+[package]
+name = "mathbank-cli"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mathbank"
+path = "src/main.rs"
+
+[dependencies]
+mathbank-core.workspace = true
+mathbank-python-bridge = { path = "../python_bridge" }
+mathbank-api.workspace = true
+mathbank-tasks.workspace = true
+mathbank-assets.workspace = true
+mathbank-ai.workspace = true
+mathbank-backup.workspace = true
+mathbank-document.workspace = true
+mathbank-search.workspace = true
+mathbank-paper.workspace = true
+serde_json.workspace = true

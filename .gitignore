@@ -77,6 +77,10 @@ env/
 # 8. 忽略打包构建缓存与 Release 导出包
 .build_cache/
 Release_Output/
+/native/target/
+/native/desktop/target/
+/native/desktop/gen/
+/native/desktop/web-dist/
 
 # 9. 忽略组卷导出的本地 PDF 与 ZIP 归档文件（防误保存至项目目录）
 *.pdf

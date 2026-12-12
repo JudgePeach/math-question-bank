@@ -2,6 +2,8 @@
 
 [中文](README.md) | [English](README_EN.md)
 
+> **Native migration branch:** `native/` contains Rust infrastructure, isolated validation tools and a Tauri 2 offline math rendering prototype. Continue to run the Python edition of MathBank 3.1.1 as described below. The prototype cannot manage a library. No data directory has been switched and no native desktop build has been released.
+
 📖 **User Guide**: [MathBank Help Site](https://mathbank.pages.dev/)
 
 > **Project Tags**: Math Question Bank | High School Math | Lesson Prep & Teaching Research | A4 Layout Simulation | Intelligent Exam Generation | Gaokao-Level Export | Formula OCR | DeepSeek AI | EdTech

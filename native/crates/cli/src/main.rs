@@ -1,0 +1,114 @@
+use mathbank_ai::RequestKind;
+use mathbank_api::Listener;
+use mathbank_assets::Assets;
+use mathbank_backup::BackupPaths;
+use mathbank_core::{
+    config::{self, Policy},
+    paths::Project,
+    Error, Event,
+};
+use mathbank_document::DocumentPaths;
+use mathbank_paper as paper;
+use mathbank_python_bridge::fixture_lock;
+use mathbank_tasks::TaskLimits;
+use serde_json::json;
+use std::{
+    io::{self, Write},
+    path::PathBuf,
+    process::ExitCode,
+};
+
+fn describe(root: &Project) -> Result<(), Error> {
+    let values = config::read_settings(root, &config::process_overrides())?;
+    let policy = Policy::resolve(&values);
+    let tasks = TaskLimits::from(&policy);
+    let docs = DocumentPaths::from(root);
+    let backups = BackupPaths::from(root);
+    let assets = Assets::from(root);
+    let relative = |path: PathBuf| {
+        path.strip_prefix(root.root())
+            .expect("project path")
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+    let paths = json!({
+        "DATABASE_FILE": relative(root.database()),
+        "ENV_FILE": relative(root.environment()),
+        "SYSTEM_GENERATED_DIR": relative(root.state()),
+        "STATIC_DIR": relative(assets.static_dir),
+        "UPLOADS_DIR": relative(assets.uploads),
+        "RETAINED_UPLOADS_DIR": relative(assets.retained),
+        "TIERED_STORAGE_DIR": relative(assets.tiered),
+        "CURRICULUMS_DIR": relative(assets.curricula),
+        "DATA_BACKUP_DIR": relative(backups.base),
+        "FULL_BACKUP_DIR": relative(backups.snapshots),
+        "PRE_RESTORE_BACKUP_DIR": relative(backups.pre_restore),
+        "SCHEMA_SNAPSHOT_DIR": relative(backups.schema_snapshots),
+        "LOCAL_CONTENT_SOURCES_PATH": relative(backups.local_sources),
+        "DOCUMENT_TASKS_DIR": relative(docs.tasks),
+        "DOCUMENT_PROJECTS_DIR": relative(docs.projects),
+        "RECEIVED_DOCUMENTS_DIR": relative(docs.received),
+        "TEMPLATES_DIR": relative(paper::templates(root)),
+        "EXPORT_PREFLIGHTS_DIR": relative(paper::preflights(root)),
+    });
+    Event::ConfigurationLoaded {
+        fallback_count: policy.invalid_keys.len(),
+    }
+    .write(io::stderr())?;
+    let report = json!({
+        "project_instance_id": root.instance_id()?,
+        "paths": paths,
+        "desktop": Listener::resolve(&values, false)?,
+        "web": Listener::resolve(&values, true)?,
+        "policy": policy,
+        "processing_seconds": {
+            "TIKZ_COMPILE": paper::TIKZ_COMPILE.as_secs(),
+            "LATEX_EXPORT": paper::LATEX_EXPORT.as_secs(),
+            "WORD_CONVERSION": paper::WORD_CONVERSION.as_secs(),
+            "SOURCE_RENDER": mathbank_document::SOURCE_RENDER.as_secs(),
+            "RUNTIME_DOWNLOAD": paper::RUNTIME_DOWNLOAD.as_secs(),
+            "RUNTIME_PROBE": paper::RUNTIME_PROBE.as_secs(),
+        },
+        "ai_seconds": [RequestKind::Ordinary.timeout(&policy).as_secs(),
+                       RequestKind::Document.timeout(&policy).as_secs()],
+        "slots": [tasks.document_slots,tasks.page_slots,tasks.verification_slots],
+        "backup_versions": mathbank_backup::BACKUP_VERSIONS,
+        "share_version": mathbank_backup::SHARE_VERSION,
+        "fingerprint_version": mathbank_search::FINGERPRINT_VERSION,
+        "page_size": mathbank_search::DEFAULT_PAGE_SIZE,
+    });
+    writeln!(io::stdout(), "{report}")?;
+    Ok(())
+}
+
+fn run() -> Result<(), Error> {
+    let mut args = std::env::args_os().skip(1);
+    let command = args.next().ok_or(Error::Config)?;
+    let root = Project::open(&PathBuf::from(args.next().ok_or(Error::InvalidRoot)?))?;
+    if args.next().is_some() {
+        return Err(Error::Config);
+    }
+    if command == "inspect" {
+        return describe(&root);
+    }
+    if command != "test-lock" {
+        return Err(Error::InvalidPath);
+    }
+    let lock = fixture_lock(&root)?;
+    Event::LockAcquired.write(io::stdout())?;
+    io::stdout().flush()?;
+    io::stdin().read_line(&mut String::new())?;
+    drop(lock);
+    Event::LockReleased.write(io::stdout())?;
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(reason) => {
+            let _ = Event::Failed { reason }.write(io::stderr());
+            ExitCode::from(if reason == Error::Busy { 3 } else { 2 })
+        }
+    }
+}

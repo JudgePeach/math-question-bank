@@ -1,0 +1,13 @@
+{
+  "productName": "MathBank Render Probe",
+  "identifier": "local.mathbank.render-probe",
+  "build": { "frontendDist": "web-dist" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "label": "probe", "visible": false, "width": 960, "height": 720 }],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": { "active": false, "icon": ["../../static/favicon.ico", "../../static/favicon.png"] }
+}

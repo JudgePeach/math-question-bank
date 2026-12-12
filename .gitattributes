@@ -5,3 +5,6 @@
 # Keep their hashes meaningful instead of changing expectations on Windows.
 *.py text eol=lf
 *.js text eol=lf
+
+# Keep native sources and the workspace lock reproducible across platforms.
+native/** text=auto eol=lf

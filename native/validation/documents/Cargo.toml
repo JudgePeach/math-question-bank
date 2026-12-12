@@ -1,0 +1,17 @@
+[package]
+name = "mathbank-document-probe"
+version = "0.1.0"
+publish = false
+edition = "2021"
+
+[features]
+mupdf = []
+
+[build-dependencies]
+cc = "1"
+
+[dependencies]
+quick-xml = "0.38"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+serde_json.workspace = true
+sha2.workspace = true

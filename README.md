@@ -2,6 +2,8 @@
 
 [中文](README.md) | [English](README_EN.md)
 
+> **原生重构分支**：`native/` 包含 Rust 基础模块、隔离测试工具和 Tauri 2 离线公式渲染原型。日常使用仍按下文启动 Python 版 3.1.1。当前原型不能用于管理题库，尚未切换数据目录或发布原生桌面版。
+
 📖 **使用帮助**：[MathBank 帮助网页](https://mathbank.pages.dev/)
 
 > **项目标签**：数学题库 | 高中数学 | 备课教研 | A4 仿真排版 | 智能组卷 | 高考级导出 | OCR 识图 | DeepSeek AI | 教育技术

@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "desktop", "validation/documents"]
+default-members = ["crates/*"]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.89"
+publish = false
+
+[workspace.dependencies]
+mathbank-core = { path = "crates/core" }
+mathbank-storage = { path = "crates/storage" }
+mathbank-api = { path = "crates/api" }
+mathbank-tasks = { path = "crates/tasks" }
+mathbank-assets = { path = "crates/assets" }
+mathbank-ai = { path = "crates/ai" }
+mathbank-backup = { path = "crates/backup" }
+mathbank-document = { path = "crates/document" }
+mathbank-search = { path = "crates/search" }
+mathbank-paper = { path = "crates/paper" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
