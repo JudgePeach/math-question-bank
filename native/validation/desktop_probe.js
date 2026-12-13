@@ -1,0 +1,114 @@
+// Compiled exclusively into the validation build, with a separate marker.
+window.addEventListener('load', async () => {
+    let stage = 'boot';
+    function step(name) {
+        stage = name;
+        document.title = 'mathbank-lab:stage-' + name;
+    }
+    function assert(ok) { if (!ok) throw Error(stage); }
+    async function api(path, init, native = false) {
+        const res = await fetch(path, init);
+        assert(res.ok);
+        if (native) assert(res.headers.get('x-mathbank-reader') === 'rust');
+        return res.json();
+    }
+    const form = (values, method = 'POST') => {
+        const body = new FormData();
+        Object.entries(values).forEach(([key, value]) => body.append(key, value));
+        return { method, body };
+    };
+    const json = value => ({method: 'POST', headers: {'Content-Type':'application/json'}, body:JSON.stringify(value)});
+    try {
+        step('desktop');
+        assert(window.MathBankClient?.desktop && window.PaperStore && window.katex);
+        step('health');
+        const [health, version] = await Promise.all([api('/healthz'),api('/api/version')]);
+        assert(health.ready && version.current_version === '3.1.1');
+        assert((await api('/api/desktop/busy')).busy === false);
+        step('image');
+        const picture = new Image();
+        picture.src = '/static/uploads/0123456789abcdef0123456789abcdef.png';
+        await picture.decode();
+        assert(picture.naturalWidth === 37 && picture.naturalHeight === 19);
+        step('list');
+        const list = () => api('/api/questions?page=1&q=' + encodeURIComponent('试用函数'), {}, true);
+        const before = await list();
+        const content = '试用函数：若 $f(x)=x^2$，求 $f(3)$。';
+        const values = { content, difficulty:'normal', question_type:'detailed_answer', answer_markdown:'$9$' };
+        if (!before.total) {
+            step('create');
+            assert((await api('/api/questions', form(values))).status === 'success');
+            step('lookup');
+            const found = await list();
+            assert(found.total === 1 && found.items[0].content === content);
+            step('edit');
+            values.source = '离线合成卷';
+            assert((await api('/api/questions/' + found.items[0].id,form(values,'PUT'))).status === 'success');
+        }
+        step('detail');
+        const page = await list();
+        assert(page.total === 1);
+        const id = page.items[0].id;
+        const item = await api('/api/questions/' + id, {}, true);
+        assert(item.source === '离线合成卷' && item.answer_markdown === '$9$');
+        step('markdown');
+        const file = new File(['# 导入样本\n\n试用函数 $x^2$'], '样本.md', {type:'text/markdown'});
+        const uploaded = await api('/api/upload/markdown-source',form({file}));
+        assert(uploaded.source.includes('试用函数'));
+        step('drop');
+        document.getElementById('appNavImport').click();
+        const transfer = new DataTransfer();
+        transfer.items.add(file);
+        document.getElementById('texDropzone').dispatchEvent(new DragEvent('drop', {
+            bubbles: true, cancelable: true, dataTransfer: transfer
+        }));
+        const input = document.getElementById('importLatexContent');
+        for (let n = 0; n < 50 && !input.value.includes('试用函数'); n++)
+            await new Promise(resolve => setTimeout(resolve,100));
+        assert(input.value.includes('试用函数'));
+        step('paper');
+        const paper = {title:'桌面验收卷',paper_type:'quiz',questions:[{id,score:8}]};
+        if (!before.total) {
+            assert((await api('/api/paper/save',json(paper))).paper_id);
+            window.addToCart(id,8);
+        }
+        step('records');
+        const records = await api('/api/papers');
+        assert(records.data.length === 1 && records.data[0].title === paper.title && records.data[0].total_score === 8);
+        step('export');
+        const exportFile = await fetch('/api/paper/export/tex',json(paper));
+        const archive = new Uint8Array(await exportFile.arrayBuffer());
+        assert(exportFile.ok && archive[0] === 80 && archive[1] === 75);
+        step('cart');
+        assert(window.isInCart(id));
+        step('open-paper');
+        document.getElementById('appNavPaper').click();
+        assert(document.body.dataset.workspace === 'paper');
+        step('load-paper');
+        for (let n = 0; n < 60 && !document.querySelector('.a4-paper-sheet .katex'); n++)
+            await new Promise(resolve => setTimeout(resolve,100));
+        assert(window.PaperStore.questionsMap[id]?.content === content);
+        step('sheet');
+        const sheet = document.querySelector('.a4-paper-sheet');
+        assert(sheet);
+        step('formula');
+        assert(sheet.querySelector('.katex'));
+        step('size');
+        assert(sheet.getBoundingClientRect().height > 400);
+        step('draft');
+        const unsaved = '桌面恢复 $x+2$';
+        if (!before.total) {
+            const field = document.getElementById('editContent');
+            field.value = unsaved;
+            field.dispatchEvent(new Event('input', {bubbles:true}));
+            for (let n = 0; n < 30 && !localStorage.getItem('mathbank_desktop_editor_recovery'); n++)
+                await new Promise(resolve => setTimeout(resolve,100));
+            assert(JSON.parse(localStorage.getItem('mathbank_desktop_editor_recovery'))?.content === unsaved);
+        } else {
+            assert(window.getLocalStorageDrafts().filter(d => d.content === unsaved).length === 1);
+        }
+        document.title = 'mathbank-lab:pass-' + (before.total ? 'reopen' : 'first');
+    } catch (err) {
+        document.title = 'mathbank-lab:fail-' + stage + '-' + String(err?.name || 'unknown').replace(/\W/g,'');
+    }
+});

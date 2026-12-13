@@ -81,6 +81,8 @@ Release_Output/
 /native/desktop/target/
 /native/desktop/gen/
 /native/desktop/web-dist/
+/native/client/gen/
+/native/client/web-dist/
 
 # 9. 忽略组卷导出的本地 PDF 与 ZIP 归档文件（防误保存至项目目录）
 *.pdf

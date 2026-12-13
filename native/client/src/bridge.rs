@@ -1,0 +1,219 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
+use mathbank_core::paths::Project;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io::{self, BufRead, BufReader, Read, Write},
+    path::PathBuf,
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc, Arc, Mutex,
+    },
+};
+
+#[derive(Deserialize, Serialize)]
+pub struct Request {
+    pub path: String,
+    pub method: String,
+    pub headers: BTreeMap<String, String>,
+    pub body: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Response {
+    pub status: u16,
+    pub headers: BTreeMap<String, String>,
+    pub body: String,
+}
+
+struct InFlight {
+    sender: mpsc::Sender<Response>,
+    writes: bool,
+}
+type Pending = Arc<Mutex<Option<HashMap<u64, InFlight>>>>;
+pub struct Bridge {
+    pub root: Project,
+    child: Mutex<Child>,
+    input: Mutex<Option<ChildStdin>>,
+    pending: Pending,
+    serial: AtomicU64,
+    settings: std::sync::RwLock<()>,
+    pub startup: Value,
+}
+
+#[derive(Deserialize)]
+struct Reply {
+    id: u64,
+    response: Response,
+}
+
+fn frame(input: &mut impl BufRead) -> io::Result<Vec<u8>> {
+    let mut line = Vec::new();
+    input
+        .take(96 * 1024 * 1024 + 1)
+        .read_until(b'\n', &mut line)?;
+    if line.last() != Some(&b'\n') {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(line)
+}
+
+impl Bridge {
+    pub fn start(root: Project, python: PathBuf) -> io::Result<Self> {
+        let mut command = Command::new(python);
+        command
+            .args(["-I", "-B", "-u", "-X", "utf8"])
+            .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sidecar.py"))
+            .current_dir(root.root())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        for (k, _) in std::env::vars_os() {
+            let key = k.to_string_lossy().to_ascii_uppercase();
+            if key.starts_with("MATHBANK_")
+                || key.ends_with("_API_KEY")
+                || key.ends_with("_TOKEN")
+                || key.ends_with("_BASE_URL")
+            {
+                command.env_remove(k);
+            }
+        }
+        let mut child = command.spawn()?;
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        let input = child.stdin.take().unwrap();
+        let pending: Pending = Arc::new(Mutex::new(Some(HashMap::new())));
+        let handlers = pending.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok(bytes) = frame(&mut output) {
+                if let Ok(mut data) = serde_json::from_slice::<Value>(&bytes) {
+                    let _ = tx.send(data["startup"].take());
+                }
+            }
+            drop(tx);
+            while let Ok(bytes) = frame(&mut output) {
+                let Ok(reply) = serde_json::from_slice::<Reply>(&bytes) else {
+                    break;
+                };
+                if let Some(sender) = handlers
+                    .lock()
+                    .unwrap()
+                    .as_mut()
+                    .and_then(|h| h.remove(&reply.id))
+                {
+                    let _ = sender.sender.send(reply.response);
+                }
+            }
+            handlers.lock().unwrap().take();
+        });
+        let startup = match rx.recv_timeout(std::time::Duration::from_secs(90)) {
+            Ok(v) if v["__mathbankDesktop"] == true => v,
+            _ => {
+                drop(input);
+                let _ = child.wait();
+                return Err(io::Error::other("isolated service failed to start"));
+            }
+        };
+        Ok(Self {
+            root,
+            child: Mutex::new(child),
+            input: Mutex::new(Some(input)),
+            pending,
+            serial: AtomicU64::new(1),
+            startup,
+            settings: Default::default(),
+        })
+    }
+
+    pub fn busy(&self) -> bool {
+        self.pending
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|p| p.values().any(|request| request.writes))
+    }
+
+    pub fn close(&self) {
+        self.input.lock().unwrap().take();
+        let _ = self.child.lock().unwrap().wait();
+    }
+
+    pub fn send(&self, req: Request) -> Result<Response, &'static str> {
+        let path = req.path.split('?').next().unwrap_or("");
+        if !matches!(
+            req.method.as_str(),
+            "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD"
+        ) || !(path == "/healthz"
+            || path.starts_with("/api/")
+            || path.starts_with("/static/uploads/"))
+            || path.contains(['\\', '#', '\r', '\n'])
+            || path.split('/').any(|s| s == ".." || s == ".")
+            || req.path.len() > 32768
+            || req.body.len() > 90_000_000
+            || req.headers.len() > 64
+        {
+            return Err("本地请求不受支持或文件过大");
+        }
+        if self.pending.lock().unwrap().is_none() {
+            return Err("本地服务已断开，请重新打开试用库");
+        }
+        if req.method == "GET" && path.starts_with("/api/questions") {
+            let _read = self.settings.read().unwrap();
+            if let Some(result) = self.read(&req.path) {
+                return Ok(result);
+            }
+        }
+        let _change = (req.method != "GET" && path.starts_with("/api/config/"))
+            .then(|| self.settings.write().unwrap());
+        let id = self.serial.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        let lost = "本地服务已断开，操作结果未知，请核对后再试";
+        {
+            let mut guard = self.pending.lock().unwrap();
+            let waiting = guard.as_mut().ok_or(lost)?;
+            if waiting.len() >= 32 {
+                return Err("本地任务繁忙，请稍后重试");
+            }
+            let writes = !matches!(req.method.as_str(), "GET" | "HEAD") && path != "/api/heartbeat";
+            waiting.insert(id, InFlight { sender: tx, writes });
+        }
+        let mut message = json!(req);
+        message["id"] = id.into();
+        let sent = {
+            let mut pipe = self.input.lock().unwrap();
+            pipe.as_mut()
+                .is_some_and(|sink| writeln!(sink, "{message}").is_ok())
+        };
+        if !sent {
+            self.input.lock().unwrap().take();
+            self.pending.lock().unwrap().take();
+            return Err(lost);
+        }
+        rx.recv().map_err(|_| lost)
+    }
+
+    fn read(&self, path: &str) -> Option<Response> {
+        let meta: Value = serde_json::from_reader(BufReader::new(
+            std::fs::File::open(self.root.custom_metadata()).ok()?,
+        ))
+        .ok()?;
+        let active = meta["curriculum_version"].as_str()?;
+        let db = mathbank_storage::readonly::ReadOnlyDatabase::open(self.root.database()).ok()?;
+        let json = mathbank_search::web::request(db.connection(), path, active).ok()??;
+        Some(Response {
+            status: 200,
+            headers: BTreeMap::from([
+                ("content-type".into(), "application/json".into()),
+                ("x-mathbank-reader".into(), "rust".into()),
+            ]),
+            body: STANDARD.encode(serde_json::to_vec(&json).ok()?),
+        })
+    }
+}

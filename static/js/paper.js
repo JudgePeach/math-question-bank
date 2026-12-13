@@ -1187,7 +1187,7 @@
         else {
             allPagination.loading = true;
             renderPart3QuestionStream();
-            filterDebounceTimer = setTimeout(load, 300);
+            filterDebounceTimer = setTimeout(load, 150);
         }
     }
 
@@ -2356,7 +2356,8 @@
             rebalanceA4PaperPages(sheet, meta, totalCount, totalScore);
 
             let resizeObserver = null;
-            const repaginateAfterLayoutChange = () => {
+            const observedSizes = new WeakMap();
+            const repaginateAfterLayoutChange = entries => {
                 if (!sheet.isConnected || window.scheduleActiveA4Repagination !== repaginateAfterLayoutChange) {
                     if (resizeObserver) resizeObserver.disconnect();
                     if (window.activeA4PaginationResizeObserver === resizeObserver) {
@@ -2368,6 +2369,18 @@
                 // The drag placeholder changes block heights. Keep pages still
                 // until drop/cancel removes it and renders the final cart.
                 if (draggedItemData) return;
+                if (Array.isArray(entries) && entries.length) {
+                    let changed = false;
+                    for (const {target, contentRect} of entries) {
+                        if (!contentRect || !target) { changed = true; continue; }
+                        const last = observedSizes.get(target);
+                        if (!last || last.width !== contentRect.width || last.height !== contentRect.height) {
+                            changed = true;
+                            observedSizes.set(target, {width: contentRect.width, height: contentRect.height});
+                        }
+                    }
+                    if (!changed) return;
+                }
                 if (window.activeA4PaginationFrame) return;
                 if (typeof requestAnimationFrame === 'function') {
                     const frame = requestAnimationFrame(() => {
@@ -4447,7 +4460,9 @@
             const fallbackCount = parseInt(res.headers.get('X-Word-Fallback-Formulas') || '0', 10);
             const failedCount = parseInt(res.headers.get('X-Word-Failed-Formulas') || '0', 10);
 
-            if (typeof window.showSaveFilePicker === 'function') {
+            if (window.MathBankClient?.desktop) {
+                if (!await window.MathBankClient.save(blob, filename)) return;
+            } else if (typeof window.showSaveFilePicker === 'function') {
                 try {
                     const handle = await window.showSaveFilePicker({
                         suggestedName: filename,
@@ -4562,6 +4577,10 @@
                 const safeTitle = rawTitle.replace(/[/\\?%*:|"<>]/g, '_') || '试卷';
                 const filename = `${safeTitle}_LaTeX打包.zip`;
 
+                if (window.MathBankClient?.desktop) {
+                    if (await window.MathBankClient.save(blob, filename)) window.showToast?.('LaTeX 打包归档已保存', 'success');
+                    return;
+                }
                 if (typeof window.showSaveFilePicker === 'function') {
                     try {
                         const handle = await window.showSaveFilePicker({

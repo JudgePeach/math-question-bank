@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "desktop", "validation/documents"]
+members = ["crates/*", "desktop", "client", "validation/documents"]
 default-members = ["crates/*"]
 
 [workspace.package]

@@ -923,7 +923,7 @@ def read_index():
         
         # Inject dynamic cache-busting version parameter based on file mtime
         js_files = [
-            "api.js", "editor.js", "ocr.js", "import.js", "document-import-session.js", "document-import-queue.js",
+            "client.js", "api.js", "editor.js", "ocr.js", "import.js", "document-import-session.js", "document-import-queue.js",
             "paper.js", "dashboard.js", "workspace.js", "qa-data.js", "qa.js",
         ]
         for js in js_files:

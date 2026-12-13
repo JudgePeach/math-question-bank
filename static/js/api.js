@@ -365,7 +365,7 @@
 
         // CSRF Token protection & window.fetch Monkey Patch
         (() => {
-            const originalFetch = window.fetch;
+            const originalFetch = window.MathBankClient?.fetch || window.fetch;
             window.fetch = async function (input, init) {
                 const requestInit = init || {};
                 const isRequest = typeof Request !== 'undefined' && input instanceof Request;
@@ -1649,6 +1649,7 @@
 
         // Graceful server shutdown trigger
         function confirmShutdown() {
+            if (window.MathBankClient?.desktop) return window.MathBankClient.close(false, true);
             if (confirm("确定要关闭本地题库系统吗？关闭后网页端服务将停止运行，您需要重新双击运行桌面的启动脚本才能再次使用。")) {
                 showToast("正在关闭后端服务，请稍候...", "info");
                 

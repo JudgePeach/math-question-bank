@@ -1,0 +1,24 @@
+[package]
+name = "mathbank-desktop"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[[example]]
+name = "desktop_probe"
+path = "examples/desktop_probe.rs"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = { version = "2", features = ["custom-protocol"] }
+serde.workspace = true
+serde_json.workspace = true
+mathbank-core.workspace = true
+mathbank-storage.workspace = true
+mathbank-search.workspace = true
+base64 = "0.22"
+tempfile.workspace = true
+dunce = "1"
+rfd = "0.15"

@@ -90,7 +90,7 @@ currentBankPage=4;currentDraftPage=3;
 for(const value of ['f','fu','fun','function']) input(value);
 assert.equal(requests.length,0);
 assert.equal(timers.size,1);
-assert.equal([...timers.values()][0].ms,300);
+assert.equal([...timers.values()][0].ms,150);
 assert.equal(currentBankPage,1);assert.equal(currentDraftPage,1);
 tick();assert.equal(requests.length,1);assert.equal(parameters().get('q'),'function');
 assert.equal(parameters().get('page_size'),'20');
@@ -165,7 +165,7 @@ respond(old2,404);await flush();assert.equal(applied.at(-1).total,303);
 // A genuine current failure queues retry; new input cancels that work immediately.
 input('will-fail');enter();requests.at(-1).reject(Error('synthetic outage'));await flush();
 assert([...timers.values()].some(timer=>timer.ms===1500));
-input('recovered');assert.deepEqual([...timers.values()].map(timer=>timer.ms),[300]);
+input('recovered');assert.deepEqual([...timers.values()].map(timer=>timer.ms),[150]);
 tick();const count=requests.length;respond(requests.at(-1),505);await flush();
 tick();assert.equal(requests.length,count);assert.equal(applied.at(-1).total,505);
 // Switching to local drafts invalidates any ignored transport abort response too.

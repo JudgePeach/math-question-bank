@@ -7,7 +7,56 @@ let bankQuestionsLoadController = null;
 let bankQuestionsLoadSequence = 0;
 let bankQuestionsRetryTimer = null;
 let sidebarSearchTimer = null;
-const SIDEBAR_SEARCH_DELAY_MS = 300;
+const SIDEBAR_SEARCH_DELAY_MS = 150;
+
+let sidebarCardsObserver = null;
+function resetSidebarCards() {
+    sidebarCardsObserver?.disconnect();
+    sidebarCardsObserver = null;
+}
+
+function renderSidebarCard(card) {
+    const target = card.querySelector('.card-formula-render');
+    if (!target || target.dataset.mathReady) return;
+    target.dataset.mathReady = '1';
+    try {
+        renderMathInElement(target, {
+            delimiters: [
+                {left: '$$', right: '$$', display: false},
+                {left: '$', right: '$', display: false},
+                {left: '\\(', right: '\\)', display: false},
+                {left: '\\[', right: '\\]', display: false}
+            ],
+            throwOnError: false
+        });
+    } catch (error) {
+        console.error('KaTeX sidebar rendering error: ', error);
+    }
+    adaptChoicesGridLayout(card);
+}
+
+function appendSidebarCard(list, card) {
+    card.querySelectorAll('img').forEach(image => {
+        image.loading = 'lazy';
+        image.decoding = 'async';
+    });
+    list.appendChild(card);
+    if (!window.IntersectionObserver || list.childElementCount <= 4) {
+        renderSidebarCard(card);
+        return;
+    }
+    if (!sidebarCardsObserver) {
+        sidebarCardsObserver = new IntersectionObserver((entries, observer) => {
+            if (sidebarCardsObserver !== observer) return;
+            for (const entry of entries) {
+                if (!entry.isIntersecting) continue;
+                observer.unobserve(entry.target);
+                if (entry.target.isConnected) renderSidebarCard(entry.target);
+            }
+        }, {root: list, rootMargin: '280px 0px'});
+    }
+    sidebarCardsObserver.observe(card);
+}
 
 function cancelPendingSidebarSearch() {
     if (sidebarSearchTimer !== null) clearTimeout(sidebarSearchTimer);
@@ -2003,11 +2052,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             }
         }
 
-        function saveCurrentToDrafts() {
-            if (window.blockEditorSessionChangeWhileSaving && window.blockEditorSessionChangeWhileSaving()) {
-                return false;
-            }
-            if (typeof window.syncEditorImageReferences === 'function') window.syncEditorImageReferences();
+        function captureEditorDraft() {
             const content = document.getElementById('editContent').value;
             const qtype = document.getElementById('editQType').value;
             const compulsory = document.getElementById('editCompulsory').value;
@@ -2064,6 +2109,15 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                 updated_at: new Date().toISOString()
             };
             
+            return draft;
+        }
+
+        function saveCurrentToDrafts() {
+            if (window.blockEditorSessionChangeWhileSaving && window.blockEditorSessionChangeWhileSaving()) {
+                return false;
+            }
+            if (typeof window.syncEditorImageReferences === 'function') window.syncEditorImageReferences();
+            const draft = captureEditorDraft();
             let drafts = getLocalStorageDrafts();
             const index = drafts.findIndex(d => d.id === draft.id);
             if (index > -1) {
@@ -2309,6 +2363,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                 currentDraftPage = 1;
             }
             
+            resetSidebarCards();
             qListContainer.innerHTML = '';
             
             if (totalItems === 0) {
@@ -2389,27 +2444,11 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                     });
                 }
                 
-                // Render KaTeX inline for this card
-                try {
-                    renderMathInElement(itemCard.querySelector('.card-formula-render'), {
-                        delimiters: [
-                            {left: '$$', right: '$$', display: false},
-                            {left: '$', right: '$', display: false},
-                            {left: '\\(', right: '\\)', display: false},
-                            {left: '\\[', right: '\\]', display: false}
-                        ],
-                        throwOnError: false
-                    });
-                } catch(e) {
-                    console.error('KaTeX sidebar rendering error: ', e);
-                }
-                
                 itemCard.onclick = () => {
                     checkAndSwitch(() => selectDraft(item));
                 };
                 
-                qListContainer.appendChild(itemCard);
-                adaptChoicesGridLayout(itemCard);
+                appendSidebarCard(qListContainer, itemCard);
             });
             
             renderSidebarPagination(totalItems, currentDraftPage, 'drafts');
@@ -2881,6 +2920,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                         : requestedPage;
 
                     currentBankPage = Math.min(responsePage, totalPages);
+                    resetSidebarCards();
                     qListContainer.innerHTML = '';
                     const shouldAutoSelectFirstQuestion = !window.__preserveNewQuestionEditor &&
                         !EditorState.questionId &&
@@ -2956,27 +2996,11 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                         `;
                         
                         renderKnowledgePointBadges(itemCard, item.knowledge_points || [], KnowledgePointState.filter('bank'), true);
-                        // Render KaTeX inline for this card
-                        try {
-                            renderMathInElement(itemCard.querySelector('.card-formula-render'), {
-                                delimiters: [
-                                    {left: '$$', right: '$$', display: false},
-                                    {left: '$', right: '$', display: false},
-                                    {left: '\\(', right: '\\)', display: false},
-                                    {left: '\\[', right: '\\]', display: false}
-                                ],
-                                throwOnError: false
-                            });
-                        } catch(e) {
-                            console.error('KaTeX sidebar rendering error: ', e);
-                        }
-                        
                         itemCard.onclick = () => {
                             checkAndSwitch(() => selectQuestion(item));
                         };
                         
-                        qListContainer.appendChild(itemCard);
-                        adaptChoicesGridLayout(itemCard);
+                        appendSidebarCard(qListContainer, itemCard);
                     });
 
                     if (shouldAutoSelectFirstQuestion) {
@@ -3340,7 +3364,6 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                 
                 let html = parseMarkdownWithMath(text, {}, window.QuestionReferenceState.context('answer_markdown', text));
                 previewContainer.innerHTML = html;
-                paperContainer.innerHTML = html;
                 
                 try {
                     renderMathInElement(previewContainer, {
@@ -3352,18 +3375,11 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                         ],
                         throwOnError: false
                     });
-                    renderMathInElement(paperContainer, {
-                        delimiters: [
-                            {left: '$$', right: '$$', display: true},
-                            {left: '$', right: '$', display: false},
-                            {left: '\\(', right: '\\)', display: false},
-                            {left: '\\[', right: '\\]', display: true}
-                        ],
-                        throwOnError: false
-                    });
                 } catch(e) {
                     console.error(e);
                 }
+                // Share parsed math, but measure choices separately at each width.
+                paperContainer.replaceChildren(...Array.from(previewContainer.childNodes, node => node.cloneNode(true)));
                 adaptChoicesGridLayout(previewContainer);
                 adaptChoicesGridLayout(paperContainer);
             };
