@@ -1,4 +1,8 @@
 //! Cross-process exclusion shared with mathbank.backup.acquire_runtime_lock.
+pub mod migration;
+pub mod readonly;
+pub mod schema;
+
 use mathbank_core::{paths::Project, Error};
 use std::{
     fs::{self, File, OpenOptions},

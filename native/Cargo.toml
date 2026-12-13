@@ -26,3 +26,4 @@ tempfile = "3"
 thiserror = "2"
 regex = "1"
 unicode-normalization = "0.1"
+rusqlite = { version = "0.44", features = ["bundled"] }

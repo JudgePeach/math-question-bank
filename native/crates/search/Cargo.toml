@@ -11,3 +11,11 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 unicode-normalization.workspace = true
+rusqlite = { workspace = true, features = ["functions"] }
+indexmap = "2"
+mathbank-assets.workspace = true
+mathbank-storage.workspace = true
+form_urlencoded = "1"
+
+[dev-dependencies]
+tempfile.workspace = true

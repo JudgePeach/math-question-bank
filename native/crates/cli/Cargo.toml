@@ -20,4 +20,6 @@ mathbank-backup.workspace = true
 mathbank-document.workspace = true
 mathbank-search.workspace = true
 mathbank-paper.workspace = true
+mathbank-storage.workspace = true
+serde.workspace = true
 serde_json.workspace = true

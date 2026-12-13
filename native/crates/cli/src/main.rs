@@ -10,6 +10,7 @@ use mathbank_core::{
 use mathbank_document::DocumentPaths;
 use mathbank_paper as paper;
 use mathbank_python_bridge::fixture_lock;
+mod reader;
 use mathbank_tasks::TaskLimits;
 use serde_json::json;
 use std::{
@@ -84,15 +85,40 @@ fn describe(root: &Project) -> Result<(), Error> {
 fn run() -> Result<(), Error> {
     let mut args = std::env::args_os().skip(1);
     let command = args.next().ok_or(Error::Config)?;
+    let command = command.to_str().ok_or(Error::Config)?;
     let root = Project::open(&PathBuf::from(args.next().ok_or(Error::InvalidRoot)?))?;
-    if args.next().is_some() {
-        return Err(Error::Config);
+    if matches!(command, "migrate-copy" | "verify-db") {
+        if args.next().is_some() {
+            return Err(Error::Config);
+        }
+        let result = if command == "migrate-copy" {
+            mathbank_storage::migration::migrate_copy(&root)?
+        } else {
+            let db = mathbank_storage::readonly::ReadOnlyDatabase::open(root.database())
+                .map_err(|_| Error::Database)?;
+            mathbank_storage::schema::audit(db.connection()).map_err(|_| Error::Database)?;
+            json!({"read_only":true,"schema_version":db.schema_version(),"integrity":"ok"})
+        };
+        writeln!(io::stdout(), "{result}")?;
+        return Ok(());
     }
     if command == "inspect" {
+        if args.next().is_some() {
+            return Err(Error::Config);
+        }
         return describe(&root);
     }
-    if command != "test-lock" {
-        return Err(Error::InvalidPath);
+    if matches!(
+        command,
+        "search" | "agent-search" | "get" | "assets" | "knowledge-points" | "capabilities"
+    ) {
+        let arguments = args
+            .map(|value| value.into_string().map_err(|_| Error::Config))
+            .collect::<Result<Vec<_>, _>>()?;
+        return reader::dispatch(&root, command, arguments);
+    }
+    if command != "test-lock" || args.next().is_some() {
+        return Err(Error::Config);
     }
     let lock = fixture_lock(&root)?;
     Event::LockAcquired.write(io::stdout())?;

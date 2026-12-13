@@ -1,6 +1,7 @@
 use mathbank_core::paths::Project;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
+pub mod reader;
 
 /// Input is a tightly packed RGBA buffer after applying EXIF orientation.
 pub fn pixel_signature(width: u32, height: u32, rgba: &[u8]) -> Option<String> {

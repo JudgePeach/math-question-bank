@@ -16,6 +16,8 @@ pub enum Error {
     Busy,
     #[error("cannot read configuration")]
     Config,
+    #[error("database validation or migration failed")]
+    Database,
     #[error("invalid host")]
     Host,
     #[error("invalid port")]

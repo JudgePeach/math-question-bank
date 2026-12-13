@@ -36,6 +36,13 @@ impl Project {
         self.0.join(".system_generated")
     }
 
+    pub fn data_backup(&self) -> PathBuf {
+        self.0.join("data_backup")
+    }
+
+    pub fn custom_metadata(&self) -> PathBuf {
+        self.data_backup().join("custom_metadata.json")
+    }
     pub fn runtime_lock(&self) -> PathBuf {
         self.state().join("runtime.lock")
     }

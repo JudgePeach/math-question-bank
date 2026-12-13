@@ -8,3 +8,15 @@ publish.workspace = true
 [dependencies]
 mathbank-core.workspace = true
 sha2.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true

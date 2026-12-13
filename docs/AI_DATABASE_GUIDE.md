@@ -1,6 +1,6 @@
 # Agent 只读取题指南
 
-> 原生重构分支中的 `mathbank inspect` 仅供配置对照，尚未提供取题功能。仍使用下文的 Python 命令或运行中服务的 `/api/agent/` 接口。
+> 原生重构分支可在隔离副本上将下文 `python3 -m scripts.search_questions` 换成 `native\target\release\mathbank.exe search "D:\MathBank-Lab"`。传入含 Schema 16 数据库的绝对目录。该命令默认输出 Markdown，`--format json` 输出 JSON，只有本机命令行会给出图片本地路径。也可用 `mathbank agent-search <绝对目录> --query 函数 --page-size 10` 获取不含本地路径的候选 JSON；可选 `--index` 在本次只读快照上建立临时三元索引，关闭即释放。HTTP 接口仍由原版提供。
 
 本指南面向通过终端或本地 HTTP 接口读取 MathBank 的 Agent。先确认可用条件和知识点编码，再分页检索候选。选定后读取完整题目、配图和必要依据，向用户报告网页可查的 `#题号`。
 
