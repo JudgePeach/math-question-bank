@@ -110,6 +110,51 @@ def test_mtef_structural_plain_32_stays_plain_32():
     assert result.latex == "32"
 
 
+@pytest.mark.parametrize("selector,variation,mark,expected", [
+    (31, 1, "", r"\overleftarrow{x}"), (31, 2, "", r"\vec{x}"),
+    (31, 3, "", r"\overleftrightarrow{x}"),
+    (31, 5, "", r"\underleftarrow{x}"), (31, 6, "", r"\underrightarrow{x}"),
+    (31, 7, "", r"\underleftrightarrow{x}"),
+    (14, 0x14, "←", r"\xleftarrow{x}"), (14, 0x24, "→", r"\xrightarrow{x}"),
+    (14, 0x18, "←", r"\xleftarrow[{x}]{}"), (14, 0x28, "→", r"\xrightarrow[{x}]{}"),
+    (0, 3, "", r"\left\langle x\right\rangle"), (6, 3, "", r"\left\lfloor x\right\rfloor"),
+    (1, 2, "]", r"\left.x\right]"),
+])
+def test_mtef_template_marks_keep_direction_label_and_delimiter_boundaries(selector, variation, mark, expected):
+    children = [_mtef_line(_mtef_char('x'))]
+    if mark:
+        children.append(_mtef_char(mark, typeface=6))
+    result = decode_mtef_formula(_mtef_stream(_mtef_line(_mtef_template(selector, variation, *children))))
+    assert result.success and result.confidence == 'structural'
+    assert result.latex == expected
+
+
+@pytest.mark.parametrize("selector,variation,mark", [
+    (31, 9, ""), (31, 4, ""), (31, 0x12, ""),
+    (14, 0x14, "→"), (14, 0x14, ""), (14, 0x24, "↔"), (14, 0x1C, "←"),
+    (14, 0x25, "→"), (14, 0x26, "→"), (25, 1, ""), (25, 0, ""),
+    (10, 1, ""), (10, 2, ""),
+])
+def test_mtef_template_ambiguity_never_defaults_to_a_different_formula(selector, variation, mark):
+    children = [_mtef_line(_mtef_char('x'))]
+    if mark:
+        children.append(_mtef_char(mark, typeface=6))
+    result = decode_mtef_formula(_mtef_stream(_mtef_line(_mtef_template(selector, variation, *children))))
+    assert not result.success and not result.latex and result.warning
+
+
+@pytest.mark.parametrize("variation,mark,expected", [
+    (0, "⏟", r"\underbrace{x}_{n}"), (1, "⏞", r"\overbrace{x}^{n}"),
+    (0, "⏞", ""), (1, "⏟", ""), (1, "→", ""), (2, "⏟", ""),
+])
+def test_mtef_horizontal_brace_checks_the_source_glyph(variation, mark, expected):
+    template = _mtef_template(24, variation, _mtef_line(_mtef_char("x")),
+                              _mtef_line(_mtef_char("n")), _mtef_char(mark, typeface=6))
+    result = decode_mtef_formula(_mtef_stream(_mtef_line(template)))
+    assert result.success == bool(expected)
+    assert result.latex == expected
+
+
 def test_mtef_character_encoding_distinguishes_latin_p_from_pi():
     latin = decode_mtef_formula(_mtef_stream(_mtef_line(_mtef_char("p"))))
     greek = decode_mtef_formula(

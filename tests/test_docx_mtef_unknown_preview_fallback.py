@@ -40,6 +40,9 @@ def equation(records):
 
 UNKNOWN_GLYPH = equation(char(ord('a')) + char(0xEF0A, 11) + char(ord('b')))
 UNKNOWN_NODE = equation(b'\x14')
+HARPOON = equation(b'\x03\x00\x1f\x09\x00\x01\x00' + char(ord('x')) + b'\x00\x00')
+CONFLICTING_ARROW = equation(b'\x03\x00\x0e\x14\x00\x01\x00' + char(ord('x'))
+                             + b'\x00' + char(ord('→'), 6) + b'\x00')
 SAFE = equation(char(ord('x')) + char(ord('+')) + char(ord('1'), 8))
 
 
@@ -90,7 +93,7 @@ def scope(blob, result):
         result['_source_review_evidence'], source_document_sha256=hashlib.sha256(blob).hexdigest())
 
 
-@pytest.mark.parametrize('payload', [UNKNOWN_GLYPH, UNKNOWN_NODE])
+@pytest.mark.parametrize('payload', [UNKNOWN_GLYPH, UNKNOWN_NODE, HARPOON, CONFLICTING_ARROW])
 def test_unknown_binary_or_normalized_glyph_keeps_the_original_preview_at_its_source_position(tmp_path, payload):
     if payload == UNKNOWN_GLYPH:
         decoded = decode_mtef_formula(payload)

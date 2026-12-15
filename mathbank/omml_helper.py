@@ -277,7 +277,7 @@ def _tag_name(elem) -> str:
 
 
 def _record_unsupported(diagnostics: Optional[MutableMapping], tag: str) -> None:
-    if diagnostics is None or not tag or tag.endswith('Pr'):
+    if diagnostics is None or not tag or (':' not in tag and tag.endswith('Pr')):
         return
     unsupported = diagnostics.setdefault("unsupported_omml_tags", [])
     if tag not in unsupported:
@@ -295,11 +295,27 @@ def _function_latex(value: str) -> str:
     return cleaned
 
 
-def _math_property(props, name: str, default: str) -> str:
+def _math_property(props, name: str, default: str, *, missing_val: Optional[str] = None) -> str:
+    """An absent element and a present element without val can have different defaults."""
     element = props.find(f'm:{name}', NS) if props is not None else None
     if element is None:
         return default
-    return element.attrib.get(f"{{{NS['m']}}}val", element.attrib.get('val', default))
+    fallback = default if missing_val is None else missing_val
+    return element.attrib.get(f"{{{NS['m']}}}val", element.attrib.get('val', fallback))
+
+
+def _visible_argument(props, hide_property: str, argument: str, diagnostics) -> str:
+    """Never certify a populated but hidden slot as a visible degree or limit."""
+    hidden = _math_property(props, hide_property, '0', missing_val='1')
+    if hidden in ('0', 'false', 'off'):
+        return argument
+    if hidden not in ('1', 'true', 'on'):
+        _record_unsupported(diagnostics, f'{hide_property}:invalid')
+    elif argument:
+        # Word can move this content outside its original slot. Keep the
+        # original XML for review instead of guessing where it belongs.
+        _record_unsupported(diagnostics, f'{hide_property}:nonempty')
+    return ''
 
 
 def _check_math_properties(props, known: set[str], diagnostics, context: str) -> None:
@@ -564,10 +580,13 @@ def _convert_omml_element_to_latex(elem, diagnostics: Optional[MutableMapping] =
 
     # 4. Radical / Square Root (<m:rad>) -> \sqrt[deg]{base}
     if tag == 'rad':
+        rad_pr = elem.find('m:radPr', NS)
+        _check_math_properties(rad_pr, {'degHide'}, diagnostics, 'radical')
         deg_elem = elem.find('m:deg', NS)
         base_elem = elem.find('m:e', NS)
         deg_str = _convert_omml_element_to_latex(deg_elem, diagnostics).strip() if deg_elem is not None else ""
         base_str = _convert_omml_element_to_latex(base_elem, diagnostics).strip() if base_elem is not None else ""
+        deg_str = _visible_argument(rad_pr, 'degHide', deg_str, diagnostics)
         if deg_str:
             return f"\\sqrt[{deg_str}]{{{base_str}}}"
         return f"\\sqrt{{{base_str}}}"
@@ -602,37 +621,37 @@ def _convert_omml_element_to_latex(elem, diagnostics: Optional[MutableMapping] =
     if tag == 'd':
         d_pr = elem.find('m:dPr', NS)
         _check_math_properties(d_pr, {'begChr', 'endChr', 'sepChr', 'grow', 'shp'}, diagnostics, 'delimiter')
-        beg_chr = "("
-        end_chr = ")"
-        if d_pr is not None:
-            beg_elem = d_pr.find('m:begChr', NS)
-            end_elem = d_pr.find('m:endChr', NS)
-            if beg_elem is not None:
-                beg_chr = beg_elem.attrib.get('{http://schemas.openxmlformats.org/officeDocument/2006/math}val', beg_elem.attrib.get('val', '('))
-            if end_elem is not None:
-                end_chr = end_elem.attrib.get('{http://schemas.openxmlformats.org/officeDocument/2006/math}val', end_elem.attrib.get('val', ')'))
-        beg_chr = _clean_control_text(beg_chr, diagnostics)
-        end_chr = _clean_control_text(end_chr, diagnostics)
+        beg_chr = _clean_control_text(_math_property(d_pr, 'begChr', '(', missing_val=''), diagnostics)
+        end_chr = _clean_control_text(_math_property(d_pr, 'endChr', ')', missing_val=''), diagnostics)
 
         inner_parts = []
         for child in elem:
             if _tag_name(child) == 'e':
                 inner_parts.append(_convert_omml_element_to_latex(child, diagnostics))
-        sep_chr = "|"
-        if d_pr is not None:
-            sep_elem = d_pr.find('m:sepChr', NS)
-            if sep_elem is not None:
-                sep_chr = sep_elem.attrib.get('{http://schemas.openxmlformats.org/officeDocument/2006/math}val', sep_chr)
-        sep_chr = _clean_control_text(sep_chr, diagnostics)
-        separator = {"|": r"\middle|", ",": ",", ";": ";"}.get(
-            sep_chr, _clean_text(sep_chr, diagnostics)
-        )
-        inner_str = separator.join(inner_parts).strip()
-
+        valid_fences = True
         for side, char in (('begin', beg_chr), ('end', end_chr)):
             if char not in _OMML_DELIMITERS:
                 _record_unsupported(diagnostics, f'delimiter:{side}={char}')
-                return '{' + inner_str + '}'
+                valid_fences = False
+        separator = ''
+        if len(inner_parts) > 1:
+            raw_sep = _math_property(d_pr, 'sepChr', '|', missing_val='')
+            sep_chr = _clean_control_text(raw_sep, diagnostics)
+            if sep_chr in ('|', '‖', '∥'):
+                # \middle is only valid within a matching \left ... \right.
+                separator = (r'\middle' if valid_fences else '') + _OMML_DELIMITERS[sep_chr]
+                if separator[-1].isalpha():
+                    separator += ' '
+            elif not raw_sep or sep_chr in (',', ';', ':', '+', '-', '=', '/'):
+                separator = sep_chr
+            elif sep_chr in SYMBOL_MAP:
+                separator = SYMBOL_MAP[sep_chr]
+            else:
+                _record_unsupported(diagnostics, 'delimiter:unsupportedSeparator')
+                return ''
+        inner_str = separator.join(inner_parts).strip()
+        if not valid_fences:
+            return '{' + inner_str + '}'
         left_delim = r'\left' + _OMML_DELIMITERS[beg_chr]
         right_delim = r'\right' + _OMML_DELIMITERS[end_chr]
         if left_delim[-1:].isalpha():
@@ -644,11 +663,8 @@ def _convert_omml_element_to_latex(elem, diagnostics: Optional[MutableMapping] =
     # 9. N-ary Operators (<m:nary>) -> \sum_{sub}^{sup} or \int_{sub}^{sup}
     if tag == 'nary':
         nary_pr = elem.find('m:naryPr', NS)
-        chr_val = "∫"
-        if nary_pr is not None:
-            chr_elem = nary_pr.find('m:chr', NS)
-            if chr_elem is not None:
-                chr_val = chr_elem.attrib.get('{http://schemas.openxmlformats.org/officeDocument/2006/math}val', chr_elem.attrib.get('val', '∫'))
+        _check_math_properties(nary_pr, {'chr', 'limLoc', 'grow', 'subHide', 'supHide'}, diagnostics, 'nary')
+        chr_val = _math_property(nary_pr, 'chr', '∫', missing_val='')
 
         sub_elem = elem.find('m:sub', NS)
         sup_elem = elem.find('m:sup', NS)
@@ -658,11 +674,22 @@ def _convert_omml_element_to_latex(elem, diagnostics: Optional[MutableMapping] =
         sup_str = _convert_omml_element_to_latex(sup_elem, diagnostics).strip() if sup_elem is not None else ""
         base_str = _convert_omml_element_to_latex(base_elem, diagnostics).strip() if base_elem is not None else ""
 
-        op_latex = {
+        sub_str = _visible_argument(nary_pr, 'subHide', sub_str, diagnostics)
+        sup_str = _visible_argument(nary_pr, 'supHide', sup_str, diagnostics)
+        res = {
             "∫": r"\int", "integral": r"\int", "∑": r"\sum", "sum": r"\sum",
             "∏": r"\prod", "prod": r"\prod", "⋃": r"\bigcup", "⋂": r"\bigcap",
-        }.get(chr_val, _clean_text(chr_val, diagnostics))
-        res = op_latex
+            "∬": r"\iint", "∭": r"\iiint", "∮": r"\oint", "∐": r"\coprod",
+            "⋀": r"\bigwedge", "⋁": r"\bigvee", "⨁": r"\bigoplus", "⨂": r"\bigotimes",
+        }.get(chr_val)
+        if not chr_val:
+            if not sub_str and not sup_str:
+                return base_str
+            _record_unsupported(diagnostics, 'nary:limitsWithoutOperator')
+            res = '{}'  # Do not attach the limits to the preceding expression.
+        elif res is None:
+            _record_unsupported(diagnostics, 'nary:unsupportedOperator')
+            return ''
         if sub_str:
             res += f"_{{{sub_str}}}"
         if sup_str:
@@ -675,7 +702,7 @@ def _convert_omml_element_to_latex(elem, diagnostics: Optional[MutableMapping] =
         acc_pr = elem.find('m:accPr', NS)
         _check_math_properties(acc_pr, {'chr'}, diagnostics, 'accent')
         # ISO/IEC 29500: omitted accPr/chr defaults to U+0302, not an arrow.
-        chr_val = _math_property(acc_pr, 'chr', '\u0302')
+        chr_val = _math_property(acc_pr, 'chr', '\u0302', missing_val='')
 
         base_elem = elem.find('m:e', NS)
         base_str = _convert_omml_element_to_latex(base_elem, diagnostics).strip() if base_elem is not None else ""
@@ -764,8 +791,7 @@ def _convert_omml_element_to_latex(elem, diagnostics: Optional[MutableMapping] =
             _record_unsupported(diagnostics, 'groupChrProperty:vertJc:unsupported')
         # ISO/IEC 29500 §22.1.2.20: omitted chr defaults to U+23DF, but
         # <m:chr/> explicitly suppresses the mark. Position is independent.
-        chr_elem = group_pr.find('m:chr', NS) if group_pr is not None else None
-        char_value = '⏟' if chr_elem is None else _math_property(group_pr, 'chr', '')
+        char_value = _math_property(group_pr, 'chr', '⏟', missing_val='')
         position = _math_property(group_pr, 'pos', 'bot')
         if position not in ('bot', 'top'):
             _record_unsupported(diagnostics, f'groupChrPosition:{position}:unsupported')

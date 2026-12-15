@@ -53,6 +53,79 @@ def array(*rows):
     return '<m:eqArr>' + ''.join('<m:e>' + run(row) + '</m:e>' for row in rows) + '</m:eqArr>'
 
 
+def multi_delimiter(props):
+    return ('<m:d><m:dPr>' + props + '</m:dPr><m:e>' + run('a')
+            + '</m:e><m:e>' + run('b') + '</m:e></m:d>')
+
+
+def nary(props='', lower='', upper=''):
+    return ('<m:nary><m:naryPr>' + props + '</m:naryPr><m:sub>' + run(lower)
+            + '</m:sub><m:sup>' + run(upper) + '</m:sup><m:e>' + run('x') + '</m:e></m:nary>')
+
+
+def radical(props, degree):
+    return ('<m:rad><m:radPr>' + props + '</m:radPr><m:deg>' + run(degree)
+            + '</m:deg><m:e>' + run('x') + '</m:e></m:rad>')
+
+
+@pytest.mark.parametrize('props,expected', [
+    ('', r'\left(a\middle|b\right)'),
+    ('<m:begChr/>', r'\left.a\middle|b\right)'),
+    ('<m:endChr/>', r'\left(a\middle|b\right.'),
+    ('<m:begChr m:val="{"/><m:endChr/>', r'\left\{a\middle|b\right.'),
+    ('<m:sepChr/>', r'\left(ab\right)'),
+    ('<m:sepChr m:val=""/>', r'\left(ab\right)'),
+    ('<m:sepChr val=";"/>', r'\left(a;b\right)'),
+    ('<m:sepChr m:val="‖"/>', r'\left(a\middle\Vert b\right)'),
+])
+def test_delimiter_marks_distinguish_absence_from_a_suppressed_character(props, expected):
+    latex, diagnostics = convert(multi_delimiter(props))
+    assert latex == expected
+    assert not diagnostics.get('unsupported_omml_tags')
+
+
+def test_unknown_delimiter_does_not_leave_middle_outside_left_and_right():
+    latex, diagnostics = convert(multi_delimiter('<m:begChr m:val="★"/>'))
+    assert latex == '{a|b}'
+    assert diagnostics['unsupported_omml_tags']
+
+
+def test_explicit_empty_accent_cannot_invent_a_hat():
+    assert convert(accent(props='<m:chr/>')) == convert(accent(''))
+
+
+@pytest.mark.parametrize('body,expected', [
+    (nary(), r'\int x'), (nary('<m:chr/>'), 'x'), (nary('<m:chr m:val=""/>'), 'x'),
+    (nary('<m:chr val="∑"/><m:subHide m:val="0"/><m:supHide m:val="false"/>', 'k=1', 'n'),
+     r'\sum_{k=1}^{n} x'),
+    (nary('<m:chr m:val="∬"/><m:subHide/><m:supHide m:val="1"/>'), r'\iint x'),
+    (radical('<m:degHide/>', ''), r'\sqrt{x}'),
+    (radical('<m:degHide m:val="0"/>', '3'), r'\sqrt[3]{x}'),
+    (radical('', 'n'), r'\sqrt[n]{x}'),
+])
+def test_omitted_and_empty_operator_and_valid_visible_arguments(body, expected):
+    latex, diagnostics = convert(body)
+    assert latex == expected
+    assert not diagnostics.get('unsupported_omml_tags')
+
+
+@pytest.mark.parametrize('body,expected', [
+    (nary('<m:chr m:val="∑"/><m:subHide/>', 'k=1', 'n'), r'\sum^{n} x'),
+    (nary('<m:chr m:val="∑"/><m:supHide m:val="true"/>', 'k=1', 'n'), r'\sum_{k=1} x'),
+    (nary('<m:chr m:val="∑"/><m:supHide m:val="future"/>', '', 'n'), r'\sum x'),
+    (radical('<m:degHide/>', '3'), r'\sqrt{x}'),
+    (radical('<m:degHide m:val="1"/>', '3'), r'\sqrt{x}'),
+    (radical('<m:degHide m:val="future"/>', '3'), r'\sqrt{x}'),
+    (nary('<m:chr m:val="★"/>', '1', 'n'), ''),
+    (nary('<m:chr/>', '1', 'n'), '{}_{1}^{n} x'),
+    (multi_delimiter('<m:sepChr m:val="futurePr"/>'), ''),
+])
+def test_uncertain_marks_and_hidden_arguments_cannot_be_certified(body, expected):
+    latex, diagnostics = convert(body)
+    assert latex == expected
+    assert diagnostics['unsupported_omml_tags']
+
+
 @pytest.mark.parametrize('char,command', [(None, 'hat'), ('̂', 'hat'), ('^', 'hat'),
     ('→', 'vec'), ('⃗', 'vec'), ('←', 'overleftarrow'), ('↔', 'overleftrightarrow'),
     ('̃', 'widetilde'), ('̈', 'ddot'), ('̇', 'dot'), ('̄', 'overline'),
@@ -246,6 +319,9 @@ def docx(body):
 
 
 @pytest.mark.parametrize('body', [accent('★'), fraction('future'), delimiter('★', ')'),
+                                 accent(props='<m:chr/>'), multi_delimiter('<m:sepChr m:val="★"/>'),
+                                 nary('<m:chr m:val="★"/>', '1', 'n'),
+                                 nary('<m:subHide/>', '1', 'n'), radical('<m:degHide/>', '3'),
                                  group_character('<m:chr m:val="←"/>'),
                                  group_character('<m:pos m:val="top"/>'),
                                  phantom('<m:show m:val="future"/>'), style('future', 'p')])
@@ -267,6 +343,8 @@ def test_unknown_semantics_are_recorded_at_the_real_docx_block_and_cannot_certif
 
 def test_new_supported_shapes_render_with_bundled_preview_without_error_or_fallback():
     bodies = [accent(char) for char in [None, '←', '↔', '̃', '̈', '́', '̀', '̌', '̆', '̊', '⏜']]
+    bodies += [multi_delimiter('<m:sepChr m:val="‖"/>'), multi_delimiter('<m:begChr/>'),
+               multi_delimiter('<m:begChr m:val="★"/>'), nary('<m:chr/>', '1', 'n')]
     bodies += [fraction(kind) for kind in ['bar', 'noBar', 'skw', 'lin']]
     bodies += [delimiter(a, b) for a, b in [('⟨', '⟩'), ('‖', '‖'), ('⌊', '⌋'), ('⌈', '⌉')]]
     bodies += [array('x+y=3', 'x-y=1'), delimiter('{', '', array('x+y=3', 'x-y=1')),

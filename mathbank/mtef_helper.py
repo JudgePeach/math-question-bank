@@ -596,6 +596,23 @@ def _slot(children: list[MtefNode], index: int) -> str:
     return _render_node(children[index])
 
 
+def _render_expanding_arrow(variation: int, children: list[MtefNode]) -> str:
+    """MTEF 5 tmARROW stores the label first, then the actual arrow CHAR."""
+    # The direction bits mean something else for double arrows and harpoons.
+    direction = {0x10: (0x2190, 'xleftarrow'), 0x20: (0x2192, 'xrightarrow')}.get(variation & 0x30)
+    label_side = variation & 0x0C
+    if (variation & ~0x3C or direction is None or label_side not in (0x04, 0x08)
+            or len(children) != 2 or children[1].kind != 'char'
+            or children[1].attrs.get('mtcode') != direction[0]
+            or children[1].attrs.get('embellishments') or children[1].attrs.get('function_start')):
+        raise MtefParseError("MathType 箭头方向、字形或标注位置无法确认")
+    label = _slot(children, 0)
+    command = '\\' + direction[1]
+    if label_side == 0x08:
+        return rf"{command}[{{{label}}}]{{}}"
+    return rf"{command}{{{label}}}"
+
+
 def _render_template(node: MtefNode) -> str:
     selector = node.attrs["selector"]
     variation = node.attrs["variation"]
@@ -610,14 +627,13 @@ def _render_template(node: MtefNode) -> str:
             7: (r"\lceil", r"\rceil"), 8: (r"\llbracket", r"\rrbracket"),
         }
         left, right = defaults[selector]
-        if len(children) > 1:
-            left = _slot(children, 1) or left
-        if len(children) > 2:
-            right = _slot(children, 2) or right
-        if not (variation & 0x01):
-            left = "."
-        if not (variation & 0x02):
-            right = "."
+        # A right-only fence can omit the left CHAR altogether.
+        has_left, has_right = variation & 0x01, variation & 0x02
+        right_index = 2 if has_left or len(children) > 2 else 1
+        left = (_slot(children, 1) or left) if has_left else '.'
+        right = (_slot(children, right_index) or right) if has_right else '.'
+        if re.fullmatch(r"\\[A-Za-z]+", left) and re.match(r"[A-Za-z]", content):
+            left += ' '
         return rf"\left{left}{content}\right{right}"
 
     if selector == 9:
@@ -631,7 +647,9 @@ def _render_template(node: MtefNode) -> str:
         root_index = _slot(children, 1)
         if not radicand:
             raise MtefParseError("根式缺少被开方数")
-        return rf"\sqrt[{root_index}]{{{radicand}}}" if variation == 1 and root_index else rf"\sqrt{{{radicand}}}"
+        if variation not in (0, 1) or bool(root_index) != (variation == 1):
+            raise MtefParseError("MathType 根式类型与根指数不一致")
+        return rf"\sqrt[{root_index}]{{{radicand}}}" if root_index else rf"\sqrt{{{radicand}}}"
 
     if selector == 11:
         numerator, denominator = _slot(children, 0), _slot(children, 1)
@@ -647,9 +665,7 @@ def _render_template(node: MtefNode) -> str:
         return rf"\{command}{{{value}}}" if variation & 0x01 else value
 
     if selector == 14:
-        main = _slot(children, 0)
-        arrow = _slot(children, 1)
-        return arrow or rf"\xrightarrow{{{main}}}"
+        return _render_expanding_arrow(variation, children)
 
     if 15 <= selector <= 22:
         main, upper, lower = _slot(children, 0), _slot(children, 1), _slot(children, 2)
@@ -671,15 +687,23 @@ def _render_template(node: MtefNode) -> str:
         main, lower, upper = _slot(children, 0), _slot(children, 1), _slot(children, 2)
         return main + (rf"_{{{lower}}}" if lower else "") + (rf"^{{{upper}}}" if upper else "")
 
-    if selector in (24, 25):
+    if selector == 25:
+        # A horizontal bracket has end strokes. A plain bar loses them.
+        raise MtefParseError("暂不支持 MathType 水平方括号，请核对原公式预览")
+
+    if selector == 24:
         main, annotation = _slot(children, 0), _slot(children, 1)
-        if selector == 24:
-            command = "overbrace" if variation & 0x01 else "underbrace"
-        else:
-            command = "overline" if variation & 0x01 else "underline"
+        if variation not in (0, 1) or len(children) > 3 or not main:
+            raise MtefParseError("MathType 水平大括号的位置或内容无法确认")
+        if len(children) == 3:
+            # The optional glyph cannot override the template's orientation.
+            expected = ("⏞", "︷") if variation else ("⏟", "︸")
+            if _slot(children, 2) not in expected:
+                raise MtefParseError("MathType 水平大括号的字形与位置不匹配")
+        command = "overbrace" if variation else "underbrace"
         rendered = rf"\{command}{{{main}}}"
         if annotation:
-            rendered += rf"^{{{annotation}}}" if variation & 0x01 else rf"_{{{annotation}}}"
+            rendered += rf"^{{{annotation}}}" if variation else rf"_{{{annotation}}}"
         return rendered
 
     if selector == 26:
@@ -701,11 +725,14 @@ def _render_template(node: MtefNode) -> str:
 
     if selector == 31:
         main = _slot(children, 0)
-        if variation & 0x04:
-            return rf"\underrightarrow{{{main}}}"
-        if variation & 0x01:
-            return rf"\overleftarrow{{{main}}}"
-        return rf"\vec{{{main}}}"
+        # tvVE_LEFT and tvVE_RIGHT are independent of tvVE_UNDER.
+        command = {
+            1: 'overleftarrow', 2: 'vec', 3: 'overleftrightarrow',
+            5: 'underleftarrow', 6: 'underrightarrow', 7: 'underleftrightarrow',
+        }.get(variation)
+        if not command or not main or len(children) != 1:
+            raise MtefParseError("MathType 向量方向、修饰或内容无法确认")
+        return rf"\{command}{{{main}}}"
 
     if selector in (32, 33, 34, 35):
         command = {32: "widetilde", 33: "widehat", 34: "wideparen", 35: "overline"}[selector]
