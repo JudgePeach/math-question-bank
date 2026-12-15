@@ -725,11 +725,13 @@ def _convert_omml_element_to_latex(elem, diagnostics: Optional[MutableMapping] =
         base_elem = elem.find('m:e', NS)
         base_str = _convert_omml_element_to_latex(base_elem, diagnostics).strip() if base_elem is not None else ""
         bar_pr = elem.find('m:barPr', NS)
-        position = "top"
-        if bar_pr is not None:
-            pos_elem = bar_pr.find('m:pos', NS)
-            if pos_elem is not None:
-                position = pos_elem.attrib.get('{http://schemas.openxmlformats.org/officeDocument/2006/math}val', "top")
+        _check_math_properties(bar_pr, {'pos'}, diagnostics, 'bar')
+        # Word writes its underbar with no m:pos: Office's default is "bot"
+        # (MS-OE376 on ECMA-376 Part 4, 7.1.2.84); the overbar says "top".
+        position = _math_property(bar_pr, 'pos', 'bot')
+        if position not in ('bot', 'top'):
+            _record_unsupported(diagnostics, f'barPosition:{position}:unsupported')
+            return base_str
         command = r"\underline" if position == "bot" else r"\overline"
         return f"{command}{{{base_str}}}"
 
@@ -756,20 +758,26 @@ def _convert_omml_element_to_latex(elem, diagnostics: Optional[MutableMapping] =
         base_elem = elem.find('m:e', NS)
         base_str = _convert_omml_element_to_latex(base_elem, diagnostics).strip() if base_elem is not None else ""
         group_pr = elem.find('m:groupChrPr', NS)
-        char_value = "⏞"
-        position = "top"
-        if group_pr is not None:
-            chr_elem = group_pr.find('m:chr', NS)
-            pos_elem = group_pr.find('m:pos', NS)
-            if chr_elem is not None:
-                char_value = chr_elem.attrib.get('{http://schemas.openxmlformats.org/officeDocument/2006/math}val', char_value)
-            if pos_elem is not None:
-                position = pos_elem.attrib.get('{http://schemas.openxmlformats.org/officeDocument/2006/math}val', position)
-        if char_value in ('⏟', '︸') or position == 'bot':
+        _check_math_properties(group_pr, {'chr', 'pos', 'vertJc'}, diagnostics, 'groupChr')
+        # Vertical justification controls the baseline, not the side of the mark.
+        if _math_property(group_pr, 'vertJc', 'bot') not in ('bot', 'top'):
+            _record_unsupported(diagnostics, 'groupChrProperty:vertJc:unsupported')
+        # ISO/IEC 29500 §22.1.2.20: omitted chr defaults to U+23DF, but
+        # <m:chr/> explicitly suppresses the mark. Position is independent.
+        chr_elem = group_pr.find('m:chr', NS) if group_pr is not None else None
+        char_value = '⏟' if chr_elem is None else _math_property(group_pr, 'chr', '')
+        position = _math_property(group_pr, 'pos', 'bot')
+        if position not in ('bot', 'top'):
+            _record_unsupported(diagnostics, f'groupChrPosition:{position}:unsupported')
+            return base_str
+        if not char_value:
+            return base_str
+        if char_value in ('⏟', '︸') and position == 'bot':
             return f"\\underbrace{{{base_str}}}"
-        if char_value in ('⏞', '︷'):
+        if char_value in ('⏞', '︷') and position == 'top':
             return f"\\overbrace{{{base_str}}}"
-        _record_unsupported(diagnostics, f"groupChr:{char_value}")
+        _record_unsupported(diagnostics, f'groupChr:{char_value}' if len(char_value) == 1
+                            else 'groupChr:invalidCharacter')
         return base_str
 
     if tag == 'phant':
