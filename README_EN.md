@@ -31,7 +31,7 @@ With just basic LaTeX math formula syntax, MathBank empowers frontline math teac
 - 📄 **Multi-Format Exam Parsing**: Drag and drop **Word (.docx)**, **PDF (.pdf)**, **LaTeX (.tex)**, or **Markdown (.md)** files to split questions:
   * **Three PDF Strategies**: The default **Smart Text & Image Extraction (智能图文提取（推荐）)** extracts text, formulas, and figures and checks figure ownership. **Text First (文字优先)** prioritizes native text and formulas with OCR when needed, while **Full-Page Recognition (全页识图)** recognizes pages via VLM; the latter two require manual figure insertion.
   * **PDF workflow test branch**: If paper splitting encounters a retryable failure after OCR, choose **重试拆题** (Retry splitting) to continue the same task. You can edit question cards while the app checks source pages, then import the cards after review.
-  * **Dependency-Free Word Import**: Structurally converts Office OMML and parses MathType structures from OLE `Equation Native` streams without requiring Office or MathType, keeping preview images for formulas that need manual review.
+  * **Dependency-Free Word Import**: Converts Office OMML and parses MathType formulas from OLE `Equation Native` streams without requiring Office or MathType. Check the extraction notes and compare uncertain formulas with the original document. If no preview image is available, only the recognized parts may appear in the question.
   * **Review Notice**: Markdown support remains experimental; automatic extraction and model review can add waiting time, so always check stems, formulas, figures, and answers against the original before importing.
 
 ---

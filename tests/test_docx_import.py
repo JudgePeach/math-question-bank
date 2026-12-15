@@ -225,7 +225,8 @@ def test_omml_to_latex_conversions():
     # 省略 m:pos 是 Word 的下划线（Office 默认 bot）。
     bar_xml = """<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:bar></m:oMath>"""
     assert omml_to_latex(bar_xml) == "\\overline{x}"
-    for bar_pr in ("", "<m:barPr/>", '<m:barPr><m:pos m:val="bot"/></m:barPr>'):
+    for bar_pr in ("", "<m:barPr/>", "<m:barPr><m:pos/></m:barPr>",
+                   '<m:barPr><m:pos m:val="bot"/></m:barPr>'):
         underbar_xml = f"""<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:bar>{bar_pr}<m:e><m:r><m:t>x</m:t></m:r></m:e></m:bar></m:oMath>"""
         assert omml_to_latex(underbar_xml) == "\\underline{x}"
     limit_xml = """<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:limLow><m:e><m:r><m:t>lim</m:t></m:r></m:e><m:lim><m:r><m:t>x→0</m:t></m:r></m:lim></m:limLow></m:oMath>"""

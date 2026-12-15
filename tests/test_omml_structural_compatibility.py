@@ -108,18 +108,58 @@ def test_unknown_delimiters_remain_pending_only_in_diagnostics(begin, end):
     assert any(token.startswith('delimiter:') for token in diagnostics['unsupported_omml_tags'])
 
 
+def group_character(props):
+    properties = '' if props is None else '<m:groupChrPr>' + props + '</m:groupChrPr>'
+    return '<m:groupChr>' + properties + '<m:e>' + run('a+b') + '</m:e></m:groupChr>'
+
 
 @pytest.mark.parametrize('props,expected', [
     (None, r'\underbrace{a+b}'),
     ('', r'\underbrace{a+b}'),
+    ('<m:pos/>', r'\underbrace{a+b}'),
     ('<m:pos m:val="bot"/>', r'\underbrace{a+b}'),
+    ('<m:chr m:val="⏟"/>', r'\underbrace{a+b}'),
+    ('<m:chr m:val="︸"/><m:pos m:val="bot"/>', r'\underbrace{a+b}'),
+    ('<m:chr m:val="︷"/><m:pos m:val="top"/>', r'\overbrace{a+b}'),
     ('<m:chr m:val="⏞"/><m:pos m:val="top"/>', r'\overbrace{a+b}'),
+    ('<m:chr m:val="⏞"/><m:pos m:val="top"/><m:vertJc m:val="bot"/>', r'\overbrace{a+b}'),
+    ('<m:chr/>', 'a+b'),
+    ('<m:chr m:val=""/><m:pos m:val="top"/>', 'a+b'),
 ])
-def test_group_character_uses_the_ecma_default_bottom_brace(props, expected):
-    # ECMA-376 groupChrPr: omitted, the chr is U+23DF (bottom brace) at bot.
-    properties = '' if props is None else '<m:groupChrPr>' + props + '</m:groupChrPr>'
-    latex, _ = convert('<m:groupChr>' + properties + '<m:e>' + run('a+b') + '</m:e></m:groupChr>')
+def test_group_character_distinguishes_omitted_empty_and_explicit_marks(props, expected):
+    latex, diagnostics = convert(group_character(props))
     assert latex == expected
+    assert not diagnostics.get('unsupported_omml_tags')
+
+
+@pytest.mark.parametrize('char', ['←', '→', '↔', '⏜'])
+@pytest.mark.parametrize('position', ['', '<m:pos/>', '<m:pos m:val="bot"/>', '<m:pos m:val="top"/>'])
+def test_group_character_position_never_turns_other_marks_into_braces(char, position):
+    latex, diagnostics = convert(group_character(f'<m:chr m:val="{char}"/>' + position))
+    assert latex == 'a+b'
+    assert f'groupChr:{char}' in diagnostics['unsupported_omml_tags']
+
+
+@pytest.mark.parametrize('props', [
+    '<m:pos m:val="top"/>',
+    '<m:chr m:val="⏟"/><m:pos m:val="top"/>',
+    '<m:chr m:val="⏞"/>',
+    '<m:chr m:val="⏞"/><m:pos m:val="bot"/>',
+    '<m:chr m:val="futurePr"/>',
+    '<m:pos m:val="future"/>',
+])
+def test_unrepresentable_group_character_placement_keeps_review(props):
+    latex, diagnostics = convert(group_character(props))
+    assert latex == 'a+b'
+    assert diagnostics['unsupported_omml_tags']
+
+
+def test_unrecognized_bar_position_does_not_invent_an_overline():
+    latex, diagnostics = convert('<m:bar><m:barPr><m:pos m:val="future"/></m:barPr>'
+                                 '<m:e>' + run('x') + '</m:e></m:bar>')
+    assert latex == 'x'
+    assert diagnostics['unsupported_omml_tags']
+
 
 def test_array_has_no_brace_unless_the_source_has_an_outer_delimiter():
     bare, diagnostics = convert(array('x+y=3', 'x-y=1'))
@@ -184,6 +224,8 @@ def test_unproved_alphabet_or_text_properties_remain_pending(props):
 
 
 @pytest.mark.parametrize('body', [accent('→', '<m:futurePr/>'), fraction('bar', '<m:futurePr/>'),
+                                group_character('<m:futurePr/>'),
+                                group_character('<m:vertJc m:val="future"/>'),
                                 delimiter('(', ')', props='<m:futurePr/>')])
 def test_new_properties_do_not_bypass_the_review_boundary(body):
     _, diagnostics = convert(body)
@@ -204,6 +246,8 @@ def docx(body):
 
 
 @pytest.mark.parametrize('body', [accent('★'), fraction('future'), delimiter('★', ')'),
+                                 group_character('<m:chr m:val="←"/>'),
+                                 group_character('<m:pos m:val="top"/>'),
                                  phantom('<m:show m:val="future"/>'), style('future', 'p')])
 def test_unknown_semantics_are_recorded_at_the_real_docx_block_and_cannot_certify(tmp_path, body, monkeypatch):
     monkeypatch.setattr('requests.sessions.Session.request', lambda *_a, **_k: pytest.fail('No provider requests'))
