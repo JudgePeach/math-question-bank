@@ -55,6 +55,8 @@
         });
         const title = document.getElementById('currentWorkspaceName');
         if (title) title.textContent = workspaceName;
+        const location = document.getElementById('appLocationName');
+        if (location) location.textContent = workspaceName;
 
         for (const id of workspaceIds) {
             document.getElementById(`ws-check-${id}`)?.classList.toggle('hidden', id !== workspaceId);

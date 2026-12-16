@@ -147,6 +147,183 @@ def browser(tmp_path_factory):
                     server.wait(timeout=5)
 
 
+def test_vermilion_default_and_saved_colors_survive_reload(browser):
+    browser.command("set", "viewport", "1440", "900")
+    browser.evaluate("localStorage.removeItem('theme-color'); localStorage.removeItem('dark-mode'); true")
+    browser.command("reload")
+    browser.command("wait", "--fn", "document.body.classList.contains('theme-crimson')")
+    assert browser.evaluate("""(() => {
+        const chosen = themeDropdownMenu.querySelectorAll('button[aria-pressed=true]');
+        return currentThemeName.textContent === '朱砂红' && chosen.length === 1 &&
+            chosen[0].contains(document.getElementById('check-crimson')) &&
+            themeDropdownMenu.querySelectorAll('button[aria-pressed]').length === 6 &&
+            getComputedStyle(currentThemeDot).backgroundColor === 'rgb(172, 59, 48)' &&
+            getComputedStyle(dashboardWorkspaceSection).backgroundColor === 'rgb(238, 236, 231)' &&
+            dashboardQuestionTotalMeta.getClientRects().length > 0 && !dashboardOpenBank.getClientRects().length;
+    })()""")
+    browser.command("click", "#themeDropdownBtn")
+    browser.command("click", "#themeDropdownMenu button[onclick*='ocean']")
+    assert browser.evaluate("themeDropdownMenu.hidden && document.activeElement === themeDropdownBtn")
+    assert browser.evaluate("document.querySelector('meta[name=theme-color]').content") == "#f5f7fb"
+    browser.evaluate("toggleDarkMode(); true")
+    browser.command("reload")
+    browser.command("wait", "--fn", "document.body.matches('.theme-ocean.dark')")
+    assert browser.evaluate("currentThemeName.textContent === '深海蓝'")
+    assert browser.evaluate("!dashboardWeekBars.getClientRects().length && !dashboardOpenBank.getClientRects().length")
+    browser.evaluate("toggleDarkMode(); changeTheme('crimson'); true")
+    assert browser.evaluate("document.querySelector('meta[name=theme-color]').content") == "#eeece7"
+
+
+@pytest.mark.parametrize("theme", ["ocean", "obsidian", "violet", "emerald", "amber"])
+def test_classic_home_restores_navy_header_stats_and_paper_columns(browser, theme):
+    browser.command("set", "viewport", "1440", "900")
+    browser.command("click", "#appNavDashboard")
+    browser.command("click", "#themeDropdownBtn")
+    browser.command("click", f"#themeDropdownMenu button[onclick*='{theme}']")
+    browser.command("reload")
+    browser.command("wait", "--fn", f"""document.body.matches('.theme-{theme}[data-workspace="dashboard"]')
+        && document.querySelectorAll('.dashboard-week-day').length === 7""")
+    try:
+        for width in (1440, 375):
+            browser.command("set", "viewport", str(width), "900")
+            browser.settle()
+            layout = browser.evaluate("""(() => {
+                const el = name => document.querySelector('.dashboard-' + name);
+                const rect = name => el(name).getBoundingClientRect();
+                const header = rect('header'), stats = rect('stat-grid');
+                const tasks = rect('task-panel'), tools = rect('quick-panel'), activity = rect('activity-panel');
+                return {
+                    icon: getComputedStyle(el('quick-actions').querySelector('i')).color,
+                    accent: 'rgb(' + getComputedStyle(document.body).getPropertyValue('--brand-500-rgb').trim() + ')',
+                    navy: getComputedStyle(el('header')).backgroundColor,
+                    white: getComputedStyle(el('stat-grid')).backgroundColor,
+                    joined: Math.abs(header.bottom - stats.top) < 1 && header.width === stats.width,
+                    columns: getComputedStyle(el('stat-grid')).gridTemplateColumns.split(' ').length,
+                    stacked: tools.top >= tasks.bottom,
+                    alongside: tasks.right <= tools.left && tools.top === tasks.top,
+                    activityBelow: activity.top >= tools.bottom && activity.left === tools.left,
+                    fits: el('shell').scrollWidth <= el('shell').clientWidth
+                };
+            })()""")
+            assert layout["icon"] == layout["accent"], theme
+            assert layout["navy"] == "rgb(20, 36, 57)" and layout["white"] == "rgb(255, 255, 255)"
+            assert layout["joined"] and layout["activityBelow"] and layout["fits"], layout
+            assert layout["columns"] == (4 if width == 1440 else 2)
+            assert layout["alongside" if width == 1440 else "stacked"], layout
+        browser.command("click", "#dashboardOpenBank")
+        browser.command("wait", "--fn", "document.body.dataset.workspace === 'bank'")
+        assert browser.evaluate("getComputedStyle(bankWorkspaceSection).backgroundColor") == "rgb(245, 247, 251)"
+        assert browser.evaluate("appLocationName.textContent === '题库管理'")
+    finally:
+        browser.command("set", "viewport", "1440", "900")
+        browser.evaluate("changeTheme('crimson'); selectWorkspace('dashboard', '工作台'); true")
+
+
+@pytest.mark.parametrize("width", [1440, 375])
+def test_classic_navigation_and_surfaces_follow_the_theme_across_workspaces(browser, width):
+    browser.command("set", "viewport", str(width), "900")
+    browser.evaluate("changeTheme('ocean', false); true")
+    surfaces = {
+        "Dashboard": (".dashboard-stat-grid", "rgb(255, 255, 255)"),
+        "Bank": ("#sidebarSection", "rgb(255, 255, 255)"),
+        "Import": ("#importWorkspaceContent", "rgb(245, 247, 251)"),
+        "Paper": ("#paperWorkspaceSection", "rgb(245, 247, 251)"),
+        "Records": ("#savedPapersListContainer", "rgb(248, 249, 252)"),
+        "Qa": (".qa-search-box", "rgb(255, 255, 255)"),
+    }
+    try:
+        if browser.evaluate("window.__qaEnabled === false"):
+            surfaces.pop("Qa")
+        for name, (selector, color) in surfaces.items():
+            browser.command("click", "#appNav" + name)
+            browser.command("mouse", "move", "0", "0")
+            browser.command("wait", "--fn", f"document.body.dataset.workspace === '{name.lower()}'")
+            state = browser.evaluate("""(async () => {
+                const current = document.querySelector('.app-nav-item[aria-current="page"]');
+                await Promise.all(current.getAnimations().map(a => a.finished));
+                const bg = el => getComputedStyle(el).backgroundColor;
+                return {
+                    sidebar: bg(appNavigation), header: bg(document.querySelector('.app-topbar')),
+                    selected: bg(current), panel: bg(document.querySelector(%s))
+                };
+            })()""" % json.dumps(selector))
+            for surface in ("sidebar", "header"):
+                assert state[surface].startswith(("rgb(255, 255, 255)", "rgba(255, 255, 255,")), (name, state)
+            assert state["selected"] == "rgba(224, 242, 254, 0.78)", (name, state)
+            assert state["panel"] == color, (name, state)
+            if name == "Import":
+                assert browser.evaluate("""getComputedStyle(document.querySelector(
+                    '.import-workspace-steps li[aria-current="step"] > span')).backgroundColor""") == "rgb(14, 165, 233)"
+        if "Qa" in surfaces:
+            assert browser.evaluate("""getComputedStyle(document.querySelector(
+                '.qa-categories button[aria-pressed="true"]')).backgroundColor""") == "rgba(14, 165, 233, 0.12)"
+    finally:
+        browser.command("set", "viewport", "1440", "900")
+        browser.command("click", "#appNavDashboard")
+
+
+def test_bank_card_colors_follow_the_light_theme(browser):
+    browser.command("set", "viewport", "1440", "900")
+    ids = browser.evaluate("""(async () => {
+        const ids = [];
+        for (const content of ['计算 $1+4$。', '计算 $2+5$。']) {
+            const body = new FormData();
+            body.set('content', content);
+            body.set('question_type', 'detailed_answer');
+            body.set('difficulty', 'normal');
+            const r = await fetch('/api/questions', {method:'POST', body});
+            if (!r.ok) throw Error(await r.text());
+            ids.push((await r.json()).question.id);
+        }
+        selectWorkspace('bank', '题库管理');
+        loadQuestions();
+        return ids;
+    })()""")
+    selected, other = [f'#questionsList [data-id="{qid}"]' for qid in ids]
+    browser.command("wait", selected)
+    browser.command("click", selected)
+    browser.command("mouse", "move", "0", "0")
+    browser.command("wait", selected + ".active")
+    try:
+        for theme in ("ocean", "violet", "emerald", "amber", "obsidian", "crimson"):
+            state = browser.evaluate("""(async () => {
+                changeTheme(%s, false);
+                const active = document.querySelector(%s);
+                const idle = document.querySelector(%s);
+                await Promise.all([active, idle].flatMap(el => el.getAnimations().map(a => a.finished)));
+                const color = (step, alpha) =>
+                    'rgba(' + getComputedStyle(active).getPropertyValue('--brand-' + step + '-rgb').trim() + ', ' + alpha + ')';
+                return {
+                    canvas: getComputedStyle(bankWorkspaceSection).backgroundColor,
+                    home: getComputedStyle(dashboardWorkspaceSection).backgroundColor,
+                    paper: getComputedStyle(paperWorkspaceSection).backgroundColor,
+                    nav: getComputedStyle(appNavigation).backgroundColor,
+                    detail: getComputedStyle(previewSection).backgroundColor,
+                    idle: getComputedStyle(idle).backgroundColor,
+                    active: getComputedStyle(active).backgroundColor,
+                    border: getComputedStyle(active).borderTopColor,
+                    tint: color(50, 0.94), edge: color(500, 0.3)
+                };
+            })()""" % (json.dumps(theme), json.dumps(selected), json.dumps(other)))
+            assert state["home"] == ("rgb(238, 236, 231)" if theme == "crimson" else "rgb(244, 246, 248)"), theme
+            if theme == "crimson":
+                assert state["paper"] == "rgb(238, 236, 231)"
+                assert state["nav"] == "rgb(247, 246, 242)"
+                assert state["canvas"] == "rgb(238, 236, 231)"
+                assert state["idle"] == "rgb(251, 250, 247)"
+                assert state["active"] == "rgb(245, 243, 237)"
+            else:
+                assert state["paper"] == "rgb(245, 247, 251)", theme
+                assert state["nav"] == "rgb(255, 255, 255)", theme
+                assert state["canvas"] == "rgb(245, 247, 251)", theme
+                assert state["detail"] == "rgb(255, 255, 255)", theme
+                assert state["idle"] == "rgba(255, 255, 255, 0.9)", theme
+                assert state["active"] == state["tint"], theme
+                assert state["border"] == state["edge"], theme
+    finally:
+        browser.evaluate("changeTheme('ocean', false); true")
+
+
 def test_association_switching_and_real_unsaved_changes(browser, tmp_path):
     browser.command("set", "viewport", "1600", "1100")
     ids = browser.evaluate(r"""
@@ -372,6 +549,9 @@ def test_new_question_pastes_screenshot_into_answer_on_default_ai_tab(browser):
     assert saved["content"] == stem
     (path,) = saved["image_paths"]
     assert saved["answer_markdown"].splitlines() == ["解：", "", f"![图片解答]({path})", "", "结果为 2。"]
+    # Saving leaves the editor open and the shared browser's navigation inert.
+    browser.command("click", "#editorSection .question-editor-close")
+    browser.command("wait", "--fn", "editorSection.classList.contains('hidden') && !appNavigation.inert")
 
 
 @pytest.mark.parametrize("width", [375, 1440])
@@ -418,6 +598,7 @@ def test_theme_disclosure_skips_hidden_choices_and_returns_focus(browser):
 def test_paper_keyboard_reorder_keeps_focus_and_mobile_tabs_follow_arrows(browser):
     browser.command("set", "viewport", "1440", "900")
     browser.command("click", "#appNavPaper")
+    browser.settle()  # Reinstall the in-page fixture after earlier reloads.
     browser.evaluate("MathBankBrowserChecks.seed(3, 0, true); true")
     browser.settle()
     button = '.paper-q-item[data-qid="1"] [data-paper-move="down"]'

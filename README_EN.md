@@ -16,6 +16,8 @@ The screenshots show a demo library running the current GitHub source. A fresh w
 
 ![MathBank Question Bank and Solution Preview (Vermilion Theme)](docs/images/screenshot2.png)
 
+When running this branch in light mode, use the color menu at the top right of the desktop window. Deep Sea Blue, Obsidian, Violet, Emerald and Amber show a navy dashboard banner with the last seven days of additions and a shortcut to the question bank. The top bar and sidebar stay white across workspaces, with the active item highlighted in your chosen color. Vermilion and dark mode keep their existing layout.
+
 ---
 
 ## ✨ Key Highlights

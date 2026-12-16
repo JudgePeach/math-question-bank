@@ -3327,49 +3327,37 @@
         }
 
         // Global Theme Color and Dark Mode Management
-        window.changeTheme = function(themeName, save = true) {
-            const themes = ['theme-obsidian', 'theme-violet', 'theme-emerald', 'theme-ocean', 'theme-amber', 'theme-crimson'];
-            
-            // Remove all themes from document root and body
-            themes.forEach(t => {
-                document.documentElement.classList.remove(t);
-                document.body.classList.remove(t);
-            });
-            
-            // Apply selected theme
-            const newThemeClass = `theme-${themeName}`;
-            document.documentElement.classList.add(newThemeClass);
-            document.body.classList.add(newThemeClass);
+        const browserThemeColor = document.querySelector('meta[name="theme-color"]');
+        const defaultBrowserColor = browserThemeColor?.content;
+        function syncBrowserThemeColor() {
+            if (!browserThemeColor) return;
+            const root = document.documentElement;
+            browserThemeColor.content = root.classList.contains('dark')
+                ? defaultBrowserColor
+                : getComputedStyle(root).getPropertyValue('--workspace-canvas').trim() || defaultBrowserColor;
+        }
 
-            // Update dropdown UI (Dot, Text, Checkmarks)
-            const dot = document.getElementById('currentThemeDot');
-            const nameSpan = document.getElementById('currentThemeName');
-            if (dot && nameSpan) {
-                const colorMap = {
-                    'obsidian': '#0f172a',
-                    'violet': '#8b5cf6',
-                    'ocean': '#0ea5e9',
-                    'emerald': '#10b981',
-                    'amber': '#f59e0b',
-                    'crimson': '#ac3b30'
-                };
-                dot.style.backgroundColor = colorMap[themeName] || '#0f172a';
-                nameSpan.textContent = getThemeChineseName(themeName);
-            }
-            
-            // Update check marks
-            const themesOnly = ['obsidian', 'violet', 'ocean', 'emerald', 'amber', 'crimson'];
-            themesOnly.forEach(t => {
-                const check = document.getElementById(`check-${t}`);
-                check?.classList.toggle('hidden', t !== themeName);
-                check?.closest('button')?.setAttribute('aria-pressed', String(t === themeName));
-            });
-            
-            if (save) {
-                localStorage.setItem('theme-color', themeName);
-                if (typeof showToast === 'function') {
-                    showToast(`已切换至 ${getThemeChineseName(themeName)} 配色`);
+        window.changeTheme = function(themeName, save = true) {
+            const catalog = window.MathBankThemes;
+            const chosen = Object.prototype.hasOwnProperty.call(catalog, themeName) ? themeName : 'crimson';
+            for (const key of Object.keys(catalog)) {
+                const active = key === chosen;
+                document.documentElement.classList.toggle('theme-' + key, active);
+                document.body.classList.toggle('theme-' + key, active);
+                const check = document.getElementById('check-' + key);
+                if (check) {
+                    check.classList.toggle('hidden', !active);
+                    const option = check.closest('button');
+                    option.setAttribute('aria-pressed', String(active));
                 }
+            }
+            const [label, color] = catalog[chosen];
+            document.getElementById('currentThemeDot').style.backgroundColor = color;
+            document.getElementById('currentThemeName').textContent = label;
+            syncBrowserThemeColor();
+            if (save) {
+                try { localStorage.setItem('theme-color', chosen); } catch {}
+                window.showToast?.(`已切换至 ${label} 配色`);
             }
         };
 
@@ -3380,54 +3368,37 @@
         window.toggleDarkMode = function() {
             const isDark = document.documentElement.classList.toggle('dark');
             document.body.classList.toggle('dark', isDark);
-            
-            localStorage.setItem('dark-mode', isDark);
+            syncBrowserThemeColor();
+
+            try { localStorage.setItem('dark-mode', isDark); } catch {}
             updateDarkModeIcon(isDark);
-            
+
             if (typeof showToast === 'function') {
                 showToast(isDark ? '已开启优雅夜间模式 🌙' : '已返回亮色模式 ☀️');
             }
         };
 
-        function getThemeChineseName(themeName) {
-            const names = {
-                'obsidian': '曜石黑',
-                'violet': '罗兰紫',
-                'emerald': '翡翠绿',
-                'ocean': '深海蓝',
-                'amber': '琥珀橙',
-                'crimson': '朱砂红'
-            };
-            return names[themeName] || themeName;
-        }
-
         function updateDarkModeIcon(isDark) {
             const btn = document.getElementById('darkModeBtn');
             if (btn) {
-                btn.innerHTML = isDark 
-                    ? '<i class="fa-solid fa-sun text-xs text-amber-500"></i>' 
+                btn.innerHTML = isDark
+                    ? '<i class="fa-solid fa-sun text-xs text-amber-500"></i>'
                     : '<i class="fa-solid fa-moon text-xs"></i>';
                 btn.title = isDark ? '切换亮色模式' : '切换夜间模式';
             }
         }
 
         function initTheme() {
-            const savedTheme = localStorage.getItem('theme-color') || 'crimson';
-            const savedDarkMode = localStorage.getItem('dark-mode') === 'true';
-            
-            // Apply saved theme color without triggering toast
+            let savedTheme = 'crimson';
+            try { savedTheme = localStorage.getItem('theme-color') || savedTheme; } catch {}
+            let savedDarkMode = false;
+            try { savedDarkMode = localStorage.getItem('dark-mode') === 'true'; } catch {}
+
+
+            document.documentElement.classList.toggle('dark', savedDarkMode);
+            document.body.classList.toggle('dark', savedDarkMode);
+            updateDarkModeIcon(savedDarkMode);
             window.changeTheme(savedTheme, false);
-            
-            // Apply saved dark mode status
-            if (savedDarkMode) {
-                document.documentElement.classList.add('dark');
-                document.body.classList.add('dark');
-                updateDarkModeIcon(true);
-            } else {
-                document.documentElement.classList.remove('dark');
-                document.body.classList.remove('dark');
-                updateDarkModeIcon(false);
-            }
         }
 
         document.addEventListener('DOMContentLoaded', () => {

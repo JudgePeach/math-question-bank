@@ -4,6 +4,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>判桃MATH</title>
+    <meta name="theme-color" content="#eeece7">
+    <script>
+        window.MathBankThemes = Object.freeze({
+            obsidian: ['曜石黑', '#0f172a'], violet: ['罗兰紫', '#8b5cf6'],
+            ocean: ['深海蓝', '#0ea5e9'],
+            emerald: ['翡翠绿', '#10b981'], amber: ['琥珀橙', '#f59e0b'], crimson: ['朱砂红', '#ac3b30']
+        });
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="icon" type="image/png" sizes="256x256" href="/static/favicon.png">
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
@@ -16,9 +24,12 @@
     <script>
         // Prevent theme and workspace flash
         (function() {
-            const savedTheme = localStorage.getItem('theme-color') || 'crimson';
-            const savedDarkMode = localStorage.getItem('dark-mode') === 'true';
-            document.documentElement.classList.add(`theme-${savedTheme}`);
+            let savedTheme = 'crimson', savedDarkMode = false;
+            try {
+                savedTheme = localStorage.getItem('theme-color') || savedTheme;
+                savedDarkMode = localStorage.getItem('dark-mode') === 'true';
+            } catch {}
+            document.documentElement.classList.add('theme-' + (Object.prototype.hasOwnProperty.call(window.MathBankThemes, savedTheme) ? savedTheme : 'crimson'));
             if (savedDarkMode) {
                 document.documentElement.classList.add('dark');
             }
@@ -139,7 +150,7 @@
     <div id="appContentShell" class="app-content-shell">
 
     <!-- Header / Navbar - Apple Glass Style -->
-    <header class="glass-panel sticky top-0 z-40 w-full h-12 flex items-center justify-between px-6">
+    <header class="glass-panel app-topbar sticky top-0 z-40 w-full h-12 flex items-center justify-between px-6">
         <div class="flex items-center space-x-3">
             <!-- 1. Absolute Top-Left Anchor: Logo & Title -->
             <div id="appLogoMark" class="h-10 w-10 rounded-xl overflow-hidden shadow-sm shrink-0 flex items-center justify-center">
@@ -176,6 +187,7 @@
                     <!-- QA_END -->
                 </div>
             </div>
+            <div class="app-location" aria-label="当前位置"><span>MathBank</span><i aria-hidden="true">/</i><strong id="appLocationName">工作台</strong></div>
 
         </div>
 
@@ -273,8 +285,13 @@
                         <div>
                             <h1 id="dashboardTitle">积累好题，轻松备课</h1>
                             <p>管理题目、编排试卷，让日常教学准备更有条理。</p>
+                            <button type="button" id="dashboardOpenBank" class="dashboard-open-bank" onclick="openBankLibrary()">进入题库管理 <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
                         </div>
                     </div>
+                    <section class="dashboard-week" aria-labelledby="dashboardWeekTitle">
+                        <div class="dashboard-week-heading"><h2 id="dashboardWeekTitle">近七日入库</h2><span id="dashboardWeekRange"></span></div>
+                        <div id="dashboardWeekBars" class="dashboard-week-bars" aria-label="每日入库题量"><span class="dashboard-week-loading">正在读取入库记录…</span></div>
+                    </section>
                 </header>
 
                 <section class="dashboard-stat-grid" aria-label="题库概览">

@@ -87,6 +87,14 @@ function setupBankSearchControls() {
     }
 }
 
+function openBankLibrary() {
+    checkAndSwitch(() => {
+        selectWorkspace('bank', '题库管理');
+        if (activeSidebarTab !== 'bank') switchSidebarTab('bank');
+        document.querySelector('.bank-filter-toggle')?.focus({preventScroll:true});
+    });
+}
+
 function switchSidebarTab(tab) {
     activeSidebarTab = tab;
 

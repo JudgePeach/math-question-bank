@@ -6199,9 +6199,19 @@ button[aria-disabled="true"]:hover,
     .mb-kp-tools .glass-input { flex-basis: 100%; }
 }
 
-/* Type Specimen · shared work surfaces and interactive controls.
-   Historical glass-* class names are also used by generated markup. */
+/* Classic light themes use the original surfaces and controls above.
+   Focus and keyboard behavior are shared by every palette. */
 :root, body {
+    --review-ink: #ac3b30;
+    --action-ink: rgb(var(--brand-700-rgb));
+    --action-fill: rgb(var(--brand-700-rgb));
+    --action-on-fill: white;
+    --surface-hover: #f1f5f9;
+    --control-edge: #cbd5e1;
+    --control-radius: 12px;
+}
+:root:where(.theme-crimson, .dark),
+:where(.theme-crimson, .dark) body {
     --workspace-canvas: #eeece7;
     --workspace-surface: #fbfaf7;
     --workspace-surface-muted: #f5f3ed;
@@ -6215,10 +6225,6 @@ button[aria-disabled="true"]:hover,
     --text-primary: #20201e;
     --text-secondary: #55534d;
     --text-tertiary: #65615a;
-    --review-ink: #ac3b30;
-    --action-ink: rgb(var(--brand-700-rgb));
-    --action-fill: rgb(var(--brand-700-rgb));
-    --action-on-fill: white;
     --apple-bg: var(--workspace-canvas);
     --apple-bg-elevated: var(--workspace-surface);
     --apple-glass-bg: var(--workspace-surface);
@@ -6261,105 +6267,115 @@ html.dark, html.dark body {
 .theme-amber { --night-accent: #efc48e; }
 
 body { background: var(--workspace-canvas); color: var(--text-primary); }
-::selection { background: #edd0c4; color: #28211e; }
+:where(.theme-crimson, .dark) ::selection { background: #edd0c4; color: #28211e; }
 .dark ::selection { background: #6b413b; color: #fff5f1; }
 input, textarea { caret-color: var(--action-ink); }
 body :is(button, a, input, select, textarea, summary, [tabindex="0"]):focus-visible {
     outline: 2px solid var(--action-ink);
     outline-offset: 2px;
 }
-.app-navigation, .dark .app-navigation, #appContentShell > header.glass-panel {
+:where(.theme-crimson, .dark) .app-navigation,
+.dark .app-navigation,
+:where(.theme-crimson, .dark) #appContentShell > header.glass-panel {
     background: var(--rail-surface);
     border-color: var(--workspace-border);
     box-shadow: none !important;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
 }
-#appContentShell > header.glass-panel { border-width: 0 0 1px; }
-.app-nav-logo { border-radius: 8px; box-shadow: none; }
-.app-nav-brand, .dark .app-nav-brand { border: 0; }
-.app-nav-brand-copy strong { font: 700 1.4rem/1.12 Inter, sans-serif; letter-spacing: -0.035em; }
-.app-nav-item, .app-nav-item > i { color: var(--text-secondary); }
-.app-nav-item { border-radius: var(--control-radius); }
-.app-nav-item:hover, .dark .app-nav-item:hover { background: var(--surface-hover); color: var(--text-primary); }
-.app-nav-danger:hover, .app-nav-danger:hover > i { color: var(--review-ink); }
-.app-nav-item[aria-current="page"], .dark .app-nav-item[aria-current="page"] {
+:where(.theme-crimson, .dark) #appContentShell > header.glass-panel { border-width: 0 0 1px; }
+:where(.theme-crimson, .dark) .app-nav-logo { border-radius: 8px; box-shadow: none; }
+:where(.theme-crimson, .dark) .app-nav-brand,
+.dark .app-nav-brand { border: 0; }
+:where(.theme-crimson, .dark) .app-nav-brand-copy strong { font: 700 1.4rem/1.12 Inter, sans-serif; letter-spacing: -0.035em; }
+:where(.theme-crimson, .dark) .app-nav-item,
+:where(.theme-crimson, .dark) .app-nav-item > i { color: var(--text-secondary); }
+:where(.theme-crimson, .dark) .app-nav-item { border-radius: var(--control-radius); }
+:where(.theme-crimson, .dark) .app-nav-item:hover,
+.dark .app-nav-item:hover { background: var(--surface-hover); color: var(--text-primary); }
+:where(.theme-crimson, .dark) .app-nav-danger:hover,
+:where(.theme-crimson, .dark) .app-nav-danger:hover > i { color: var(--review-ink); }
+:where(.theme-crimson, .dark) .app-nav-item[aria-current="page"],
+.dark .app-nav-item[aria-current="page"] {
     color: var(--workspace-surface);
     background: var(--text-primary);
     border-color: transparent;
     box-shadow: none;
 }
-.app-nav-item[aria-current="page"] > i, .app-nav-item[aria-current="page"] .app-nav-badge { color: inherit; }
-.app-nav-item[aria-current="page"] .app-nav-badge { background: transparent; }
+:where(.theme-crimson, .dark) .app-nav-item[aria-current="page"] > i,
+:where(.theme-crimson, .dark) .app-nav-item[aria-current="page"] .app-nav-badge { color: inherit; }
+:where(.theme-crimson, .dark) .app-nav-item[aria-current="page"] .app-nav-badge { background: transparent; }
 @media (min-width: 769px) {
-    .app-navigation { padding-top: 1.65rem; }
-    .app-nav-brand { margin-bottom: 1rem; }
-    .app-nav-item { font-size: 0.9rem; }
-    .app-nav-utility { font-size: 0.8125rem; }
+    :where(.theme-crimson, .dark) .app-navigation { padding-top: 1.65rem; }
+    :where(.theme-crimson, .dark) .app-nav-brand { margin-bottom: 1rem; }
+    :where(.theme-crimson, .dark) .app-nav-item { font-size: 0.9rem; }
+    :where(.theme-crimson, .dark) .app-nav-utility { font-size: 0.8125rem; }
 }
-#headerUtilityActions > .relative {
+:where(.theme-crimson, .dark) #headerUtilityActions > .relative {
     border-color: var(--workspace-border);
     border-radius: var(--control-radius);
     background: transparent;
 }
-#themeDropdownBtn { color: var(--text-primary); }
-#themeDropdownBtn:hover { background: var(--surface-hover); }
+:where(.theme-crimson, .dark) #themeDropdownBtn { color: var(--text-primary); }
+:where(.theme-crimson, .dark) #themeDropdownBtn:hover { background: var(--surface-hover); }
 #themeDropdownMenu { left: auto; right: 0; }
 
-body :is(.glass-panel, .glass-card, .glass-sidebar, .glass-modal, .glass-dropdown) {
+/* The bank keeps its flat controls. Other classic workspaces use the
+   original component styles, including brand-coloured tabs and steps. */
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.glass-panel, .glass-card, .glass-sidebar, .glass-modal, .glass-dropdown) {
     background: var(--workspace-surface) !important;
     border-color: var(--workspace-border) !important;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
 }
-body :is(.glass-panel, .glass-card, .glass-sidebar) { box-shadow: none !important; }
-body :is(.glass-modal, .glass-dropdown, .question-editor-modal-surface) {
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.glass-panel, .glass-card, .glass-sidebar) { box-shadow: none !important; }
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.glass-modal, .glass-dropdown, .question-editor-modal-surface) {
     box-shadow: 0 12px 38px rgba(25, 24, 20, 0.19);
     border-radius: var(--workspace-radius);
 }
-.glass-modal-overlay, .dark .glass-modal-overlay {
+:where(.theme-crimson, .dark) .glass-modal-overlay, .dark .glass-modal-overlay {
     background: rgba(24, 23, 20, 0.54);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
 }
-body :is(.glass-btn, .glass-btn-primary, .glass-btn-success, .glass-btn-danger,
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.glass-btn, .glass-btn-primary, .glass-btn-success, .glass-btn-danger,
     .records-primary-action, .records-secondary-action, .paper-panel-toggle) {
     border-radius: var(--control-radius);
     box-shadow: none !important;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
 }
-body .glass-btn, body .records-secondary-action, body .paper-panel-toggle {
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.glass-btn, .records-secondary-action, .paper-panel-toggle) {
     color: var(--text-primary);
     background: var(--workspace-surface);
     border: 1px solid var(--control-edge);
 }
-body .glass-btn:hover, body .records-secondary-action:hover, body .paper-panel-toggle:hover {
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.glass-btn, .records-secondary-action, .paper-panel-toggle):hover {
     background: var(--surface-hover);
     color: var(--text-primary);
 }
-body .glass-btn-primary, body .records-primary-action,
-body .glass-btn-primary:hover, body .records-primary-action:hover {
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.glass-btn-primary, .records-primary-action),
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.glass-btn-primary, .records-primary-action):hover {
     background: var(--action-fill) !important;
     border-color: var(--action-fill);
     color: var(--action-on-fill) !important;
 }
-body .glass-btn-primary:hover, body .records-primary-action:hover { filter: brightness(0.92); }
-body .glass-btn-primary i { color: inherit; }
-body .glass-btn-success { background: #25654e; color: white; }
-body .glass-btn-danger { background: #9d372e; color: white; }
-body :is(.glass-input, .glass-select), .dark :is(input.glass-input, select.glass-select, textarea.glass-input) {
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.glass-btn-primary, .records-primary-action):hover { filter: brightness(0.92); }
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) .glass-btn-primary i { color: inherit; }
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) .glass-btn-success { background: #25654e; color: white; }
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) .glass-btn-danger { background: #9d372e; color: white; }
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.glass-input, .glass-select), .dark :is(input.glass-input, select.glass-select, textarea.glass-input) {
     background: var(--workspace-surface) !important;
     border: 1px solid var(--control-edge) !important;
     border-radius: var(--control-radius);
     color: var(--text-primary) !important;
 }
 .dark select option { background: var(--workspace-surface) !important; color: var(--text-primary) !important; }
-body .glass-input::placeholder { color: var(--text-tertiary) !important; }
-body .glass-input:focus, body .glass-select:focus { border-color: var(--action-ink) !important; box-shadow: none; }
-body .glass-dropdown-item:hover, body .glass-dropdown-item:focus-visible { background: var(--surface-hover); color: var(--text-primary); }
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) .glass-input::placeholder { color: var(--text-tertiary) !important; }
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.glass-input, .glass-select):focus { border-color: var(--action-ink) !important; box-shadow: none; }
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) .glass-dropdown-item:is(:hover, :focus-visible) { background: var(--surface-hover); color: var(--text-primary); }
 
-body :is(.workspace-command-bar, .bank-list-toolbar, .bank-preview-toolbar,
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.workspace-command-bar, .bank-list-toolbar, .bank-preview-toolbar,
     .paper-panel-heading, .paper-preview-heading, .records-workspace-header,
     .records-list-heading, .import-workspace-header, .import-workspace-steps,
     .question-editor-modal-header, .question-editor-steps) {
@@ -6368,57 +6384,84 @@ body :is(.workspace-command-bar, .bank-list-toolbar, .bank-preview-toolbar,
     color: var(--text-primary);
     box-shadow: none;
 }
-body :is(.bank-library-panel, .bank-detail-panel, .paper-config-panel, .paper-question-panel,
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.bank-library-panel, .bank-detail-panel, .paper-config-panel, .paper-question-panel,
     .paper-preview-column, .records-list-panel, .records-overview-card, .saved-paper-card,
     .import-workspace-shell, .import-config-card, .import-result-placeholder,
     .question-editor-modal-surface, .question-editor-modal-body .bank-editor-panel, .qa-question),
-#importInputPane.import-source-pane, #importReviewPane.import-result-pane {
+:where(.theme-crimson, .dark) #importInputPane.import-source-pane,
+:where(.theme-crimson, .dark) #importReviewPane.import-result-pane {
     background: var(--workspace-surface);
     border-color: var(--workspace-border);
     box-shadow: none;
 }
-body :is(.records-list-container, .import-workspace-content, .qa-workspace, .bank-preview-content,
+:where(.theme-crimson, .dark) body .bank-preview-content,
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.records-list-container, .import-workspace-content, .qa-workspace,
     .bank-library-stream, .question-editor-modal-body, .paper-preview-body) {
     background: var(--workspace-canvas);
 }
-body :is(.saved-paper-card-heading h4, .records-workspace-heading h2, .records-list-heading h3,
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.saved-paper-card-heading h4, .records-workspace-heading h2, .records-list-heading h3,
     .records-overview-card strong, .import-workspace-heading h1, .paper-panel-heading strong,
     .bank-list-toolbar strong, .ui-state-title, .ui-state > strong) { color: var(--text-primary); }
-body :is(.ui-state-description, .ui-state > span:not(.ui-state-icon), .records-workspace-heading p,
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.ui-state-description, .ui-state > span:not(.ui-state-icon), .records-workspace-heading p,
     .records-list-heading p, .saved-paper-card-meta, .saved-paper-card-note,
     .records-overview-card small, .paper-panel-heading small) { color: var(--text-secondary); }
-body :is(.ui-state-empty, .ui-state-loading) .ui-state-icon,
-body :is(.records-overview-icon, .records-workspace-heading-icon, .import-workspace-heading-icon) {
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) :is(.ui-state-empty, .ui-state-loading) .ui-state-icon,
+:where(.theme-crimson, .dark) body :is(.records-overview-icon, .records-workspace-heading-icon, .import-workspace-heading-icon) {
     color: var(--action-ink);
     background: transparent;
     border: none;
     box-shadow: none;
 }
-body .records-overview-card strong { font-variant-numeric: tabular-nums; letter-spacing: -0.035em; }
-body .import-workspace-steps li, body .question-editor-step {
+:where(.theme-crimson, .dark) body .records-overview-card strong { font-variant-numeric: tabular-nums; letter-spacing: -0.035em; }
+:where(.theme-crimson, .dark) body .import-workspace-steps li,
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) .question-editor-step {
     color: var(--text-secondary);
     border: 1px solid var(--workspace-border);
     border-radius: var(--control-radius);
     background: var(--workspace-surface-muted);
     box-shadow: none;
 }
-body .import-workspace-steps li[aria-current="step"], body .question-editor-step.active {
+:where(.theme-crimson, .dark) body .import-workspace-steps li[aria-current="step"],
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) .question-editor-step.active {
     color: var(--text-primary);
     background: var(--workspace-surface);
     border: 1px solid var(--text-primary);
 }
-body .import-workspace-steps li[aria-current="step"] > span, body .question-editor-step.active > span,
-body .qa-categories button[aria-pressed="true"] {
+:where(.theme-crimson, .dark) body .import-workspace-steps li[aria-current="step"] > span,
+:is(:where(.theme-crimson, .dark) body, :where(#bankWorkspaceSection)) .question-editor-step.active > span,
+:where(.theme-crimson, .dark) body .qa-categories button[aria-pressed="true"] {
     color: var(--workspace-surface);
     background: var(--text-primary);
 }
-body .question-card.bank-question-card {
+
+
+html:not(.dark, .theme-crimson) #bankWorkspaceSection {
+    --workspace-surface: #fff;
+    --rail-surface: #fff;
+    --control-radius: 6px;
+    --workspace-radius: 12px;
+    --workspace-card-radius: 10px;
+    --apple-glass-bg: var(--workspace-surface);
+    --apple-glass-border: var(--workspace-border);
+}
+html:not(.dark, .theme-crimson) #bankWorkspaceSection .bank-detail-actions .glass-btn:not(:hover) {
+    color: #475569;
+}
+html:not(.dark, .theme-crimson) ::selection {
+    background: rgba(var(--brand-500-rgb), 0.2);
+    color: inherit;
+}
+
+/* The five classic themes keep the brand tint on the selected card. */
+:where(.theme-crimson, .dark) body .question-card.bank-question-card {
     background: var(--workspace-surface) !important;
     border: 1px solid var(--workspace-border) !important;
     box-shadow: none !important;
 }
-body .question-card.bank-question-card:hover { background: var(--surface-hover) !important; }
-body .question-card.bank-question-card.active {
+:where(.theme-crimson, .dark) body .question-card.bank-question-card:hover {
+    background: var(--surface-hover) !important;
+}
+:where(.theme-crimson, .dark) body .question-card.bank-question-card.active {
     background: var(--workspace-surface-muted) !important;
     border: 1px solid var(--action-ink) !important;
     box-shadow: inset 0 0 0 1px var(--action-ink) !important;
@@ -6426,23 +6469,24 @@ body .question-card.bank-question-card.active {
 
 
 /* The A4 sheet owns its print colours. These surfaces surround it. */
-#paperCanvasSection, #paperQuestionStream, #savedPapersListContainer,
-#questionListContainer.bank-question-list { background: var(--workspace-canvas); }
+:where(.theme-crimson, .dark) :is(#paperCanvasSection, #paperQuestionStream, #savedPapersListContainer),
+:where(.theme-crimson, .dark) #questionListContainer.bank-question-list { background: var(--workspace-canvas); }
 body .bank-preview-content .paper-card { background: var(--workspace-surface); }
-body .bank-sort-control, body .qa-search-box, body .qa-reset,
-body .qa-categories button:not([aria-pressed="true"]) {
+body .bank-sort-control,
+:where(.theme-crimson, .dark) body :is(.qa-search-box, .qa-reset),
+:where(.theme-crimson, .dark) body .qa-categories button:not([aria-pressed="true"]) {
     background: var(--workspace-surface);
     color: var(--text-secondary);
     border-color: var(--workspace-border);
 }
-body .glass-dropdown-item { color: var(--text-primary); }
+:where(.theme-crimson, .dark) body .glass-dropdown-item { color: var(--text-primary); }
 html.dark .glass-tab-item.active {
     color: var(--text-primary) !important;
     background: var(--surface-hover) !important;
     border-color: var(--control-edge) !important;
 }
 .dark .ui-state-title, .dark .ui-state > strong { color: var(--text-primary); }
-#appContentShell > header.glass-panel { background: var(--rail-surface) !important; }
+:where(.theme-crimson, .dark) #appContentShell > header.glass-panel { background: var(--rail-surface) !important; }
 .dark body { background-image: none !important; }
 
 /* Brand-tinted badges and inline actions sit on dark paper, unlike filled buttons. */
@@ -6457,4 +6501,180 @@ html.dark .glass-tab-item.active {
 }
 @media (max-width: 768px) {
     #toast { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* The five classic light themes share the compact header and dashboard.
+   Vermilion and dark mode keep the original dashboard and descriptions. */
+.app-location, .dashboard-week, .dashboard-open-bank { display: none; }
+html:not(.dark, .theme-crimson) {
+    --desk-ink: #162638;
+    --desk-ground: #f4f6f8;
+    --desk-rule: #d5dde4;
+    --desk-muted: #4d6172;
+    --desk-focus: #09689a;
+    --desk-navy: #142439;
+    --desk-gutter: clamp(14px, 2.7vw, 40px);
+}
+@media (min-width: 769px) {
+    html:not(.dark, .theme-crimson) .app-navigation {
+        background: white;
+        border-right-color: var(--desk-rule);
+        box-shadow: none;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+    html:not(.dark, .theme-crimson) .app-nav-item {
+        border-radius: 8px; font-size: .86rem; font-weight: 560;
+    }
+    html:not(.dark, .theme-crimson) .app-nav-item[aria-current="page"] { font-weight: 720; }
+    html:not(.dark, .theme-crimson) .app-nav-item:not([aria-current]) > i,
+    html:not(.dark, .theme-crimson) .app-nav-section-label,
+    html:not(.dark, .theme-crimson) .app-nav-brand-copy small { color: var(--desk-muted); }
+    html:not(.dark, .theme-crimson) :is(.app-nav-primary, .app-nav-utilities) { gap: 2px; }
+    html:not(.dark, .theme-crimson) .app-topbar {
+        padding-inline: var(--desk-gutter);
+        background: white;
+        border-bottom: 1px solid var(--desk-rule);
+        box-shadow: none;
+    }
+    html:not(.dark, .theme-crimson) .app-location {
+        display: flex; align-items: baseline; gap: .65rem; font-size: .85rem; color: var(--desk-muted);
+    }
+    .app-location span { font-family: Outfit, sans-serif; font-weight: 550; }
+    .app-location i { font-style: normal; }
+    .app-location strong { font-weight: 620; color: var(--desk-ink); }
+}
+@media (min-width: 769px) and (max-height: 700px) {
+    html:not(.dark, .theme-crimson) .app-navigation { overflow-y: auto; }
+}
+
+html:not(.dark, .theme-crimson) .dashboard-workspace {
+    background: var(--desk-ground);
+    color: var(--desk-ink);
+    --workspace-border: var(--desk-rule);
+    --workspace-surface: white;
+}
+html:not(.dark, .theme-crimson) .dashboard-shell {
+    padding: clamp(16px, 2.2vw, 32px) var(--desk-gutter) 30px;
+}
+html:not(.dark, .theme-crimson) .dashboard-shell > * { max-width: 1280px; }
+html:not(.dark, .theme-crimson) .dashboard-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(210px, .75fr);
+    align-items: center;
+    gap: clamp(20px, 4vw, 64px);
+    margin-bottom: 0;
+    padding: clamp(20px, 2.6vw, 38px);
+    border-radius: 14px 14px 0 0;
+    background: var(--desk-navy);
+    color: white;
+}
+html:not(.dark, .theme-crimson) :is(.dashboard-heading p, .dashboard-stat-card small, .dashboard-panel-heading p) {
+    display: none;
+}
+html:not(.dark, .theme-crimson) .dashboard-heading h1 {
+    color: white; font-size: clamp(26px, 3vw, 42px); line-height: 1.18; font-weight: 650; letter-spacing: -.025em;
+}
+html:not(.dark, .theme-crimson) .dashboard-open-bank {
+    display: inline-flex; align-items: center; justify-content: space-between; gap: 1.35rem;
+    margin-top: .9rem; min-height: 44px; padding: .6rem 1rem; border-radius: 7px;
+    background: #e3f2fc; color: var(--desk-navy); font-size: .9rem; font-weight: 650;
+}
+html:not(.dark, .theme-crimson) .dashboard-open-bank:hover { background: white; }
+html:not(.dark, .theme-crimson) .dashboard-open-bank:focus-visible { outline: 3px solid #a4dbff; outline-offset: 3px; }
+html:not(.dark, .theme-crimson) .dashboard-week { display: block; min-width: 0; color: #e7f0f5; }
+.dashboard-week-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .45rem; }
+.dashboard-week-heading h2 { margin: 0; color: #f2f5f7; font-size: .92rem; font-weight: 600; }
+.dashboard-week-heading > span { color: #c4d1db; font: 500 .75rem/1.3 Inter, sans-serif; }
+.dashboard-week-bars {
+    display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: clamp(3px, .6vw, 10px); min-height: 68px; margin-top: .7rem;
+}
+.dashboard-week-day {
+    display: grid; justify-items: center; grid-template-rows: auto 32px auto;
+    gap: 4px; min-width: 0; font-variant-numeric: tabular-nums;
+}
+.dashboard-week-day > span { font-size: .7rem; line-height: 1.3; color: #d7e5ee; }
+.dashboard-week-day small { color: #c2d1db; font-size: .68rem; white-space: nowrap; }
+.dashboard-week-track {
+    display: flex; align-items: end; justify-content: center; width: 100%; border-bottom: 1px solid #657c92;
+}
+.dashboard-week-track i { display: block; width: min(70%, 25px); border-radius: 3px 3px 0 0; background: #97b6cc; }
+.dashboard-week-day:last-child i { background: #94d5fb; }
+.dashboard-week-loading { grid-column: 1/-1; font-size: .8rem; }
+
+html:not(.dark, .theme-crimson) .dashboard-stat-grid {
+    border: 1px solid var(--desk-rule); border-top: 0; border-radius: 0 0 14px 14px;
+    overflow: hidden; background: white; margin-bottom: clamp(16px, 2vw, 26px);
+}
+html:not(.dark, .theme-crimson) .dashboard-stat-card {
+    display: flex; flex-direction: column; justify-content: center;
+    min-height: 84px; gap: .35rem; margin: 0; padding: .85rem clamp(12px, 2vw, 28px);
+}
+html:not(.dark, .theme-crimson) .dashboard-stat-label { color: var(--desk-muted); font-size: .8rem; font-weight: 560; }
+html:not(.dark, .theme-crimson) .dashboard-stat-card strong {
+    color: var(--desk-ink); font: 580 clamp(25px, 2.4vw, 34px)/1.05 Outfit, Inter, sans-serif;
+    letter-spacing: normal; font-variant-numeric: lining-nums tabular-nums;
+}
+html:not(.dark, .theme-crimson) .dashboard-main-grid {
+    grid-template-columns: minmax(0, 1.5fr) minmax(240px, .82fr); gap: clamp(12px, 1.7vw, 24px);
+}
+html:not(.dark, .theme-crimson) :is(.dashboard-task-panel, .dashboard-activity-panel, .dashboard-quick-panel) {
+    padding: clamp(15px, 1.55vw, 23px); border: 1px solid var(--desk-rule);
+    border-radius: 11px; background: white; min-width: 0;
+}
+html:not(.dark, .theme-crimson) .dashboard-side-column { gap: 12px; }
+html:not(.dark, .theme-crimson) .dashboard-panel-heading { gap: .75rem; margin-bottom: .5rem; }
+html:not(.dark, .theme-crimson) .dashboard-panel-heading h2 {
+    font-size: 1.03rem; color: var(--desk-ink); font-weight: 800; line-height: 1.5; letter-spacing: normal;
+}
+html:not(.dark, .theme-crimson) :is(.dashboard-quick-actions, .dashboard-task-list, .dashboard-activity-list) { border: 0; }
+html:not(.dark, .theme-crimson) .dashboard-task-card { padding: .9rem 0; border: 0; border-top: 1px solid var(--desk-rule); }
+html:not(.dark, .theme-crimson) .dashboard-task-card-heading > div { display: flex; flex-direction: column; gap: .35rem; }
+html:not(.dark, .theme-crimson) .dashboard-task-card-heading strong { font-size: 15px; font-weight: 800; }
+html:not(.dark, .theme-crimson) :is(.dashboard-task-card-heading span, .dashboard-activity-item small) {
+    margin-top: 0; color: var(--desk-muted);
+}
+html:not(.dark, .theme-crimson) :is(.dashboard-task-resume, .dashboard-link-action) {
+    color: var(--desk-focus); background: transparent; border: 0;
+    padding: .35rem .25rem; min-height: 40px; font-size: .85rem; font-weight: 750; white-space: nowrap;
+}
+html:not(.dark, .theme-crimson) .dashboard-task-resume:hover { text-decoration: underline; }
+html:not(.dark, .theme-crimson) .dashboard-quick-actions { display: grid; gap: .3rem; }
+html:not(.dark, .theme-crimson) .dashboard-quick-actions button {
+    justify-content: flex-start; gap: .65rem; padding: .65rem .75rem; min-height: 44px;
+    background: var(--desk-ground); border: 1px solid var(--desk-rule); border-radius: 7px;
+    color: var(--desk-ink); font-size: 14px; font-weight: 700;
+}
+html:not(.dark, .theme-crimson) .dashboard-quick-actions button:hover { border-color: var(--desk-focus); }
+html:not(.dark, .theme-crimson) .dashboard-quick-actions i {
+    order: 0; width: 1rem; color: rgb(var(--brand-500-rgb)); text-align: center;
+}
+html:not(.dark, .theme-crimson) .dashboard-activity-list { display: flex; flex-direction: column; gap: .1rem; }
+html:not(.dark, .theme-crimson) .dashboard-activity-item { gap: .65rem; padding: .65rem 0; border-bottom-color: rgba(148,163,184,.14); }
+html:not(.dark, .theme-crimson) .dashboard-activity-item:last-child { border: 0; }
+html:not(.dark, .theme-crimson) .dashboard-activity-icon {
+    width: 1.8rem; height: 1.8rem; flex: 0 0 1.8rem; display: inline-flex;
+    align-items: center; justify-content: center; border-radius: .65rem; font-size: .68rem;
+    color: var(--desk-focus); background: var(--desk-ground);
+}
+html:not(.dark, .theme-crimson) .dashboard-activity-item > div { display: flex; flex-direction: column; gap: .18rem; }
+html:not(.dark, .theme-crimson) .dashboard-activity-item strong {
+    font-size: .7rem; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+@media (max-width: 1100px) {
+    html:not(.dark, .theme-crimson) .dashboard-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    html:not(.dark, .theme-crimson) .dashboard-stat-card:nth-child(odd) { border-inline-start: 0; }
+    html:not(.dark, .theme-crimson) .dashboard-stat-card:nth-child(n+3) { border-top: 1px solid var(--desk-rule); }
+}
+@media (max-width: 768px) {
+    html:not(.dark, .theme-crimson) .dashboard-header { grid-template-columns: 1fr; gap: 1rem; padding: 20px; }
+    html:not(.dark, .theme-crimson) .dashboard-stat-card { min-height: 72px; }
+    html:not(.dark, .theme-crimson) .dashboard-main-grid { grid-template-columns: minmax(0, 1fr); }
+    html:not(.dark, .theme-crimson) :is(.dashboard-link-action, .dashboard-task-resume) { min-height: 44px; }
+    .dashboard-week-day { grid-template-rows: auto 23px auto; }
+}
+@media (forced-colors: active) {
+    .dashboard-week-track i { background: CanvasText; }
+    .dashboard-week-day:last-child i { background: Highlight; }
 }

@@ -1420,6 +1420,9 @@ def test_dashboard_workspace_reuses_read_only_metrics_and_existing_workflows():
     for element_id in (
         "dashboardWorkspaceSection",
         "dashboardTitle",
+        "dashboardOpenBank",
+        "dashboardWeekRange",
+        "dashboardWeekBars",
         "dashboardQuestionTotal",
         "dashboardReviewCount",
         "dashboardPaperCount",
@@ -1505,6 +1508,15 @@ const cases = [
     vm.runInContext(source, context);
     await context.window.loadDashboardData();
     assert.equal(nodes.get('dashboardMonthAdditions').textContent, String(expected), instant);
+    const bars = nodes.get('dashboardWeekBars').innerHTML;
+    const labels = [...bars.matchAll(/aria-label="([0-9-]+) 入库 ([0-9]+) 题"/g)];
+    assert.equal(labels.length, 7, instant);
+    const today = Date.parse(instant.slice(0, 10) + 'T00:00:00Z');
+    labels.forEach(([, day, count], i) => {
+      const key = new Date(today - (6 - i) * 86400000).toISOString().slice(0, 10);
+      assert.equal(day, key, instant);
+      assert.equal(Number(count), dailyAdds[key] || 0, instant);
+    });
     assert.ok(nodes.get('dashboardActivityList').innerHTML.includes(`本月新增题目 ${expected} 道`), instant);
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
