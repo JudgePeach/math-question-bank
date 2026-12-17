@@ -79,6 +79,7 @@
     <script src="/static/lib/dompurify/purify.min.js"></script>
 
     <link rel="stylesheet" href="/static/css/app.css">
+    <link rel="stylesheet" href="/static/css/knowledge-points.css">
 </head>
 <body class="h-screen overflow-hidden text-slate-800 font-sans antialiased flex">
 
@@ -396,7 +397,7 @@
                         <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                             <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs"></i>
                         </span>
-                        <input type="text" id="searchInput" aria-label="搜索题库" placeholder="搜索题干、解析、来源或标签（#题号）…"
+                        <input type="text" id="searchInput" aria-label="搜索题库" placeholder="空格组合关键词，或输入 #题号" data-tooltip="多个词需全部命中，可分布在题干、解析、评析、来源或标签中。例：等比 通项"
                                class="glass-input w-full pl-8 pr-4 py-1.5 text-xs rounded-xl">
                     </div>
                     <div class="bank-management-actions"><button type="button" onclick="openNewQuestionEditor()" class="glass-btn-primary bank-create-btn flex items-center justify-center space-x-1.5 rounded-xl font-medium text-xs">
@@ -1110,6 +1111,13 @@
                         <div class="flex flex-wrap gap-1.5" id="paperBadges">
                             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">题型：未定</span>
                             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">难度：未定</span>
+                        </div>
+
+                        <div id="paperPointSummary" class="mb-kp-meta" hidden>
+                            <div id="paperPointBadges"></div>
+                            <button type="button" id="editPointsFromPreview" class="mb-kp-shortcut" disabled>
+                                <i class="fa-solid fa-pen" aria-hidden="true"></i> 编辑知识点
+                            </button>
                         </div>
 
                         <!-- Content Render Box Container -->
@@ -2559,6 +2567,7 @@
 
     <!-- MAIN APP JAVASCRIPT -->
     <script src="/static/js/api.js"></script>
+    <script src="/static/js/knowledge-points.js"></script>
     <script src="/static/js/editor.js"></script>
     <script src="/static/js/ocr.js"></script>
     <script src="/static/js/import.js"></script>

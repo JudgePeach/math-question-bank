@@ -51,7 +51,7 @@ def test_six_directories_source_aliases_and_question_round_trip(browser):
             browser.command('wait', '--fn', "document.getElementById('bankFilterFields').checkVisibility()")
             browser.command('click', '#bankKnowledgePointPicker .mb-kp-toggle')
             browser.command('wait', '--fn', "document.getElementById('mb-kp-picker-bank').checkVisibility()")
-            browser.command('click', '#mb-kp-picker-bank .mb-kp-tools button:nth-child(2)')
+            browser.command('click', '#mb-kp-picker-bank .mb-kp-tabs .mb-kp-tab:nth-child(2)')
             browser.command('wait', '--fn', "document.querySelector('#mb-kp-picker-bank .mb-kp-tree-toggle')?.checkVisibility()")
             tree = browser.evaluate("[...document.querySelectorAll('#mb-kp-picker-bank .mb-kp-tree-label')].map(n=>n.textContent)")
             assert '必修一' in tree

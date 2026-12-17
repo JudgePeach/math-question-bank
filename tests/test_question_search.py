@@ -108,6 +108,27 @@ def test_hash_sequence_is_strict_and_plain_numbers_keep_text_compatibility(searc
     assert ids(search_db, "  ") == {100, 200, 300, 400, 500}
 
 
+def test_quick_terms_match_across_fields_and_do_not_reinterpret_numbers(search_db):
+    assert ids(search_db, "  标签   字面\u3000来源   %_  标签  ") == {500}
+    assert ids(search_db, "评析说明\t解析说明 普通") == {400}
+    assert ids(search_db, "普通 answer2348") == set()
+    assert ids(search_db, "目标题 1") == set()
+    assert ids(search_db, "1 #999") == {200}
+    assert ids(search_db, "可见说明 2348") == set()
+    assert ids(search_db, "可见说明 来源") == set()
+
+
+def test_pasted_query_stays_bounded_without_dropping_trailing_constraints(search_db):
+    from mathbank.database import Question
+    words = [f"Term{i:04d}" for i in range(120)]
+    search_db.add(Question(id=600, content=" ".join(words) + " ![](/static/uploads/hidden.png)", tags="100%_"))
+    search_db.flush()
+    query = " ".join(reversed(words)).lower()
+    assert ids(search_db, query + " %_") == {600}
+    assert ids(search_db, query + " hidden") == set()
+    assert ids(search_db, query + " %__") == set()
+
+
 def test_wildcards_are_literal_and_udf_only_runs_for_raw_candidates(search_db):
     assert ids(search_db, "%_") == {500}
     assert ids(search_db, "100%_") == {500}
@@ -163,6 +184,25 @@ def test_search_api_preserves_pagination_filters_alias_and_raw_details(isolated_
         assert detail['content'] == image.content
         assert detail['answer_markdown'] == image.answer_markdown
         assert detail['review'] == image.review
+    ''')
+
+
+def test_quick_terms_apply_before_paging_alongside_literal_rules(isolated_app):
+    isolated_app(r'''
+        for ident, text, answer in [(10, '等比数列', '求通项公式'), (20, '等差数列', '求通项'),
+                                    (30, '通项与等比中项', ''), (40, '等比数列', '求前五项和')]:
+            row = seed_question(ident, source='课堂 练习', answer_markdown=answer)
+            row.content = text
+            row.display_order = ident
+        db.commit()
+        pages = [get('/api/questions', q='通项  等比', page=i, page_size=1, sort='asc') for i in (1, 2)]
+        assert [page['total'] for page in pages] == [2, 2]
+        assert [page['items'][0]['id'] for page in pages] == [10, 30]
+        assert get('/api/questions', search='等比　通项', page=1)['total'] == 2
+        rule = json.dumps(dict(field='answer_markdown', operator='exclude', keyword='公式'))
+        assert [q['id'] for q in get('/api/questions', q='通项 等比', search_rule=[rule], page=1)['items']] == [30]
+        phrase = json.dumps(dict(field='all', operator='include', keyword='通项 等比'))
+        assert get('/api/questions', search_rule=[phrase], page=1)['total'] == 0
     ''')
 
 

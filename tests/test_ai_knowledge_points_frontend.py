@@ -6,9 +6,9 @@ from test_knowledge_points_frontend import run_js, section
 
 ROOT = Path(__file__).resolve().parents[1]
 IMPORT = (ROOT / "static/js/import.js").read_text(encoding="utf-8")
-EDITOR = (ROOT / "static/js/editor.js").read_text(encoding="utf-8")
+PICKER = (ROOT / "static/js/knowledge-points.js").read_text(encoding="utf-8")
 MODAL = section(IMPORT, "let temporaryClassifyData =", "// Delete Question")
-NODES = section(EDITOR, "function knowledgePointNode", "function currentKnowledgePointLocation")
+NODES = section(PICKER, "function knowledgePointNode", "function currentKnowledgePointLocation")
 SETUP = r"""
 class Element {
  constructor(){this.value='';this.children=[];this.dataset={};this.events={};this.checked=false;

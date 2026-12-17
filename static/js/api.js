@@ -2212,9 +2212,7 @@
             const version = window.activeCurriculumVersion || window.editorCurriculumVersion || 'A';
             const recommended = state.pointScope && filters.compulsory && filters.chapter && !query;
             const candidates = state.points.filter(point => {
-                const matches = !query || (query.startsWith('#') ? point.code.toLowerCase() === query.slice(1).trim()
-                    : [point.name, point.original_name || '', ...(Array.isArray(point.aliases) ? point.aliases : [])]
-                        .some(value => String(value).toLowerCase().includes(query)));
+                const matches = !query || knowledgePointMatchesQuery(point, query);
                 return matches && (!recommended || (point.curriculum_paths || []).some(path =>
                     path.version_code === version && path.compulsory === filters.compulsory && path.chapter === filters.chapter
                     && (!filters.knowledge || path.knowledge === filters.knowledge)));

@@ -48,7 +48,7 @@ def open_picker(browser):
 
 
 def click_scope(browser, name):
-    selector = POPUP + " .mb-kp-tools button:nth-child(" + ("2" if name == "全库目录" else "1") + ")"
+    selector = POPUP + " .mb-kp-tabs .mb-kp-tab:nth-child(" + ("2" if name == "全库目录" else "1") + ")"
     assert browser.evaluate("document.querySelector(%s).textContent" % json.dumps(selector)) == name
     browser.command("click", selector)
     browser.settle()

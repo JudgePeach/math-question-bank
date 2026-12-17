@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def review_script():
     source = (ROOT / "static/js/import.js").read_text(encoding="utf-8")
     api_source = (ROOT / "static/js/api.js").read_text(encoding="utf-8")
-    editor_source = (ROOT / "static/js/editor.js").read_text(encoding="utf-8")
+    points_source = (ROOT / "static/js/knowledge-points.js").read_text(encoding="utf-8")
 
     def section(start, end):
         begin = source.index(start)
@@ -27,7 +27,7 @@ def review_script():
     shipped = "\n".join([
         FRONTEND_TIMEOUTS,
         api_source[api_source.index("const KnowledgePointState ="):api_source.index("// Global variables")],
-        editor_source[editor_source.index("function knowledgePointNode"):editor_source.index("function currentKnowledgePointLocation")],
+        points_source[points_source.index("function knowledgePointNode"):points_source.index("function currentKnowledgePointLocation")],
         api_source[api_source.index("function safeImageUrl(value)"):api_source.index("function sanitizeRichHtml(value)")],
         section("let retainedDocumentResult = null", "const parsedQuestionSaveInFlight"),
         section("const parsedSourceVisionVerifications", "function blockImportResetWhileSaving"),

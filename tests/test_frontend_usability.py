@@ -44,6 +44,7 @@ def test_mobile_viewport_and_frontend_script_order_are_preserved():
     index_source = _read(INDEX_PATH)
     expected_order = (
         "/static/js/api.js",
+        "/static/js/knowledge-points.js",
         "/static/js/editor.js",
         "/static/js/ocr.js",
         "/static/js/import.js",

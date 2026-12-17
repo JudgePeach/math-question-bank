@@ -3577,6 +3577,7 @@
             if (blockImportResetWhileSaving()) {
                 return;
             }
+            window.dismissPointPicker?.('import');
             if (typeof performOrphanedTempCropsCleanup === 'function') {
                 performOrphanedTempCropsCleanup();
             }
@@ -5685,6 +5686,7 @@
             if (blockImportResetWhileSaving()) {
                 return false;
             }
+            window.dismissPointPicker?.('import');
             beginDocumentImportTask();
             // 隐藏加载状态和结果视图
             document.getElementById('importLoadingState').classList.add('hidden');
@@ -6638,20 +6640,37 @@
         function renderParsedKnowledgePoints(card, question, index) {
             const host = card.querySelector('.card-knowledge-points');
             if (!host) return;
-            host.replaceChildren();
             const labels = KnowledgePointState.normalize(question.knowledge_points);
             const warnings = (Array.isArray(question.knowledge_point_warnings) ? question.knowledge_point_warnings : [])
                 .filter(item => typeof item === 'string');
-            if (!labels.length && !warnings.length) { host.hidden = true; return; }
             host.hidden = false;
-            host.append(knowledgePointNode('strong', '知识点分类', 'text-xs text-slate-700'));
+            const current = () => card.isConnected !== false && parsedQuestionsData[index] === question && card.__sourceQuestion === question;
             const change = callback => {
-                if (parsedQuestionsData[index] !== question || card.__sourceQuestion !== question) return;
+                if (!current()) return;
                 question.knowledge_points = callback(KnowledgePointState.normalize(question.knowledge_points));
                 renderParsedKnowledgePoints(card, question, index);
                 updateParsedSavedState(index);
                 window.MathBankDocumentImportSession?.saveSoon();
             };
+            let rows = host.querySelector('.mb-kp-card-rows');
+            if (!rows) {
+                const heading = knowledgePointNode('div', '', 'mb-kp-card-heading');
+                const toggle = knowledgePointButton('选择知识点', () => openCardKnowledgePointPicker(toggle, {
+                    current,
+                    read: () => KnowledgePointState.normalize(question.knowledge_points),
+                    write: value => { change(() => value); renderKnowledgePointPicker('import'); },
+                    stem: () => card.querySelector('.card-content-textarea').value,
+                    location: () => {
+                        const values = parsedClassificationValues(card, question);
+                        return {compulsory:values.category_compulsory, chapter:values.category_chapter, knowledge:values.category_knowledge};
+                    }
+                }));
+                toggle.setAttribute('aria-haspopup','dialog');
+                heading.append(knowledgePointNode('strong', '知识点分类'), toggle);
+                rows = knowledgePointNode('div', '', 'mb-kp-card-rows');
+                host.append(heading, rows);
+            }
+            rows.replaceChildren();
             labels.forEach(item => {
                 const row = knowledgePointNode('div', '', 'flex flex-wrap items-center gap-2 text-[11px]');
                 row.append(knowledgePointNode('span', item.name || item.code));
@@ -6671,12 +6690,13 @@
                     if (typeof item.reason === 'string') details.append(knowledgePointNode('p', item.reason));
                     row.append(details);
                 }
-                host.append(row);
+                rows.append(row);
             });
-            warnings.forEach(message => host.append(knowledgePointNode('p', message, 'text-[11px] text-amber-700')));
+            warnings.forEach(message => rows.append(knowledgePointNode('p', message, 'text-[11px] text-amber-700')));
         }
 
         function renderParsedQuestionsList(questions) {
+            window.dismissPointPicker?.('import');
             const options = arguments.length > 1 && arguments[1] ? arguments[1] : {};
             const container = document.getElementById('parsedCardsContainer');
             container.innerHTML = '';
