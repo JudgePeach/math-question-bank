@@ -10,13 +10,13 @@
 
 It provides second-level real-time previews of LaTeX formulas and geometric figures, deeply integrated with one-click exam paper creation, A4 simulation canvas layout, Gaokao-level PDF / Word exam export, AI problem solving, and one-click formula OCR recognition. No frontend build step is required: the Windows 10/11 x64 portable package bundles Python and its matching app-local VC++ Runtime so it runs right after extraction; the macOS package automatically detects Python 3.10+ on your Mac and prepares an isolated `venv`.
 
-The screenshots show a demo library running the current GitHub source. A fresh workspace defaults to vermilion and remembers the selected accent color. The V3.1.1 portable archives use the interface from that release.
+The screenshots show a demo library running the current GitHub source. The screenshots use Vermilion. The current source defaults to Deep Sea Blue on first use and keeps existing color and dark mode preferences. The V3.1.1 portable archives use the interface from that release.
 
 ![MathBank Home Dashboard (Vermilion Theme)](docs/images/screenshot1.png)
 
 ![MathBank Question Bank and Solution Preview (Vermilion Theme)](docs/images/screenshot2.png)
 
-When running this branch in light mode, use the color menu at the top right of the desktop window. Deep Sea Blue, Obsidian, Violet, Emerald and Amber show a navy dashboard banner with the last seven days of additions and a shortcut to the question bank. The top bar and sidebar stay white across workspaces, with the active item highlighted in your chosen color. Vermilion and dark mode keep their existing layout.
+In light mode, use the color menu at the top right of the desktop window. Deep Sea Blue, Obsidian, Violet, Emerald and Amber show a navy dashboard banner with the last seven days of additions and a shortcut to the question bank. The top bar and sidebar stay white across workspaces, with the active item highlighted in your chosen color. Vermilion and dark mode keep their existing layout.
 
 ---
 

@@ -3339,7 +3339,7 @@
 
         window.changeTheme = function(themeName, save = true) {
             const catalog = window.MathBankThemes;
-            const chosen = Object.prototype.hasOwnProperty.call(catalog, themeName) ? themeName : 'crimson';
+            const chosen = Object.prototype.hasOwnProperty.call(catalog, themeName) ? themeName : window.MathBankDefaultTheme;
             for (const key of Object.keys(catalog)) {
                 const active = key === chosen;
                 document.documentElement.classList.toggle('theme-' + key, active);
@@ -3389,7 +3389,7 @@
         }
 
         function initTheme() {
-            let savedTheme = 'crimson';
+            let savedTheme = window.MathBankDefaultTheme;
             try { savedTheme = localStorage.getItem('theme-color') || savedTheme; } catch {}
             let savedDarkMode = false;
             try { savedDarkMode = localStorage.getItem('dark-mode') === 'true'; } catch {}

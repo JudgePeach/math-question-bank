@@ -147,31 +147,37 @@ def browser(tmp_path_factory):
                     server.wait(timeout=5)
 
 
-def test_vermilion_default_and_saved_colors_survive_reload(browser):
+def test_ocean_default_and_saved_colors_survive_reload(browser):
     browser.command("set", "viewport", "1440", "900")
     browser.evaluate("localStorage.removeItem('theme-color'); localStorage.removeItem('dark-mode'); true")
     browser.command("reload")
-    browser.command("wait", "--fn", "document.body.classList.contains('theme-crimson')")
+    browser.command("wait", "--fn", "document.body.classList.contains('theme-ocean')")
     assert browser.evaluate("""(() => {
         const chosen = themeDropdownMenu.querySelectorAll('button[aria-pressed=true]');
-        return currentThemeName.textContent === '朱砂红' && chosen.length === 1 &&
-            chosen[0].contains(document.getElementById('check-crimson')) &&
-            themeDropdownMenu.querySelectorAll('button[aria-pressed]').length === 6 &&
-            getComputedStyle(currentThemeDot).backgroundColor === 'rgb(172, 59, 48)' &&
-            getComputedStyle(dashboardWorkspaceSection).backgroundColor === 'rgb(238, 236, 231)' &&
-            dashboardQuestionTotalMeta.getClientRects().length > 0 && !dashboardOpenBank.getClientRects().length;
+        return document.documentElement.classList.contains('theme-ocean') &&
+            currentThemeName.textContent === '深海蓝' && chosen.length === 1 &&
+            chosen[0].contains(document.getElementById('check-ocean')) &&
+            themeDropdownMenu.querySelectorAll('button[aria-pressed]').length === Object.keys(MathBankThemes).length &&
+            getComputedStyle(currentThemeDot).backgroundColor === 'rgb(14, 165, 233)' &&
+            getComputedStyle(dashboardWorkspaceSection).backgroundColor === 'rgb(244, 246, 248)' &&
+            getComputedStyle(document.querySelector('.dashboard-header')).backgroundColor === 'rgb(20, 36, 57)' &&
+            !!dashboardWeekBars.getClientRects().length && !!dashboardOpenBank.getClientRects().length &&
+            localStorage.getItem('theme-color') === null;
     })()""")
-    browser.command("click", "#themeDropdownBtn")
-    browser.command("click", "#themeDropdownMenu button[onclick*='ocean']")
-    assert browser.evaluate("themeDropdownMenu.hidden && document.activeElement === themeDropdownBtn")
     assert browser.evaluate("document.querySelector('meta[name=theme-color]').content") == "#f5f7fb"
+    browser.command("click", "#themeDropdownBtn")
+    browser.command("click", "#themeDropdownMenu button[onclick*='crimson']")
+    assert browser.evaluate("themeDropdownMenu.hidden && document.activeElement === themeDropdownBtn")
+    assert browser.evaluate("document.querySelector('meta[name=theme-color]').content") == "#eeece7"
     browser.evaluate("toggleDarkMode(); true")
     browser.command("reload")
+    browser.command("wait", "--fn", "document.body.matches('.theme-crimson.dark')")
+    assert browser.evaluate("currentThemeName.textContent === '朱砂红'")
+    browser.evaluate("localStorage.setItem('theme-color','unknown'); true")
+    browser.command("reload")
     browser.command("wait", "--fn", "document.body.matches('.theme-ocean.dark')")
-    assert browser.evaluate("currentThemeName.textContent === '深海蓝'")
-    assert browser.evaluate("!dashboardWeekBars.getClientRects().length && !dashboardOpenBank.getClientRects().length")
-    browser.evaluate("toggleDarkMode(); changeTheme('crimson'); true")
-    assert browser.evaluate("document.querySelector('meta[name=theme-color]').content") == "#eeece7"
+    assert browser.evaluate("document.documentElement.matches('.theme-ocean.dark') && currentThemeName.textContent === '深海蓝'")
+    browser.evaluate("toggleDarkMode(); changeTheme('ocean'); true")
 
 
 @pytest.mark.parametrize("theme", ["ocean", "obsidian", "violet", "emerald", "amber"])
