@@ -104,6 +104,48 @@ PREPARE = """
 """
 
 
+def verify_dashboard(page, evidence):
+    geometry=evaluate(page,"""(() => {
+      const rect=id=>{const r=document.getElementById(id).getBoundingClientRect();
+        return {x:r.x,width:r.width,right:r.right};};
+      return {width:innerWidth,nav:rect('appNavigation'),shell:rect('appContentShell'),
+        first:document.body.firstElementChild?.id,aboutVisible:!!document.getElementById('nativeCompatibilityNote')?.getClientRects().length,
+        openText:document.body.innerText.includes('部分 OCR 流程尚未兼容'),
+        directNotice:[...document.body.children].some(el => el.tagName==='P' && el.textContent.includes('不启动 Python')),
+        label:document.body.innerText.includes('原生候选版')};
+    })()""")
+    assert geometry["first"]=="appNavigation" and not any(geometry[key] for key in
+        ("aboutVisible","openText","directNotice","label")), geometry
+    nav,shell=geometry["nav"],geometry["shell"]
+    assert abs(nav["x"])<1 and nav["width"]>0 and abs(nav["right"]-shell["x"])<1, geometry
+    assert abs(geometry["width"]-shell["right"])<1 and shell["width"]>geometry["width"]*.7, geometry
+    if evidence:
+        (evidence/"dashboard-after.json").write_text(json.dumps(geometry,indent=2),encoding="utf-8")
+        (evidence/"dashboard-after.png").write_bytes(b64decode(command(page,"Page.captureScreenshot",{"format":"png"})["data"]))
+    assert evaluate(page,"""(() => {
+      document.getElementById('appNavSettings').click();
+      document.getElementById('btn-settings-about').click();
+      const note=document.querySelector('#settings-tab-about > #nativeCompatibilityNote');
+      return Boolean(note?.getClientRects().length &&
+        note.textContent.includes('部分 OCR 流程尚未兼容') &&
+        note.textContent.includes('不会覆盖旧库或自动重发') && !note.hasAttribute('role'));
+    })()"""), "native limits and library guidance remain available under About"
+    if evidence:
+        (evidence/"settings-about.png").write_bytes(b64decode(command(page,"Page.captureScreenshot",{"format":"png"})["data"]))
+    assert evaluate(page,"""(() => {
+      document.querySelector('#settingsModal button[onclick="closeSettingsModal()"]').click();
+      document.getElementById('appNavImport').click();
+      const panel=document.getElementById('nativeDocumentPreview');
+      panel.querySelector('summary').click();
+      const button=[...panel.querySelectorAll('button')].find(el=>el.textContent==='读取并核对');
+      button.click();
+      const status=panel.querySelector('[role="status"]');
+      return document.body.dataset.workspace==='import' && !!status?.getClientRects().length &&
+        status.textContent==='先选择一份文件。' && !button.disabled;
+    })()"""), "the local import action still shows its real feedback"
+    print(f"Dashboard: nav at x={nav['x']}, workspace {shell['width']}px; About guidance and visible import error verified.",flush=True)
+
+
 def run(binary, baseline, evidence):
     with tempfile.TemporaryDirectory(prefix="MathBank 答题卡验证 ", ignore_cleanup_errors=True) as directory:
         temp=Path(directory)
@@ -127,12 +169,10 @@ def run(binary, baseline, evidence):
             wait(lambda:evaluate(main,"Boolean(window.MathBankClient?.desktop && window.PaperStore)"))
             if not baseline:
                 wait(lambda:any(title=="MathBank" for _,title in windows(proc.pid)))
-                assert evaluate(main,"""
-                  !document.body.innerText.includes('原生候选版') &&
-                  [...document.querySelectorAll('[role=status]')].some(el =>
-                    el.textContent.includes('部分 OCR 流程尚未兼容') &&
-                    el.textContent.includes('不会覆盖旧库或自动重发'))
-                """), "remove the label without hiding compatibility and data safeguards"
+                wait(lambda:evaluate(main,"Boolean(document.getElementById('nativeDocumentPreview'))"))
+                if evidence:
+                    evidence.mkdir(parents=True,exist_ok=True)
+                verify_dashboard(main,evidence)
             assert evaluate(main,PREPARE)
             def click_and_wait(kind="sheet"):
                 selector = ".paper-answer-sheet-action" if kind=="sheet" else "button[onclick=\"exportPaperPdf('paper')\"]"
@@ -206,8 +246,6 @@ def run(binary, baseline, evidence):
                 assert evaluate(main,"document.body.dataset.workspace==='paper' && Boolean(window.PaperStore.cart.length)")
                 return view["url"]
 
-            if evidence:
-                evidence.mkdir(parents=True,exist_ok=True)
             first=verify_figure("sheet","answer-card-first")
             click_and_wait()
             assert verify_figure("sheet","answer-card-reopened") != first

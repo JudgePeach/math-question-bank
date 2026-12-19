@@ -12,4 +12,4 @@ python -B -m native.validation.p10_pdf_window "<修复后的MathBank.exe>" --evi
 cargo test --locked --offline --manifest-path native/Cargo.toml -p mathbank-desktop --bin mathbank-desktop
 ```
 
-驱动只复制单个 exe，新建合成题库，不打开已有数据。用真实 WebView2 及当前测试进程的窗口 PID 检查主窗口与预览窗口同时存在、可关闭后再次打开、仍可在主窗操作；验证 A3 双面答题卡和 A4 试卷的 PDF 字节、页面结构与实际渲染像素，并检查 LaTeX ZIP 导出、任意弹窗仍受阻。运行时调试端口只属于测试进程，快捷方式或发行版不启用。同时核对 Windows 主窗口标题为 MathBank、页面不再显示「原生候选版」，而兼容性和题库保护提醒仍在。未在 macOS 真机验证这一修复。
+驱动只复制单个 exe，新建合成题库，不打开已有数据。用真实 WebView2 及当前测试进程的窗口 PID 检查主窗口与预览窗口同时存在、可关闭后再次打开、仍可在主窗操作；验证 A3 双面答题卡和 A4 试卷的 PDF 字节、页面结构与实际渲染像素，并检查 LaTeX ZIP 导出、任意弹窗仍受阻。运行时调试端口只属于测试进程，快捷方式或发行版不启用。同时核对 Windows 主窗口标题为 MathBank、页面不再显示「原生候选版」，且左侧不再出现把导航和工作台挤到右边的黄色说明块。兼容性和题库保护说明可在「系统设置 → 关于」查看；没有选择文件就点本地读取，仍会现场显示操作反馈。未在 macOS 真机验证这一修复。
