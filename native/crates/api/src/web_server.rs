@@ -16,6 +16,8 @@ use std::net::{IpAddr, SocketAddr};
 use subtle::ConstantTimeEq;
 use tokio::sync::{watch, Semaphore};
 use uuid::Uuid;
+#[path = "web_download.rs"]
+mod download;
 
 const ASSETS: &[(&str, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
 
@@ -64,11 +66,24 @@ fn api_response(reply: crate::library::transport::Response) -> Response {
         HeaderValue::from_static("same-origin"),
     );
     for (name, value) in reply.headers {
+        if name.eq_ignore_ascii_case("cache-control")
+            && matches!(value.as_str(), "no-store" | "private, no-store")
+        {
+            headers.insert(header::CACHE_CONTROL, value.parse().unwrap());
+            continue;
+        }
+        let bound = if name.eq_ignore_ascii_case("content-disposition")
+            && value.starts_with("attachment; filename=\"document.pdf\"; filename*=UTF-8''")
+        {
+            8192
+        } else {
+            2048
+        };
         if (name.eq_ignore_ascii_case("content-disposition")
             || name.starts_with("x-mathbank-")
             || name.starts_with("x-word-")
             || name.starts_with("x-export-"))
-            && value.len() <= 2048
+            && value.len() <= bound
         {
             if let (Ok(key), Some(value)) =
                 (header::HeaderName::try_from(name), safe_header(&value))
@@ -220,6 +235,17 @@ async fn request(State(s): State<Server>, req: Request) -> Response {
     let Ok(permit) = s.permits.clone().try_acquire_owned() else {
         return error(503, "本地任务繁忙，请稍后重试");
     };
+    if method == "GET" {
+        if let Some(id) = download::route(path) {
+            return download::share(
+                s.runtime.library().clone(),
+                id.to_owned(),
+                &parts.headers,
+                permit,
+            )
+            .await;
+        }
+    }
     let Ok(Ok(body)) = tokio::time::timeout(
         std::time::Duration::from_secs(30),
         to_bytes(body, BODY_LIMIT),

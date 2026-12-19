@@ -72,12 +72,20 @@ impl Bridge {
         let mut headers = BTreeMap::from([("content-type".into(), result.content_type.into())]);
         for (name, value) in result.headers {
             let key = name.to_ascii_lowercase();
+            let bound = if key == "content-disposition"
+                && req.path.starts_with("/api/document-projects/")
+                && value.starts_with("attachment; filename=\"document.pdf\"; filename*=UTF-8''")
+            {
+                8192
+            } else {
+                2048
+            };
             if (key == "content-disposition"
                 || key == "cache-control"
                 || key.starts_with("x-mathbank-")
                 || key.starts_with("x-export-")
                 || key.starts_with("x-word-"))
-                && value.len() <= 2048
+                && value.len() <= bound
                 && !value.chars().any(char::is_control)
             {
                 headers.insert(key, value);

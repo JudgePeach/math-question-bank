@@ -5,6 +5,7 @@ The driver uses one private directory and closes only the process it creates.
 """
 import argparse
 from html.parser import HTMLParser
+from hashlib import sha256
 import http.client
 import io
 import json
@@ -18,7 +19,8 @@ import tempfile
 import time
 from urllib.parse import urlencode
 from urllib.request import urlopen
-from zipfile import ZipFile
+from uuid import uuid4
+from zipfile import ZipFile, ZIP_STORED
 
 
 class Bootstrap(HTMLParser):
@@ -83,6 +85,10 @@ def browser_smoke(edge, temp, port, identifier, env):
         if proc.poll() is None:
             proc.terminate()
             proc.wait(timeout=10)
+
+
+def open_large_download(port, path):
+    return urlopen(f"http://127.0.0.1:{port}{path}", timeout=30)
 
 
 def run(desktop, cli, libraries, edge):
@@ -187,6 +193,51 @@ def run(desktop, cli, libraries, edge):
                 assert b"x+1=2" in archive.read("试卷正文.tex")
                 assert b"x+1=2" in archive.read("参考答案与解析.tex")
             call("GET","/api/runtime/pandoc/status",200)
+            task_id = str(uuid4())
+            call("POST","/api/library-transfer/tasks/export",202,{"client_request_id":task_id,"question_ids":[identifier]})
+            task_uri=f"/api/library-transfer/tasks/{task_id}"
+            for attempt in range(100):
+                task,_=call("GET",task_uri,200)
+                if task["status"]=="completed":
+                    break
+                assert task["status"] in ("queued","running"),task["status"]
+                time.sleep(.05)
+            assert task["status"]=="completed"
+            download=task_uri+"/download"
+            archive, info=call("GET",download,200)
+            assert archive.startswith(b"PK") and info["content-length"]==str(len(archive))
+            assert info["content-disposition"]==f'attachment; filename="MathBank-1questions-{task_id}.zip"'
+            small, info=call("GET",download,206,headers={"Range":"bytes=0-3"})
+            assert small==archive[:4] and info["content-range"]==f"bytes 0-3/{len(archive)}"
+            call("GET",download,416,headers={"Range":f"bytes={len(archive)}-"})
+            # Real export above validates normal operation. Grow its verified
+            # test fixture to exercise the >64 MiB browser transport separately.
+            state_dir=path/".system_generated"/"native-transfer"/task_id
+            archive_path=state_dir/"library.zip"
+            with ZipFile(archive_path,"a",compression=ZIP_STORED) as zf, zf.open("synthetic-size-fixture.bin","w") as file:
+                block=b"Q"*(1024*1024)
+                for _ in range(66):
+                    file.write(block)
+            with archive_path.open("rb") as file:
+                expected=sha256()
+                for block in iter(lambda:file.read(64*1024),b""):
+                    expected.update(block)
+            state_file=state_dir/"state.json"
+            state=json.loads(state_file.read_text(encoding="utf8"))
+            state["result"]["archive_sha256"]=expected.hexdigest()
+            state_file.write_text(json.dumps(state),encoding="utf8")
+            with open_large_download(port,download) as response:
+                assert int(response.headers["Content-Length"])==archive_path.stat().st_size > (64<<20)
+                actual=sha256()
+                for block in iter(lambda:response.read(64*1024),b""):
+                    actual.update(block)
+                assert actual.digest()==expected.digest()
+                checked.append(("GET",download,200))
+            projects,_=call("GET","/api/document-projects",200)
+            assert projects=={"projects":[]} and not (path/".system_generated"/"document_projects").exists()
+            legacy_project=f"/api/document-projects/{uuid4()}"
+            call("GET",legacy_project,404)
+            call("GET",legacy_project+"/source",404)
             call("POST","/api/upload/docx-task",501)
             call("POST","/api/shutdown",409,headers={"X-MathBank-Launch-Id":"stale"})
             call("POST","/api/shutdown",200,headers={"X-MathBank-Launch-Id":launch_id})

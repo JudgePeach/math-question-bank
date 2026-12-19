@@ -12,7 +12,9 @@
 | `POST /api/ai/draw_tikz`、`/api/ai/draw_tikz_from_image`、`/api/correct_tikz`、`/api/render_tikz` | 文字/原图/现有代码或错误指导；返回源码、参考图、可用时版式证据或渲染图 | 模型动作保留 `/api/native-engine/` 显式入口；限定几何语义、前置编译，无法验证的建议不冒充教研确认。渲染/导出需要对应本地编译工具，见组卷导出专项。 |
 | `POST /api/ai/parse-paper` | Form `latex_content,paper_title,image_mapping_json,generate_answers,source_format`；旧任意结构拆分、保真匹配、可补答案解析并分类 | `/api/import/source-draft` 只读可证结构，`/api/native-engine/ai/parse-paper` 一次获批的原文区间复核；不接受不存在的题、图、选项或答案。非编号/复杂输入仍保留源文，但不是旧广泛拆分及生成解析。 |
 | `POST /api/upload/docx-task`、`/api/upload/pdf-task` | multipart 文档与相应参数；`status,task_id,client_request_id`，部分 PDF 含工程和修订号 | `/api/import/{word-source,word-draft}` 与 `/api/native/{pdf,pdf-review}` 仅显式原件核对、局部证据及保守草稿。Word 混合公式/图层还原与云审查，PDF 的 MinerU/旧整页策略、质量复审、超范围/扫描页尚不等价。 |
-| `/api/tasks/{task_id}/{status,source,retain,cancel,resume}`、按 client_request_id 查询/取消；`/api/document-projects/*`；`POST /api/ai/{manual-crop-pdf,clear-temp-crops}` | 旧生命周期：排队/部分结果/原件下载/修订与证据/裁图登记/期满续留/受条件约束的恢复 | P7 仅有独立的模型回执，P8 仅有已选 PDF 阶段/裁片/原件预览；不会仿造旧任务状态，也不会恢复被弃用的云请求。旧入口仍是源码兼容工具的功能，独立版明确不支持。 |
+| `/api/tasks/{task_id}/{status,source,retain,cancel,resume}`、按 client_request_id 查询/取消；`/api/document-projects/*`；`POST /api/ai/{manual-crop-pdf,clear-temp-crops}` | 旧生命周期：排队/部分结果/原件下载/修订与证据/裁图登记/期满续留/受条件约束的恢复。冻结默认 `PDF_CLOUD_ONLY=True` 时工程列表为空，详情及原件为 404 | 原生默认保留屏蔽语义。仅 Windows 隔离库本地 `.env` 明确设置 `MATHBANK_NATIVE_HISTORIC_DOCS_READ=1` 时，旧 GET 列表/原件才读取既有本地 PDF 工程；不读取快照当作实时详情。无环境覆盖、锁文件初始化、缓存回填、续期、新建或写入。P7 独立模型回执、P8 局部证据不是旧任务状态；恢复、裁图和其余工程工作流保持不支持。 |
+
+已显式启用的历史工程，只有现存 `.lease`（共享）及 `.lock`（独占）能按旧协议安全获取时才读取。清单结构不完整、文件/目录为重解析点、本地原件缺失、长度或 SHA-256 不符，都不会返回原件或改动历史记录；不读取外置卷。列表只投影旧公共元数据，在普通文件上核算本地图大小；扫描和响应有界，跳过繁忙工程。附件维持旧 UTF-8 命名、`application/pdf`、`private, no-store`、`nosniff`。过期条目不出现在列表；持确切 ID 的请求若仍有已验原件，可如旧服务下载，不续期。
 
 验证入口（所有材料和凭证均为合成）：
 
@@ -20,3 +22,4 @@
 - `cargo test --offline --manifest-path native/Cargo.toml -p mathbank-api --test p10_document_contract`：同样输入走实际 Rust API，另测解题取回旧成功字段和跨重开的请求号不重复提交。
 - `cargo test --offline --manifest-path native/Cargo.toml -p mathbank-api --test p7 --test p7_classify_native --test p8_import_ai --test p8_import_routes`：显式入口、原件/图件、批准门控及失败不重发。
 - `python -I -B native/validation/p10_solve_http.py native/target/debug/mathbank.exe`：以新建临时库开真实 Axum，唯一提供者为合成回环。必须先看到实时增量再允许 mock 结束；中途断开客户端、不发送任一 token 也应获取消，以及重复 UUID 不产生额外发送。
+- `python -I -B native/validation/p10_historic_documents.py native/target/debug/mathbank.exe`：新建隔离合成库，以冻结工程 store/ASGI 创建并核对历史列表、原件字节及私有响应头。真实旧 Windows 排他锁必须挡住 Rust 下载；复查禁用、过期、本地文件篡改/缺失与未创建的新锁。

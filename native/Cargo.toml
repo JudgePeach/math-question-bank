@@ -35,4 +35,4 @@ url = "2"
 base64 = "0.22"
 quick-xml = "0.38"
 futures-util = "0.3"
-tokio = { version = "1", features = ["rt-multi-thread","macros","sync","time","process","net","io-util","signal"] }
+tokio = { version = "1", features = ["rt-multi-thread","macros","sync","time","process","net","io-util","signal","fs"] }

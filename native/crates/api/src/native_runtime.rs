@@ -81,7 +81,17 @@ impl Runtime {
             .instance_id()
             .map_err(|_| Problem(400, Box::new(json!({"message":"题库路径无效"}))))?;
         let library = Library::open_native(project)?;
-        let _ = library.retain_orphans();
+        // Do not inspect historical project files (or initialize missing
+        // project locks) while searching for unregistered uploads at startup.
+        // If an old project directory exists, or cannot be verified absent,
+        // retain all files for explicit offline review instead.
+        let old_projects = mathbank_document::DocumentPaths::from(library.project()).projects;
+        if old_projects
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            let _ = library.retain_orphans();
+        }
         Ok(Self {
             library,
             project_id: project_id.into(),
@@ -106,7 +116,7 @@ impl Runtime {
             "__mathbankNativeOnly":true,
             "__serverInstanceId":self.instance_id.to_string(),
             "__qaEnabled":self.library.policy_snapshot().qa_enabled,
-            "__pdfCloudOnly":false,
+            "__pdfCloudOnly":true,
             "__processingLimits":self.library.policy_snapshot(),
             "__paperSolutionLines":{"px":21.84,"max":51},
             "__paperCss":PAPER_CSS,
@@ -249,6 +259,7 @@ impl Runtime {
                 json!({
                     "runtime":"rust","compatibility_complete":false,"source_only_routes":SOURCE_ONLY,
                     "mupdf":cfg!(feature="mupdf"),"paid_fallback":false,
+                    "legacy_document_project_source_read":transport::historic_doc_read_enabled(&self.library),
                 }),
             ),
             ("GET", path) if path.starts_with("/api/agent/") => {
@@ -280,9 +291,15 @@ impl Runtime {
         if method == "HEAD" {
             response.body.clear();
         }
-        response
+        if !response
             .headers
-            .push(("cache-control".into(), "no-store".into()));
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("cache-control"))
+        {
+            response
+                .headers
+                .push(("cache-control".into(), "no-store".into()));
+        }
         response.headers.push((
             if matches!(method, "GET" | "HEAD") {
                 "x-mathbank-reader"
@@ -294,4 +311,34 @@ impl Runtime {
         ));
         response
     }
+}
+
+#[test]
+fn startup_leaves_old_documents_and_aged_image_in_place() {
+    use std::{
+        fs::{self, FileTimes},
+        time::{Duration, SystemTime},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let project = mathbank_storage::native_library::create(&temp.path().join("native")).unwrap();
+    let docs = mathbank_document::DocumentPaths::from(&project).projects;
+    fs::create_dir_all(docs.join("pending-legacy")).unwrap();
+    let manifest = docs.join("pending-legacy").join("project.json");
+    fs::write(&manifest, b"retained bytes").unwrap();
+    let image = project
+        .root()
+        .join("static/uploads/0123456789abcdef0123456789abcdef.png");
+    fs::create_dir_all(image.parent().unwrap()).unwrap();
+    fs::write(&image, b"historical input").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&image)
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(7200)))
+        .unwrap();
+    let runtime = Runtime::open(project).unwrap();
+    assert_eq!(runtime.health()["ready"], true);
+    assert_eq!(fs::read(image).unwrap(), b"historical input");
+    assert_eq!(fs::read(manifest).unwrap(), b"retained bytes");
+    assert!(!docs.join(".locks").exists());
 }

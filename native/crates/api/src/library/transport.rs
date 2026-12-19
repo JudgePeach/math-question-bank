@@ -1,7 +1,12 @@
 //! Body decoding is shared by IPC and the optional HTTP adapter.
 use super::*;
+#[path = "../document_projects_read.rs"]
+mod doc_projects_read;
 #[path = "../p8.rs"]
 mod p8;
+pub(crate) fn historic_doc_read_enabled(library: &Library) -> bool {
+    doc_projects_read::enabled(library)
+}
 use mathbank_assets::{lifecycle, upload, Assets};
 
 pub struct Response {
@@ -29,6 +34,7 @@ fn lab_url(url: &str) -> Option<String> {
 pub fn handles(method: &str, path: &str) -> bool {
     path.starts_with("/api/native-engine/")
         || p8::handles(method, path)
+        || doc_projects_read::handles(method, path)
         || crate::p9::handles(method, path)
         || (method == "POST" && path.trim_end_matches('/') == "/api/ai/solve")
         || super::handles(method, path)
@@ -134,6 +140,9 @@ impl Library {
         let path = url.split('?').next().unwrap_or_default();
         if !handles(method, path) {
             return Err(error(404, "未找到本地资源"));
+        }
+        if doc_projects_read::handles(method, path) {
+            return doc_projects_read::respond(self, method, path);
         }
         let assets = Assets::from(&self.project);
         if path.starts_with("/static/uploads/") {

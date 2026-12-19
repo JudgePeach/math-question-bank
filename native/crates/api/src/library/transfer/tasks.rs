@@ -230,6 +230,13 @@ impl Library {
         Ok((dir, v))
     }
     pub fn open_share_download(&self, id: &str) -> Result<fs::File> {
+        self.open_http_share_download(id)
+            .map(|(file, _, _, _)| file)
+    }
+    pub(crate) fn open_http_share_download(
+        &self,
+        id: &str,
+    ) -> Result<(fs::File, u64, u64, String)> {
         let (dir, state) = self.task_snapshot(id)?;
         if state["operation"] != "export" || state["status"] != "completed" {
             return Err(error(409, "分享包尚未生成"));
@@ -237,11 +244,14 @@ impl Library {
         let mut file = files::open(&archive(&dir)).map_err(|_| error(410, "分享包已失效"))?;
         let mut digest = Sha256::new();
         std::io::copy(&mut file, &mut digest).map_err(disk)?;
-        if state["result"]["archive_sha256"] != format!("{:x}", digest.finalize()) {
+        let sha = format!("{:x}", digest.finalize());
+        if state["result"]["archive_sha256"] != sha {
             return Err(bad("分享包校验失败"));
         }
         file.rewind().map_err(disk)?;
-        Ok(file)
+        let len = file.metadata().map_err(disk)?.len();
+        let count = state["result"]["question_count"].as_u64().unwrap_or(0);
+        Ok((file, len, count, sha))
     }
     fn export_share(&self, path: &Path, options: &Value) -> Result<Value> {
         let _gate = self.lifecycle.lock().map_err(|_| error(503, "题库忙"))?;

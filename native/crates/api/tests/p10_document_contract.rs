@@ -192,7 +192,10 @@ fn unsupported_old_routes_are_truthful_in_the_native_only_runtime() {
         ("POST", "/api/upload/docx-task"),
         ("POST", "/api/upload/pdf-task"),
         ("GET", "/api/tasks/by-request/synthetic/status"),
-        ("GET", "/api/document-projects"),
+        (
+            "POST",
+            "/api/document-projects/00000000-0000-0000-0000-000000000000/resume",
+        ),
         ("POST", "/api/ai/manual-crop-pdf"),
     ] {
         let data = fixture::read(runtime.request(method, path, "", vec![], None), 501);
