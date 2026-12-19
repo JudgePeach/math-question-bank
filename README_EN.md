@@ -5,6 +5,8 @@
 > **Windows desktop trial (source branch only):** Install the existing Python dependencies, Rust toolchain, Visual Studio C++ Build Tools and WebView2. From the repository root, run `cargo build --locked --manifest-path native/Cargo.toml -p mathbank-desktop`, then `python -B -m native.validation.desktop`. Each run creates a blank trial library by default. Note its `p4-…` name in the terminal and use `python -B -m native.validation.desktop --reuse <lab-name>` to reopen it. The local Git checkout must include the original baseline commit.
 >
 > The trial supports entry, search, editing, paper assembly, Markdown import and LaTeX export. It writes through an isolated Python process over pipes, with a 64 MiB limit per request or response and no listening HTTP port. Trial data stays in `.system_generated/native-validation/` and is never automatically merged into the regular library. Continue to use 3.1.1 below for daily work. Mac hardware validation is pending. There is no native release yet.
+>
+> To try the Rust writer, run `python -B -m native.validation.desktop --native-writer`. In the new `p5-…` library Rust handles questions, curricula, duplicate checks, settings and saved papers. The Python compatibility process has read-only database access. Reopen each trial library with its original name.
 
 > **Native read-only search (isolated copies):** Run `cargo build --locked --release --manifest-path native/Cargo.toml -p mathbank-cli` from the repository root. On Windows, use `native\target\release\mathbank.exe search "D:\MathBank-Lab" -q "函数" -n 3` to read a copy containing a schema 16 `math_question_bank.db`. Add `--format json` for candidate summaries. See the [Agent guide](docs/AI_DATABASE_GUIDE.md).
 >

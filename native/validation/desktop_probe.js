@@ -10,6 +10,8 @@ window.addEventListener('load', async () => {
         const res = await fetch(path, init);
         assert(res.ok);
         if (native) assert(res.headers.get('x-mathbank-reader') === 'rust');
+        if (window.__mathbankWriter === 'rust' && init?.method && /^\/api\/(?:questions(?:\/\d+)?|paper\/save)$/.test(path))
+            assert(res.headers.get('x-mathbank-writer') === 'rust');
         return res.json();
     }
     const form = (values, method = 'POST') => {

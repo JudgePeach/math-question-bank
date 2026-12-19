@@ -1,5 +1,7 @@
 //! Types shared by the desktop, HTTP and command-line adapters.
 pub mod config;
+pub mod files;
+pub mod fractions;
 pub mod paths;
 
 use serde::Serialize;

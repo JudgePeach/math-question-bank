@@ -311,7 +311,11 @@ fn project(
                 .retain(|k, _| !matches!(k.as_str(), "id" | "source_question_id"));
             range_meta(link);
         }
-        let paths = mappings.remove(&id).unwrap_or_default();
+        let mut paths = mappings.remove(&id).unwrap_or_default();
+        // The web ORM relationship follows insertion order, unlike AgentReader.
+        if detail {
+            paths.sort_by_key(|item| item["id"].as_i64());
+        }
         let sub = paths
             .iter()
             .find(|p| p["version_code"] == version)

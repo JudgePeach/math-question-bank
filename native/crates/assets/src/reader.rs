@@ -66,7 +66,7 @@ pub fn resolve(assets: &Assets, reference: &str) -> Option<(PathBuf, String, Ima
     Some((current, format!("/static/uploads/{name}"), format))
 }
 
-fn open_file(path: PathBuf) -> io::Result<File> {
+pub(crate) fn open_file(path: PathBuf) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -85,6 +85,32 @@ fn open_file(path: PathBuf) -> io::Result<File> {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     Ok(file)
+}
+
+/// Validate and sign the very same opened file, without following a final link.
+pub fn signature(assets: &Assets, reference: &str, max_pixels: u64) -> Option<(String, String)> {
+    use image::ImageDecoder;
+    let (path, url, format) = resolve(assets, reference)?;
+    let file = open_file(path).ok()?;
+    let reader = ImageReader::new(BufReader::new(file))
+        .with_guessed_format()
+        .ok()?;
+    if reader.format() != Some(format) {
+        return None;
+    }
+    let mut decoder = reader.into_decoder().ok()?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > max_pixels {
+        return None;
+    }
+    let orientation = decoder.orientation().ok()?;
+    let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
+    image.apply_orientation(orientation);
+    let rgba = image.into_rgba8();
+    Some((
+        url,
+        super::pixel_signature(rgba.width(), rgba.height(), rgba.as_raw())?,
+    ))
 }
 
 pub fn describe(assets: &Assets, reference: &str, roles: &Value) -> Value {

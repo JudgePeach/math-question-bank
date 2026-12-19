@@ -1,6 +1,9 @@
 # AGENTS.md - 本地化数学题库管理系统 开发与 AI 代理指南
 
-## Rust / Tauri 隔离重构（P0 至 P4）
+## Rust / Tauri 隔离重构（P0 至 P5）
+
+- P5 从原版提交新建隔离库。运行 `python -B -m native.validation.desktop --native-writer` 启用 Rust 事务写入，或用 `--reuse p5-…` 重开。P4 和 P5 分开保留，不能相互切换写入方。P5 的 `mathbank-storage::writer` 在进程持有运行锁期间使用 SQLite WAL、外键、FULL 同步和立即事务。教材切换通过提交前后摘要恢复，工程题卡与回执共用事务和跨进程工程锁，临时图只在提交失败时撤回本次创建的副本。查重只提供候选，冲突须用户确认，不自动合并。兼容进程以只读方式连接 SQLite，禁用数据库初始化，继续提供未迁移的文档、AI 和导出服务。
+- 在根目录运行 `cargo build --locked --manifest-path native/Cargo.toml -p mathbank-api --example writer_probe` 和 `python -B -m native.validation.p5_writer`，比较冻结 Python 版与 Rust 请求、13 张表、临时图和完整性。运行 `cargo test --locked --manifest-path native/Cargo.toml -p mathbank-api --tests` 覆盖写入竞争、中断、回滚、配置与工程锁。按下方桌面命令构建后附加 `--native-writer --validate` 验证首次运行和重开。新写入方只限实验区，正式库、原版导出和发行流程保持原状。
 
 - P4 试用客户端位于 `native/client`，保留 `native/desktop` 离线渲染探针。`python -B -m native.validation.desktop` 从原版提交生成 `.system_generated/native-validation/p4-*` 隔离库，`--reuse <试用库名>` 仅重开同一实验区的已标记副本。每库单实例，独立 WebView 数据和窗口状态。`build.rs` 按清单嵌入静态资源，禁止打入 uploads、本机配置或额外脚本。`static/js/client.js` 在 `api.js` 前加载：浏览器走 HTTP，桌面同源请求走 Tauri IPC，Rust 读取已支持的网页题目列表和详情，未迁移功能经有编号的管道传给隔离 Python ASGI 子进程，单次请求/响应上限 64 MiB。Python 持运行锁并独占业务写入，不启动 HTTP 服务，失联不自动重发。正常另存为需原生对话框；未保存编辑恢复为新草稿。
 - 从根目录运行 `cargo build --locked --manifest-path native/Cargo.toml -p mathbank-desktop --bin mathbank-desktop --example desktop_probe` 后，`python -B -m native.validation.desktop --validate` 在全新合成库执行 WebView 首次及重开两轮，Windows 另用 `--lifecycle` 验证普通窗口、单实例、正常关闭与窗口状态。安装测试环境 Playwright 后执行 `python -B -m native.validation.p4_http <p0-运行名>`（可指定 `--channel`），对照桌面/手机宽度的独立 HTTP 入口。WebView 验证包括图片解码、Markdown 拖放、A4 公式、试卷保存、LaTeX ZIP 和草稿恢复；系统文件对话框、真实 macOS Intel/Apple Silicon 交互另验。不得把 Windows 报告视作双平台签收。

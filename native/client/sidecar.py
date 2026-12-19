@@ -1,6 +1,7 @@
-"""P4 only. Serve the archived app over inherited pipes, never a socket."""
+"""Archived compatibility routes over inherited pipes, never a socket."""
 import asyncio
 import base64
+from contextlib import asynccontextmanager
 import io
 import json
 import os
@@ -13,10 +14,75 @@ ROOT = Path.cwd().resolve()
 MAX_FRAME = 96 * 1024 * 1024
 MAX_BODY = 64 * 1024 * 1024
 REVISION = "7522ac3aa20f3cfe58eec81697a5934f3568fe8a"
+RUST_WRITER = ROOT.name.startswith("p5-")
+_seen = {}
+
+
+def refresh_settings(main):
+    from dotenv import dotenv_values
+    for path in (ROOT / "data_backup/custom_metadata.json", ROOT / ".env"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        stat = path.stat()
+        stamp = stat.st_mtime_ns, stat.st_size, stat.st_ino
+        if _seen.get(path) == stamp:
+            continue
+        if path.name == ".env":
+            for key, value in dotenv_values(path, interpolate=False).items():
+                if key.startswith(("DEEPSEEK_", "SILICONFLOW_", "ALI_BAILIAN_", "ZHONGZHAN_",
+                                   "MINERU_", "OCR_PREFER_", "PREFER_", "MATHBANK_CLASSIFY_")):
+                    os.environ[key] = value or ""
+        else:
+            main.METADATA_CACHE = json.loads(path.read_text(encoding="utf-8"))
+        _seen[path] = stamp
+
+
+def readonly_app():
+    """Adapt only the pinned lab copy; never run its database startup hooks."""
+    import sqlite3
+    from unittest.mock import patch
+    from sqlalchemy import event
+    from mathbank import database, backup
+    from mathbank.paths import DATABASE_FILE
+
+    @event.listens_for(database.engine, "do_connect")
+    def connect(_dialect, _record, _args, _kwargs):
+        conn = sqlite3.connect(DATABASE_FILE.as_uri() + "?mode=ro", uri=True, check_same_thread=False)
+        conn.execute("PRAGMA query_only=ON")
+        return conn
+
+    with database.engine.connect() as conn:
+        if conn.exec_driver_sql("PRAGMA user_version").scalar_one() != 16:
+            raise RuntimeError("native database not ready")
+        try:
+            conn.exec_driver_sql("UPDATE questions SET id=id WHERE 0")
+        except Exception as exc:
+            if getattr(exc.orig, "sqlite_errorcode", None) != sqlite3.SQLITE_READONLY:
+                raise
+        else:
+            raise RuntimeError("compatibility database is writable")
+    with patch.object(backup, "acquire_runtime_lock", return_value=None), \
+            patch.object(database, "init_db", return_value=None):
+        import main
+    return main
+
+
+@asynccontextmanager
+async def lifespan(main):
+    if RUST_WRITER:
+        try:
+            yield
+        finally:
+            main.DOCUMENT_TASKS.shutdown(wait=False)
+    else:
+        async with main.app.router.lifespan_context(main.app):
+            yield
 
 
 async def dispatch(main, payload):
     path = urlsplit(payload["path"])
+    if RUST_WRITER:
+        refresh_settings(main)
     if path.path == "/api/desktop/busy" and payload["method"] == "GET":
         from mathbank.tiered_storage import document_workers_busy
         busy = document_workers_busy(main.DOCUMENT_TASKS._records)
@@ -42,6 +108,12 @@ async def dispatch(main, payload):
     }
     if scope["path"].rstrip("/") == "/api/shutdown":
         return error(409, "请从桌面窗口退出")
+    if RUST_WRITER and payload["method"] not in ("GET", "HEAD"):
+        route = scope["path"].rstrip("/")
+        if (route.startswith(("/api/library-transfer", "/api/config/", "/api/papers", "/api/knowledge-points"))
+                or route in ("/api/paper/save", "/api/settings/save")
+                or (route.startswith("/api/questions") and route != "/api/questions/check-duplicates")):
+            return error(409, "此操作必须由原生题库处理")
     result = {}
     data = io.BytesIO()
     received = False
@@ -104,9 +176,10 @@ async def serve(main, pipe):
             response = error(500, "本地处理异常，请核对保存状态后再操作")
         await reply({"id": message["id"], "response": response})
 
-    async with main.app.router.lifespan_context(main.app):
+    async with lifespan(main):
         await reply({"startup": {
             "__mathbankDesktop": True,
+            "__mathbankWriter": "rust" if RUST_WRITER else "python",
             "__serverInstanceId": main.SERVER_INSTANCE_ID, "__qaEnabled": community_qa_enabled(),
             "__pdfCloudOnly": main.PDF_CLOUD_ONLY, "__processingLimits": main.public_processing_limits(),
             "__paperSolutionLines": {"px": SOLUTION_LINE_PX, "max": MAX_SOLUTION_LINES},
@@ -126,15 +199,18 @@ async def serve(main, pipe):
 
 
 def start():
-    if (ROOT.parent != LAB.resolve() or not ROOT.name.startswith("p4-")
+    if (ROOT.parent != LAB.resolve() or not ROOT.name.startswith(("p4-", "p5-"))
             or (ROOT / ".mathbank-lab").read_text(encoding="ascii") != REVISION
             or any((ROOT / part).resolve() != ROOT / part for part in
-                   ("main.py", "mathbank", "static", "math_question_bank.db", ".system_generated", "data_backup"))):
+                   ("main.py", "mathbank", "static", "math_question_bank.db", ".system_generated", "data_backup", ".env"))):
         raise SystemExit("Invalid desktop lab")
     pipe = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     sys.path.insert(0, str(ROOT))
-    import main
+    if RUST_WRITER:
+        main = readonly_app()
+    else:
+        import main
     from mathbank.paths import PROJECT_ROOT
     if PROJECT_ROOT.resolve() != ROOT or main.IS_TESTING:
         raise SystemExit("Unexpected service root")

@@ -60,7 +60,7 @@ fn placeholders(count: usize) -> String {
         .join(",")
 }
 
-pub(crate) fn read_rows(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<Json>> {
+pub fn read_rows(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<Json>> {
     if ids.is_empty() || ids.len() > 100 || ids.iter().any(|id| *id < 1) {
         return Err(invalid("ids must contain 1..100 positive integers"));
     }
@@ -82,7 +82,7 @@ pub(crate) fn read_rows(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<
     Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
 }
 
-pub(crate) fn sequence_map(conn: &Connection) -> rusqlite::Result<HashMap<i64, i64>> {
+pub fn sequence_map(conn: &Connection) -> rusqlite::Result<HashMap<i64, i64>> {
     let has_display_order = conn
         .prepare("SELECT display_order FROM questions LIMIT 0")
         .is_ok();
@@ -359,7 +359,7 @@ pub(crate) fn references(
     Ok(result)
 }
 
-pub(crate) fn image_roles(row: &Json) -> IndexMap<String, Vec<String>> {
+pub fn image_roles(row: &Json) -> IndexMap<String, Vec<String>> {
     let mut result = IndexMap::<String, Vec<String>>::new();
     for (field, role) in [
         ("content", "content"),

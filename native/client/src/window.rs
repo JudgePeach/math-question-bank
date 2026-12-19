@@ -185,7 +185,7 @@ pub fn arguments() -> Result<Launch, Box<dyn std::error::Error>> {
             .root()
             .file_name()
             .and_then(|s| s.to_str())
-            .is_some_and(|s| s.starts_with("p4-"))
+            .is_some_and(|s| s.starts_with("p4-") || s.starts_with("p5-"))
         || fs::read_to_string(root.root().join(".mathbank-lab"))?
             != "7522ac3aa20f3cfe58eec81697a5934f3568fe8a"
         || !python.is_absolute()

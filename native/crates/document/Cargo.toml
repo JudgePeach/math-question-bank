@@ -7,3 +7,4 @@ publish.workspace = true
 
 [dependencies]
 mathbank-core.workspace = true
+uuid = "1"

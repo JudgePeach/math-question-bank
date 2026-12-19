@@ -2,6 +2,7 @@
 pub mod migration;
 pub mod readonly;
 pub mod schema;
+pub mod writer;
 
 use mathbank_core::{paths::Project, Error};
 use std::{

@@ -13,5 +13,7 @@ thiserror.workspace = true
 dunce = "1"
 shlex = "1"
 
-[dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

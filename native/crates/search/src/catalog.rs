@@ -75,13 +75,41 @@ pub fn knowledge_points(
     limit: u32,
     offset: u64,
 ) -> rusqlite::Result<Json> {
+    directory(
+        conn,
+        query,
+        version_code,
+        compulsory,
+        chapter,
+        knowledge,
+        limit,
+        offset,
+        None,
+    )
+}
+
+/// The web editor also matches child sections of a selected hierarchy node.
+/// Agent clients retain their exact section filter and smaller page limit.
+#[allow(clippy::too_many_arguments)]
+pub fn directory(
+    conn: &Connection,
+    query: &str,
+    version_code: &str,
+    compulsory: &str,
+    chapter: &str,
+    knowledge: &str,
+    limit: u32,
+    offset: u64,
+    hierarchy: Option<&Json>,
+) -> rusqlite::Result<Json> {
     let query = valid_text(query, "knowledge point query", 200)?;
     let version = valid_text(version_code, "version_code", 100)?;
     let compulsory = valid_text(compulsory, "compulsory", 100)?;
     let chapter = valid_text(chapter, "chapter", 100)?;
     let knowledge = valid_text(knowledge, "knowledge", 100)?;
-    if !(1..=100).contains(&limit) || offset > i64::MAX as u64 {
-        return Err(invalid("limit must be 1..100 and offset must fit SQLite"));
+    let bound = if hierarchy.is_some() { 1000 } else { 100 };
+    if !(1..=bound).contains(&limit) || offset > i64::MAX as u64 {
+        return Err(invalid("invalid knowledge point page"));
     }
 
     if conn
@@ -133,8 +161,27 @@ pub fn knowledge_points(
         ];
         parameters.push(Value::Text(version.clone()));
         for (field, value) in path_filters {
-            path.push(format!("p.{field}=?"));
-            parameters.push(Value::Text(value));
+            let mut options = vec![format!("p.{field}=?")];
+            parameters.push(Value::Text(value.clone()));
+            if field == "knowledge" {
+                for row in hierarchy.and_then(Json::as_array).into_iter().flatten() {
+                    if row["ancestors"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|v| v == &value))
+                    {
+                        options.push("(p.compulsory=? AND p.chapter=? AND p.knowledge=?)".into());
+                        for k in ["compulsory", "chapter", "knowledge"] {
+                            parameters.push(Value::Text(
+                                row[k]
+                                    .as_str()
+                                    .ok_or_else(|| invalid("invalid hierarchy"))?
+                                    .to_owned(),
+                            ));
+                        }
+                    }
+                }
+            }
+            path.push(format!("({})", options.join(" OR ")));
         }
         clauses.push(format!(
             "EXISTS(SELECT 1 FROM knowledge_point_curriculums p WHERE {})",

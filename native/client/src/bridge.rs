@@ -35,6 +35,8 @@ struct InFlight {
 type Pending = Arc<Mutex<Option<HashMap<u64, InFlight>>>>;
 pub struct Bridge {
     pub root: Project,
+    library: Option<mathbank_api::library::Library>,
+    native_writes: AtomicU64,
     child: Mutex<Child>,
     input: Mutex<Option<ChildStdin>>,
     pending: Pending,
@@ -62,6 +64,19 @@ fn frame(input: &mut impl BufRead) -> io::Result<Vec<u8>> {
 
 impl Bridge {
     pub fn start(root: Project, python: PathBuf) -> io::Result<Self> {
+        let library = if root
+            .root()
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.starts_with("p5-"))
+        {
+            Some(
+                mathbank_api::library::Library::open_lab(root.clone())
+                    .map_err(|_| io::Error::other("cannot open isolated writer"))?,
+            )
+        } else {
+            None
+        };
         let mut command = Command::new(python);
         command
             .args(["-I", "-B", "-u", "-X", "utf8"])
@@ -123,6 +138,8 @@ impl Bridge {
         };
         Ok(Self {
             root,
+            library,
+            native_writes: AtomicU64::new(0),
             child: Mutex::new(child),
             input: Mutex::new(Some(input)),
             pending,
@@ -133,11 +150,13 @@ impl Bridge {
     }
 
     pub fn busy(&self) -> bool {
-        self.pending
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|p| p.values().any(|request| request.writes))
+        self.native_writes.load(Ordering::Acquire) > 0
+            || self
+                .pending
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|p| p.values().any(|request| request.writes))
     }
 
     pub fn close(&self) {
@@ -163,6 +182,48 @@ impl Bridge {
         }
         if self.pending.lock().unwrap().is_none() {
             return Err("本地服务已断开，请重新打开试用库");
+        }
+        if let Some(library) = &self.library {
+            if mathbank_api::library::handles(&req.method, path) {
+                let body = STANDARD.decode(&req.body).map_err(|_| "请求编码无效")?;
+                if body.len() > 64 * 1024 * 1024 {
+                    return Err("请求过大");
+                }
+                let data = if body.is_empty() {
+                    Value::Null
+                } else {
+                    serde_json::from_slice(&body).map_err(|_| "请求格式错误")?
+                };
+                let revision = req
+                    .headers
+                    .get("x-question-delete-revision")
+                    .map(String::as_str);
+                if req.method != "GET" {
+                    self.native_writes.fetch_add(1, Ordering::AcqRel);
+                }
+                let result = library.request(&req.method, &req.path, &data, revision);
+                if req.method != "GET" {
+                    self.native_writes.fetch_sub(1, Ordering::AcqRel);
+                }
+                let (status, value) = match result {
+                    Ok(v) => (200, v),
+                    Err(e) => (e.0, *e.1),
+                };
+                let role = if req.method == "GET" {
+                    "x-mathbank-reader"
+                } else {
+                    "x-mathbank-writer"
+                };
+                return Ok(Response {
+                    status,
+                    headers: BTreeMap::from([
+                        ("content-type".into(), "application/json".into()),
+                        (role.into(), "rust".into()),
+                        ("cache-control".into(), "no-store".into()),
+                    ]),
+                    body: STANDARD.encode(value.to_string()),
+                });
+            }
         }
         if req.method == "GET" && path.starts_with("/api/questions") {
             let _read = self.settings.read().unwrap();

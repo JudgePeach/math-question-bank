@@ -10,9 +10,9 @@ from pathlib import Path
 from .baseline import LAB, PROJECT_ROOT, REVISION, checkout
 
 
-def prepare():
+def prepare(native_writer=False):
     LAB.mkdir(parents=True, exist_ok=True)
-    root = Path(tempfile.mkdtemp(dir=LAB, prefix="p4-"))
+    root = Path(tempfile.mkdtemp(dir=LAB, prefix="p5-" if native_writer else "p4-"))
     checkout(root)
     (root / ".mathbank-lab").write_text(REVISION, encoding="ascii")
     return root
@@ -77,18 +77,21 @@ def windows_lifecycle(root, binary):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reuse")
+    parser.add_argument("--native-writer", action="store_true", help="Use a fresh Rust-owned P5 lab")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--validate", action="store_true")
     parser.add_argument("--lifecycle", action="store_true")
     args = parser.parse_args()
-    if args.reuse and not re.fullmatch(r"p4-[a-z0-9_-]{8}", args.reuse):
+    if args.reuse and not re.fullmatch(r"p[45]-[a-z0-9_-]{8}", args.reuse):
         parser.error("expected a lab name")
+    if args.reuse and args.native_writer and not args.reuse.startswith("p5-"):
+        parser.error("cannot change the writer on a P4 lab")
     if (args.validate or args.lifecycle) and (args.reuse or args.prepare_only):
         parser.error("validation always uses a fresh lab")
     if args.lifecycle and (args.validate or sys.platform != "win32" or args.release):
         parser.error("lifecycle uses the regular Windows debug binary")
-    root = LAB / args.reuse if args.reuse else prepare()
+    root = LAB / args.reuse if args.reuse else prepare(args.native_writer)
     print(root.name, flush=True)
     if not args.prepare_only:
         target = PROJECT_ROOT / "native" / "target" / ("release" if args.release else "debug")
