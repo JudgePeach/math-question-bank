@@ -316,7 +316,7 @@ fn searchable_text(value: &str) -> String {
     result
 }
 
-pub(crate) fn image_spans(value: &str, search: bool) -> Vec<(usize, usize)> {
+pub fn image_spans(value: &str, search: bool) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     if !value.contains("![") && !value.contains('\\') && !value.contains('<') {
         return spans;

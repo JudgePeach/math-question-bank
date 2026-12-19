@@ -70,10 +70,10 @@ impl Bridge {
             .and_then(|s| s.to_str())
             .is_some_and(|s| s.starts_with("p5-"))
         {
-            Some(
-                mathbank_api::library::Library::open_lab(root.clone())
-                    .map_err(|_| io::Error::other("cannot open isolated writer"))?,
-            )
+            let library = mathbank_api::library::Library::open_lab(root.clone())
+                .map_err(|_| io::Error::other("cannot open isolated writer"))?;
+            let _ = library.retain_orphans();
+            Some(library)
         } else {
             None
         };

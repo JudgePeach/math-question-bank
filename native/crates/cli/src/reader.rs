@@ -32,14 +32,14 @@ fn normalize_version(value: &str) -> Result<String, Error> {
     }
 }
 
-fn metadata(root: &Project) -> serde_json::Value {
+pub(super) fn metadata(root: &Project) -> serde_json::Value {
     std::fs::File::open(root.custom_metadata())
         .ok()
         .and_then(|f| serde_json::from_reader(io::BufReader::new(f)).ok())
         .unwrap_or_default()
 }
 
-fn active_version(data: &serde_json::Value) -> Result<String, Error> {
+pub(super) fn active_version(data: &serde_json::Value) -> Result<String, Error> {
     if let Some(version) = data.get("curriculum_version") {
         return normalize_version(version.as_str().ok_or(Error::Config)?);
     }

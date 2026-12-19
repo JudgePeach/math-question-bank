@@ -142,7 +142,7 @@ pub(super) fn create(c: &Connection, v: &Value) -> Result<Value> {
     insert(c, &point)?;
     Ok(point)
 }
-fn insert(c: &Connection, point: &Value) -> Result<()> {
+pub(super) fn insert(c: &Connection, point: &Value) -> Result<()> {
     let code = label(&point["code"], 100)?;
     // Preserve leading spaces from the bundled directory, just like the Python seeder.
     label(&point["name"], 200)?;

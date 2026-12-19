@@ -9,6 +9,8 @@
 > 若要试用 Rust 写入，请运行 `python -B -m native.validation.desktop --native-writer`。新建的 `p5-…` 库由 Rust 负责题目、教材、查重、设置和试卷记录，Python 兼容进程只有数据库读取权限。两种试用库独立保存，请用原名称重开。
 >
 > 在隔离副本上测试备份时，先运行 `cargo build --locked --manifest-path native/Cargo.toml -p mathbank-cli`。用 `native\target\debug\mathbank.exe backup <试用库绝对路径> <新ZIP绝对路径>` 创建备份，或用 `native\target\debug\mathbank.exe verify-backup <ZIP路径>` 校验。文件名须以 `.zip` 结尾。默认遇缺图中止，显式追加 `--allow-missing` 才生成带缺图声明的 v3 包。运行 `python -B -m native.validation.desktop --restore <ZIP路径>` 可将 Schema 16 备份还原到全新的试用库。原数据目录保持不变，配置密钥、浏览器草稿和原始文档需另外保管。
+>
+> 通过同一程序运行 `share-export <试用库绝对路径> <新ZIP绝对路径> [题目ID…]` 可按指定顺序打包题目，不指定 ID 时导出全库，最多 5 万题。用 `share-inspect <ZIP路径>` 校验，再用 `share-import <p5试用库绝对路径> <ZIP绝对路径>` 备份并追加。再次追加相同文件需要 `--confirm-repeat <包的SHA-256>`。分享包不含试卷。运行 `derive <p5试用库绝对路径>` 可重建 data_backup 下的 JSON、备课 Markdown 和两份来源声明。
 
 > **原生只读检索（隔离副本）**：从仓库根目录运行 `cargo build --locked --release --manifest-path native/Cargo.toml -p mathbank-cli`。在 Windows 上用 `native\target\release\mathbank.exe search "D:\MathBank-Lab" -q "函数" -n 3` 查询指定副本，添加 `--format json` 获取候选摘要。目录须包含 Schema 16 的 `math_question_bank.db`。参见 [Agent 指南](docs/AI_DATABASE_GUIDE.md)。
 >

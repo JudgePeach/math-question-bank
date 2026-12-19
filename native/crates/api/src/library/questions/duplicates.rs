@@ -40,7 +40,11 @@ pub(super) fn visible(q: &Value) -> Result<Vec<String>> {
     Ok(pictures(q)?.0)
 }
 
-fn prepare(library: &Library, q: &Value, incoming: bool) -> Result<(Fingerprint, Vec<String>)> {
+pub(in crate::library) fn prepare(
+    library: &Library,
+    q: &Value,
+    incoming: bool,
+) -> Result<(Fingerprint, Vec<String>)> {
     let mut input = Input {
         content: text(q, "content").to_owned(),
         question_type: text(q, "question_type").to_owned(),

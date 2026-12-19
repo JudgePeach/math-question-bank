@@ -279,6 +279,73 @@ fn range_meta(reference: &mut Json) {
     }
 }
 
+/// Portable v1 rows include the point definition as well as each link's evidence.
+/// Never expose transient display numbers or internal relationship row IDs.
+pub fn exchange_rows(
+    c: &Connection,
+    ids: &[i64],
+    version: &str,
+    hidden: bool,
+) -> Result<Vec<Json>> {
+    let mut rows = details::read_rows(c, ids)?;
+    if rows.len() != ids.len() {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    let mut labels = details::source_labels(c, ids)?;
+    let originals: Vec<_> = rows
+        .iter()
+        .map(|r| hidden.then(|| decode(r, "image_paths", json!([]))))
+        .collect();
+    project(c, &mut rows, version, true, false, &HashMap::new())?;
+    let mut stmt=c.prepare_cached("SELECT k.original_name,k.source,k.aliases,r.position FROM knowledge_points k
+        JOIN question_knowledge_points r ON k.code=r.point_code WHERE r.question_id=? AND r.point_code=?")?;
+    let mut definitions = HashMap::new();
+    for ((row, orig), id) in rows.iter_mut().zip(originals).zip(ids) {
+        if let Some(images) = orig {
+            row["image_paths"] = images
+        }
+        row.as_object_mut()
+            .unwrap()
+            .retain(|k, _| !matches!(k.as_str(), "seq_num" | "version_code"));
+        row["source_labels"] = json!(labels.remove(id).unwrap_or_default());
+        for r in row["question_references"].as_array_mut().unwrap() {
+            r.as_object_mut().unwrap().remove("seq_num");
+        }
+        let paths = row["curriculum_mappings"].as_array_mut().unwrap();
+        paths.sort_by(|a, b| a["version_code"].as_str().cmp(&b["version_code"].as_str()));
+        for path in paths {
+            path.as_object_mut()
+                .unwrap()
+                .retain(|k, _| !matches!(k.as_str(), "id" | "question_id"));
+        }
+        for p in row["knowledge_points"].as_array_mut().unwrap() {
+            let code = p["code"]
+                .as_str()
+                .ok_or(rusqlite::Error::InvalidQuery)?
+                .to_owned();
+            let (name, source, aliases, pos) =
+                stmt.query_row(rusqlite::params![id, code], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ))
+                })?;
+            if !definitions.contains_key(&code) {
+                definitions.insert(code.clone(), crate::catalog::curriculum_paths(c, &code)?);
+            }
+            p["original_name"] = name.into();
+            p["source"] = source.into();
+            p["aliases"] =
+                serde_json::from_str(&aliases).map_err(|_| rusqlite::Error::InvalidQuery)?;
+            p["position"] = pos.into();
+            p["curriculum_paths"] = definitions[&code].clone();
+        }
+    }
+    Ok(rows)
+}
+
 fn project(
     c: &Connection,
     rows: &mut [Json],

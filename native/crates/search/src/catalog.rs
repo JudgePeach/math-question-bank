@@ -255,7 +255,7 @@ pub fn directory(
     }))
 }
 
-fn curriculum_paths(conn: &Connection, code: &str) -> rusqlite::Result<Json> {
+pub fn curriculum_paths(conn: &Connection, code: &str) -> rusqlite::Result<Json> {
     if conn
         .prepare("SELECT version_code,compulsory,chapter,knowledge,reference_section,level FROM knowledge_point_curriculums LIMIT 0")
         .is_err()

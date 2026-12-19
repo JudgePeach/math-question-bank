@@ -2,6 +2,7 @@
 
 ## Rust / Tauri 隔离重构（P0 至 P6 开发中）
 
+- P6 分享与派生文件由 Rust 读取同一 SQLite 快照，每批至多 100 题。按下一条命令重建 CLI 与 writer_probe 后运行 `python -B -m native.validation.p6_share`，对照冻结版验证双向分享、来源、派生文件、正文与图片、题号重排、包外引用、冲突确认、损坏包和事务失败。导入前需成功生成完整备份，回执与题目在同一事务内提交。重复追加必须提供上次包的确切摘要。只有标记过的 P5 库可导入或重写派生文件。桌面在启动兼容进程前检查过期孤图，提交换图或删题后仅核对原图候选。正常图片与临时图的启动宽限期分别为 1 小时、10 分钟。文档工程损坏或存在外置管理配置时不自动移图，保留区不自动永久清空。
 - P6 实验库由 Rust 解析表单与图片，按解码格式、首帧、方向和大小重新编码。P5 桌面上传和原图读取经 `library::transport`，保留区使用旧版相对路径与 SHA-256 回执，Agent 读取不得恢复文件。运行 `cargo build --locked --manifest-path native/Cargo.toml -p mathbank-cli -p mathbank-api --bin mathbank --example writer_probe` 后，使用 `python -B -m native.validation.p6_backup` 检查 v1 样本、v2 双向恢复、v3 显式缺图、原文、13 表、引用、图片、来源声明和损坏归档拒绝。CLI 的 `restore-copy` 只创建新副本，始终保留原目录；旧 schema 仍需独立迁移。完整备份不包含文档工程、凭据、草稿或外置目录，不能替代 P11 归档。
 
 - P5 从原版提交新建隔离库。运行 `python -B -m native.validation.desktop --native-writer` 启用 Rust 事务写入，或用 `--reuse p5-…` 重开。P4 和 P5 分开保留，不能相互切换写入方。P5 的 `mathbank-storage::writer` 在进程持有运行锁期间使用 SQLite WAL、外键、FULL 同步和立即事务。教材切换通过提交前后摘要恢复，工程题卡与回执共用事务和跨进程工程锁，临时图只在提交失败时撤回本次创建的副本。查重只提供候选，冲突须用户确认，不自动合并。兼容进程以只读方式连接 SQLite，禁用数据库初始化，继续提供未迁移的文档、AI 和导出服务。

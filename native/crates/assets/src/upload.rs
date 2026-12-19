@@ -27,8 +27,16 @@ pub struct Raster {
     pub width: u32,
     pub height: u32,
 }
-pub fn normalize(raw: &[u8], policy: &Policy) -> Result<Raster, Failure> {
-    if raw.len() > policy.image_upload_bytes as usize {
+/// Share archives retain the exact raster bytes after a full bounded decode.
+pub fn validate_raster(raw: &[u8], policy: &Policy) -> Result<(), Failure> {
+    decode(raw, policy, policy.normalized_image_bytes as usize).map(|_| ())
+}
+fn decode(
+    raw: &[u8],
+    policy: &Policy,
+    limit: usize,
+) -> Result<(DynamicImage, ImageFormat), Failure> {
+    if raw.len() > limit {
         return Err(Failure::TooLarge);
     }
     let input = ImageReader::new(Cursor::new(raw))
@@ -49,6 +57,10 @@ pub fn normalize(raw: &[u8], policy: &Policy) -> Result<Raster, Failure> {
     let orientation = decoder.orientation().map_err(|_| Failure::Invalid)?;
     let mut image = DynamicImage::from_decoder(decoder).map_err(|_| Failure::Invalid)?;
     image.apply_orientation(orientation);
+    Ok((image, format))
+}
+pub fn normalize(raw: &[u8], policy: &Policy) -> Result<Raster, Failure> {
+    let (image, format) = decode(raw, policy, policy.image_upload_bytes as usize)?;
     let (width, height) = (image.width(), image.height());
     let mut output = Cursor::new(Vec::new());
     let extension = if format == ImageFormat::Jpeg && !image.color().has_alpha() {

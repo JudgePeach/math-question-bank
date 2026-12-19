@@ -51,6 +51,9 @@ fn link(s: &str) -> Result<()> {
             && url.password().is_none(),
     )
 }
+pub(crate) fn check(data: &Value) -> Result<()> {
+    validate(data).map(|_| ())
+}
 fn validate(data: &Value) -> Result<Catalog> {
     let cat: Catalog = serde_json::from_value(data.clone())?;
     ensure(

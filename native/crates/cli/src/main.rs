@@ -86,16 +86,72 @@ fn run() -> Result<(), Error> {
     let mut args = std::env::args_os().skip(1);
     let command = args.next().ok_or(Error::Config)?;
     let command = command.to_str().ok_or(Error::Config)?;
-    if command == "verify-backup" {
+    if matches!(command, "verify-backup" | "share-inspect") {
         let path = PathBuf::from(args.next().ok_or(Error::Config)?);
         if args.next().is_some() {
             return Err(Error::Config);
         }
-        let report = mathbank_backup::full::verify(&path).map_err(archive_error)?;
+        let report = if command == "share-inspect" {
+            mathbank_backup::share::inspect(&path)
+        } else {
+            mathbank_backup::full::verify(&path)
+        }
+        .map_err(archive_error)?;
         writeln!(io::stdout(), "{report}")?;
         return Ok(());
     }
     let root = Project::open(&PathBuf::from(args.next().ok_or(Error::InvalidRoot)?))?;
+    if command == "derive" {
+        if args.next().is_some() {
+            return Err(Error::Config);
+        }
+        let report = mathbank_api::library::Library::open_lab(root)
+            .and_then(|service| service.derive_files())
+            .map_err(|e| {
+                eprintln!("{}", e.1);
+                Error::Database
+            })?;
+        writeln!(io::stdout(), "{report}")?;
+        return Ok(());
+    }
+    if command == "share-import" {
+        let path = PathBuf::from(args.next().ok_or(Error::Config)?);
+        let confirm = match args.next() {
+            None => None,
+            Some(key) if key == "--confirm-repeat" => Some(
+                args.next()
+                    .and_then(|s| s.into_string().ok())
+                    .ok_or(Error::Config)?,
+            ),
+            _ => return Err(Error::Config),
+        };
+        if !path.is_absolute() || args.next().is_some() {
+            return Err(Error::Config);
+        }
+        let report = mathbank_api::library::Library::open_lab(root)
+            .and_then(|service| service.import_share(&path, confirm.as_deref()))
+            .map_err(|e| {
+                eprintln!("{}", e.1);
+                Error::Database
+            })?;
+        writeln!(io::stdout(), "{report}")?;
+        return Ok(());
+    }
+    if command == "share-export" {
+        let dest = PathBuf::from(args.next().ok_or(Error::Config)?);
+        let ids = args
+            .map(|arg| {
+                arg.to_str()
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .ok_or(Error::Config)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let version = reader::active_version(&reader::metadata(&root))?;
+        let report =
+            mathbank_backup::share::export(&root, &dest, &version, &ids).map_err(archive_error)?;
+        writeln!(io::stdout(), "{report}")?;
+        return Ok(());
+    }
     if matches!(command, "backup" | "restore-copy") {
         let path = PathBuf::from(args.next().ok_or(Error::Config)?);
         let allow_missing = match args.next() {

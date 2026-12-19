@@ -20,7 +20,9 @@ mod lookups;
 mod papers;
 mod questions;
 mod references;
+mod retention;
 mod settings;
+mod transfer;
 pub mod transport;
 pub fn handles(method: &str, path: &str) -> bool {
     let Some(route) = path.trim_end_matches('/').strip_prefix("/api/") else {
@@ -265,6 +267,12 @@ impl Library {
         } else {
             None
         };
+        let candidates =
+            if matches!(method, "DELETE" | "PUT") && matches!(route.as_slice(), ["questions", _]) {
+                self.before_change(id()?)
+            } else {
+                HashSet::new()
+            };
         let mut promotions = mathbank_assets::promotion::Promotions::default();
         let mut result = self.writer.write(|tx| match (method, route.as_slice()) {
             ("POST", ["questions"]) => {
@@ -289,6 +297,9 @@ impl Library {
             _ => Err(error(404, "未知操作")),
         })?;
         promotions.commit();
+        drop(_lease);
+        // Maintenance must never turn a successful commit into a retry.
+        let _ = self.retire(candidates, false);
         if let Some(id) = result["question"]["id"].as_i64() {
             if let Some(mut q) = ReadOnlyDatabase::open(self.project.database())
                 .ok()

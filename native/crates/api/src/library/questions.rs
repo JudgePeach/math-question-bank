@@ -236,7 +236,11 @@ pub(super) fn layout(c: &Connection, id: i64, input: &Value, both: bool) -> Resu
     Ok(result)
 }
 
-fn store_fingerprint(c: &Connection, id: i64, f: &mathbank_search::Fingerprint) -> Result<()> {
+pub(super) fn store_fingerprint(
+    c: &Connection,
+    id: i64,
+    f: &mathbank_search::Fingerprint,
+) -> Result<()> {
     let b = &f.bands;
     let t = &f.text_bands;
     c.execute(

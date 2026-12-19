@@ -253,7 +253,10 @@ pub(crate) fn curriculum_mappings(
     Ok(result)
 }
 
-fn source_labels(conn: &Connection, ids: &[i64]) -> rusqlite::Result<HashMap<i64, Vec<Json>>> {
+pub(crate) fn source_labels(
+    conn: &Connection,
+    ids: &[i64],
+) -> rusqlite::Result<HashMap<i64, Vec<Json>>> {
     let mut result: HashMap<i64, Vec<Json>> = HashMap::new();
     if conn
         .prepare("SELECT id,question_id,book_key,label_key,original_label FROM question_source_labels LIMIT 0")

@@ -95,6 +95,70 @@ fn get(s: &Library, path: &str) -> Value {
     s.request("GET", path, &Value::Null, None).unwrap()
 }
 #[test]
+fn committed_edits_keep_shared_images_until_the_last_reference_is_removed() {
+    use base64::Engine;
+    let (_lab, root, s) = setup();
+    let a = mathbank_assets::Assets::from(&root);
+    fs::create_dir_all(&a.uploads).unwrap();
+    let bytes=base64::engine::general_purpose::STANDARD.decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAA0AAAANCAIAAAD9iXMrAAAAGklEQVR4nGNkYPjPQARgIkYRw6g6XGCwhx8AH4kBGS0V4qgAAAAASUVORK5CYII=").unwrap();
+    let path = a.uploads.join("shared.png");
+    let url = "/static/uploads/shared.png";
+    fs::write(&path, &bytes).unwrap();
+    let mut first = form("已知直角三角形的两条直角边，求面积。");
+    first["image_paths"] = json!([url]);
+    post(&s, &first);
+    let mut second = form("集合 A 和集合 B 的交集等于什么？");
+    second["review"] = format!("图解 ![集合]({url})").into();
+    post(&s, &second);
+    s.request("PUT", "/api/questions/1", &form("新的题目内容"), None)
+        .unwrap();
+    assert!(path.exists());
+    let impact = get(&s, "/api/questions/2/delete-impact");
+    s.request(
+        "DELETE",
+        "/api/questions/2",
+        &Value::Null,
+        impact["revision"].as_str(),
+    )
+    .unwrap();
+    assert!(!path.exists());
+    assert!(a.retained.join("files/shared.png").is_file());
+    let response = s.dispatch("GET", url, "", vec![], None);
+    assert_eq!(response.status, 200);
+    assert_eq!(response.body, bytes);
+    assert!(path.exists());
+}
+
+#[test]
+fn startup_retention_skips_young_files_and_fails_closed_on_damaged_projects() {
+    use std::time::{Duration, SystemTime};
+    let (_lab, root, s) = setup();
+    let a = mathbank_assets::Assets::from(&root);
+    fs::create_dir_all(a.uploads.join("tmp")).unwrap();
+    for (name, age) in [
+        ("tmp/test.png", 605),
+        ("recent.png", 605),
+        ("old.png", 3605),
+    ] {
+        let f = fs::File::create(a.uploads.join(name)).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(age))
+            .unwrap();
+    }
+    let dir = mathbank_document::DocumentPaths::from(&root).projects;
+    fs::create_dir_all(dir.join(".trash")).unwrap();
+    let trash = dir.join(".trash/pending");
+    fs::write(&trash, b"unconfirmed").unwrap();
+    assert!(s.retain_orphans().is_err());
+    assert!(a.uploads.join("tmp/test.png").exists());
+    fs::remove_file(trash).unwrap();
+    assert_eq!(s.retain_orphans().unwrap(), 2);
+    assert!(a.uploads.join("recent.png").is_file());
+    assert!(a.retained.join("files/tmp/test.png").is_file());
+    assert!(a.retained.join("files/old.png").is_file());
+}
+
+#[test]
 fn switching_preserves_history_and_rejects_stale_edits() {
     let (_temp, root, s) = setup();
     let a = get(&s, "/api/config/metadata");
