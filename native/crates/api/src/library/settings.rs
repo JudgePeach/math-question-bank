@@ -69,22 +69,75 @@ pub(super) fn policy(project: &Project) -> Result<Policy> {
     Ok(Policy::resolve(&read(project)?.1))
 }
 pub(super) fn save(project: &Project, input: &Value) -> Result<Value> {
+    save_inner(project, input, false)
+}
+
+impl Library {
+    /// The browser's old Form endpoint uses full-form defaults. The internal
+    /// JSON patch caller keeps its prior, intentionally different semantics.
+    pub(crate) fn legacy_settings_save(&self, input: &Value) -> Result<Value> {
+        let _gate = self.lifecycle.lock().map_err(|_| error(503, "题库忙"))?;
+        save_inner(&self.project, input, true).map_err(|Problem(status, mut v)| {
+            if let Some(obj) = v.as_object_mut().filter(|obj| obj.contains_key("status")) {
+                obj.remove("detail");
+            }
+            Problem(status, v)
+        })
+    }
+}
+
+fn save_inner(project: &Project, input: &Value, legacy: bool) -> Result<Value> {
+    let empty = json!({});
+    let input = if legacy && input.is_null() {
+        &empty
+    } else {
+        input
+    };
     if !input.is_object() {
         return Err(invalid());
     }
     let (raw, old) = read(project)?;
     let mut updates = Settings::new();
-    for &(name, key, _) in FIELDS {
-        let Some(v) = input.get(name) else { continue };
-        let mut value = match v {
-            Value::String(s) => s.clone(),
-            Value::Bool(b) if name == "mineru_pdf_figures" => b.to_string(),
-            _ => return Err(invalid()),
+    for &(name, key, default) in FIELDS {
+        let supplied = input
+            .get(name)
+            .filter(|v| !legacy || v.as_str() != Some(""));
+        let mut value = match supplied {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Bool(b)) if name == "mineru_pdf_figures" => b.to_string(),
+            Some(_) => return Err(invalid()),
+            None if !legacy || name.ends_with("_protocol") || name.starts_with("mineru_") => {
+                continue
+            }
+            None if name == "deepseek_model" => setting(&old, name, key, default).to_owned(),
+            None if name == "classify_quality" => profile(&old).to_owned(),
+            None if matches!(
+                name,
+                "zhongzhan_gpt_ocr_model" | "zhongzhan_claude_ocr_model"
+            ) =>
+            {
+                String::new()
+            }
+            None => default.to_owned(),
         };
+        if name.ends_with("_key") && value.contains("••••") {
+            if !legacy {
+                continue;
+            }
+            value = setting(&old, name, key, default).to_owned();
+        }
         if value.contains(['\r', '\n', '\0']) || value.len() > 16384 {
+            if legacy && value.contains(['\r', '\n']) {
+                return Err(error(500, "保存配置失败: 配置值不能包含换行符。"));
+            }
             return Err(bad("配置值无效"));
         }
-        if (name.ends_with("_key") || name == "mineru_api_token") && value.contains("••••")
+        if name == "mineru_api_token"
+            && (if legacy {
+                value == "••••••••"
+            } else {
+                value.contains("••••")
+            })
         {
             continue;
         }
@@ -99,18 +152,21 @@ pub(super) fn save(project: &Project, input: &Value) -> Result<Value> {
         }
         if name == "mineru_api_token" {
             value = value.trim().to_owned();
-            if value.len() > 4096
-                || !value
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._~+/=-".contains(&b))
-            {
-                return Err(bad("MinerU API Token 的格式无效。"));
+            if !value.is_empty() && !valid_mineru_token(&value) {
+                return Err(bad(
+                    "MinerU API Token 的格式无效，请填写 API 管理页面生成的 Token。",
+                ));
             }
         }
         if name == "mineru_pdf_figures" {
-            value = match value.as_str() {
-                "true" | "1" => "true",
-                "false" | "0" => "false",
+            value = match value.to_ascii_lowercase().as_str() {
+                "true" | "1" | "on" | "yes" | "t" | "y" => "true",
+                "false" | "0" | "off" | "no" | "f" | "n" => "false",
+                _ if legacy => {
+                    return Err(Problem(422, Box::new(json!({"detail":[{"type":"bool_parsing",
+                        "loc":["body","mineru_pdf_figures"],
+                        "msg":"Input should be a valid boolean, unable to interpret input","input":value}]}))));
+                }
                 _ => return Err(invalid()),
             }
             .into()
@@ -123,8 +179,9 @@ pub(super) fn save(project: &Project, input: &Value) -> Result<Value> {
             .or_else(|| old.get(k))
             .map_or("", String::as_str)
     };
-    if matches!(setting("MINERU_PDF_FIGURES"), "true" | "1")
-        && setting("MINERU_API_TOKEN").is_empty()
+    if (input.get("mineru_pdf_figures").is_some() || input.get("mineru_api_token").is_some())
+        && mineru_enabled(setting("MINERU_PDF_FIGURES"))
+        && !valid_mineru_token(setting("MINERU_API_TOKEN").trim())
     {
         return Err(bad("请先填写 MinerU API Token 再开启 PDF 配图定位。"));
     }
@@ -136,12 +193,24 @@ pub(super) fn save(project: &Project, input: &Value) -> Result<Value> {
             .unwrap_or(trimmed)
             .split_once('=')
             .map(|(k, _)| k.trim());
-        if !key.is_some_and(|k| updates.contains_key(k)) {
+        if !key.is_some_and(|k| {
+            updates.contains_key(k)
+                || legacy
+                    && matches!(
+                        k,
+                        "DEEPSEEK_CLASSIFY_MODEL" | "PIX2TEXT_API_KEY" | "PIX2TEXT_SERVER_TYPE"
+                    )
+        }) {
             writeln!(temp, "{line}").map_err(|_| failure())?;
         }
     }
     for (k, v) in updates {
-        writeln!(temp, "{k}={v}").map_err(|_| failure())?
+        if v.trim() != v || v.starts_with(['\'', '"']) || comment_offset(&v) != v.len() {
+            let quoted = v.replace('\\', "\\\\").replace('\'', "\\'");
+            writeln!(temp, "{k}='{quoted}'").map_err(|_| failure())?;
+        } else {
+            writeln!(temp, "{k}={v}").map_err(|_| failure())?;
+        }
     }
     temp.as_file().sync_all().map_err(|_| failure())?;
     temp.persist(project.environment()).map_err(|_| failure())?;
@@ -149,6 +218,44 @@ pub(super) fn save(project: &Project, input: &Value) -> Result<Value> {
 }
 fn protocol(v: &str) -> bool {
     matches!(v, "auto" | "chat_completions" | "responses")
+}
+fn valid_mineru_token(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 4096
+        && v.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._~+/=-".contains(&b))
+}
+fn mineru_enabled(v: &str) -> bool {
+    let v = v.trim();
+    v == "1" || v.eq_ignore_ascii_case("true")
+}
+fn profile(values: &Settings) -> &'static str {
+    if values
+        .get("MATHBANK_CLASSIFY_MODE")
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("precise"))
+    {
+        "precise"
+    } else {
+        "quick"
+    }
+}
+fn setting<'a>(values: &'a Settings, name: &str, key: &str, fallback: &'a str) -> &'a str {
+    let primary = values.get(key);
+    let alternate = match key {
+        "ZHONGZHAN_GPT_API_KEY" => Some("ZHONGZHAN_API_KEY"),
+        "ZHONGZHAN_GPT_BASE_URL" => Some("ZHONGZHAN_BASE_URL"),
+        "ZHONGZHAN_GPT_OCR_MODEL" => Some("ZHONGZHAN_OCR_MODEL"),
+        "PREFER_CLASSIFY_MODEL" => Some("DEEPSEEK_CLASSIFY_MODEL"),
+        _ => None,
+    };
+    if name == "deepseek_model" || alternate.is_some() {
+        primary
+            .filter(|v| !v.is_empty())
+            .or_else(|| alternate.and_then(|key| values.get(key)))
+            .map_or(fallback, String::as_str)
+    } else {
+        primary.map_or(fallback, String::as_str)
+    }
 }
 fn masked(value: &str) -> String {
     let chars: Vec<_> = value.chars().collect();
@@ -175,21 +282,11 @@ pub(super) fn get(project: &Project, policy: &Policy) -> Result<Value> {
         "request_timeouts":{"ai_seconds":policy.request_seconds,"document_seconds":policy.document_seconds},
         "mineru_homepage":"https://mineru.net/","mineru_api_docs":"https://mineru.net/apiManage/docs"});
     for &(name, key, default) in FIELDS {
-        let fallback = match key {
-            "ZHONGZHAN_GPT_API_KEY" => "ZHONGZHAN_API_KEY",
-            "ZHONGZHAN_GPT_BASE_URL" => "ZHONGZHAN_BASE_URL",
-            "ZHONGZHAN_GPT_OCR_MODEL" => "ZHONGZHAN_OCR_MODEL",
-            "PREFER_CLASSIFY_MODEL" => "DEEPSEEK_CLASSIFY_MODEL",
-            _ => "",
-        };
-        let value = values
-            .get(key)
-            .filter(|v| !v.is_empty())
-            .or_else(|| values.get(fallback))
-            .map_or(default, String::as_str);
+        let value = setting(&values, name, key, default);
         result[name] = match name {
             "classify_quality" => {
-                let precise = value.eq_ignore_ascii_case("precise");
+                let mode = profile(&values);
+                let precise = mode == "precise";
                 let (key, normal, maximum) = if precise {
                     ("MATHBANK_CLASSIFY_PRECISE_MAX_TOKENS", 8192, 65536)
                 } else {
@@ -197,22 +294,34 @@ pub(super) fn get(project: &Project, policy: &Policy) -> Result<Value> {
                 };
                 let output = values
                     .get(key)
+                    .map(|s| s.trim())
+                    .filter(|s| {
+                        s.len() <= maximum.to_string().len()
+                            && s.bytes().all(|b| b.is_ascii_digit())
+                    })
                     .and_then(|s| s.parse::<i32>().ok())
                     .filter(|n| (1024..=maximum).contains(n))
                     .unwrap_or(normal);
-                result["classification_policy"] = json!({"mode":if precise{"precise"}else{"quick"},
+                result["classification_policy"] = json!({"mode":mode,
                     "output_tokens":output,"thinking_requested":precise});
                 continue;
             }
-            "mineru_api_token" => if value.is_empty() {
-                ""
-            } else {
+            "mineru_api_token" => if valid_mineru_token(value.trim()) {
                 "••••••••"
+            } else {
+                ""
             }
             .into(),
-            "mineru_pdf_figures" => matches!(value, "true" | "1").into(),
+            "mineru_pdf_figures" => mineru_enabled(value).into(),
             _ if name.ends_with("_key") => masked(value).into(),
-            _ if name.ends_with("_protocol") && !protocol(value) => "auto".into(),
+            _ if name.ends_with("_protocol") => {
+                let value = value.trim().to_ascii_lowercase();
+                if protocol(&value) {
+                    value.into()
+                } else {
+                    "auto".into()
+                }
+            }
             _ => value.into(),
         };
     }
@@ -238,16 +347,55 @@ pub(super) fn read(project: &Project) -> Result<(String, Settings)> {
         if key.starts_with('#') {
             continue;
         }
-        let value = value.trim();
-        let value = if value.len() >= 2
-            && ((value.starts_with('"') && value.ends_with('"'))
-                || (value.starts_with('\'') && value.ends_with('\'')))
-        {
-            &value[1..value.len() - 1]
-        } else {
-            value
-        };
-        values.insert(key.trim().into(), value.to_owned());
+        if let Some(value) = dotenv_value(value) {
+            values.insert(key.trim().into(), value);
+        }
     }
     Ok((raw, values))
+}
+
+fn comment_offset(value: &str) -> usize {
+    value
+        .match_indices('#')
+        .find(|(i, _)| value[..*i].ends_with(char::is_whitespace))
+        .map_or(value.len(), |(i, _)| i)
+}
+
+// dotenv's one-line grammar and escapes, without expansion from process env.
+// Do not guess the value of an unterminated quote or treat trailing junk as a key.
+fn dotenv_value(value: &str) -> Option<String> {
+    let value = value.trim();
+    let Some(quote @ ('\'' | '"')) = value.chars().next() else {
+        return Some(value[..comment_offset(value)].trim_end().to_owned());
+    };
+    let mut out = String::new();
+    let mut chars = value[1..].chars();
+    while let Some(c) = chars.next() {
+        if c == quote {
+            let rest = chars.as_str().trim_start();
+            return (rest.is_empty() || rest.starts_with('#')).then_some(out);
+        }
+        if c == '\\' {
+            let next = chars.next()?;
+            let decoded = match (quote, next) {
+                (_, '\\' | '\'') | ('"', '"') => Some(next),
+                ('"', 'a') => Some('\u{7}'),
+                ('"', 'b') => Some('\u{8}'),
+                ('"', 'f') => Some('\u{c}'),
+                ('"', 'n') => Some('\n'),
+                ('"', 'r') => Some('\r'),
+                ('"', 't') => Some('\t'),
+                ('"', 'v') => Some('\u{b}'),
+                _ => None,
+            };
+            if let Some(decoded) = decoded {
+                out.push(decoded);
+            } else {
+                out.extend([c, next]);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    None
 }

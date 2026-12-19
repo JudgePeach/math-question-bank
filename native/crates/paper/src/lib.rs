@@ -13,6 +13,7 @@ use std::{
 };
 mod engine;
 mod model;
+mod portable_word;
 mod render;
 mod word;
 pub const TIKZ_COMPILE: Duration = Duration::from_secs(120);
@@ -40,6 +41,7 @@ pub struct Failure {
     pub question_id: Option<i64>,
     pub line: Option<usize>,
     pub report: Option<Box<Value>>,
+    pub document: Option<&'static str>,
 }
 fn fail(s: &str) -> Failure {
     Failure {
@@ -48,6 +50,7 @@ fn fail(s: &str) -> Failure {
         question_id: None,
         line: None,
         report: None,
+        document: None,
     }
 }
 fn unavailable(s: &str) -> Failure {
@@ -96,16 +99,73 @@ fn valid_id(s: &str) -> bool {
 pub fn report(p: &Project, id: &str) -> Result<Value> {
     let miss = || Failure {
         status: 404,
-        ..fail("导出预检记录不存在或已过期")
+        ..fail("导出预检记录不存在或已过期。")
     };
     if !valid_id(id) {
         return Err(miss());
     }
-    let dir = native_reports(p);
-    files::descend(p.root(), &dir, false).map_err(|_| miss())?;
-    let bytes = files::read(&dir.join(format!("{id}.json")), 1 << 20).map_err(|_| miss())?;
-    serde_json::from_slice(&bytes).map_err(|_| miss())
+    let filename = format!("{id}.json");
+    for dir in [native_reports(p), preflights(p)] {
+        if files::descend(p.root(), &dir, false).is_err() {
+            continue;
+        }
+        let bytes = match files::read(&dir.join(&filename), 2 << 20) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let value: Value = serde_json::from_slice(&bytes).map_err(|_| miss())?;
+        if value["id"] == id
+            && value["version"] == 1
+            && matches!(value["status"].as_str(), Some("passed" | "blocked"))
+        {
+            return Ok(value);
+        }
+        return Err(miss());
+    }
+    Err(miss())
 }
+pub fn safe_filename(title: &str) -> String {
+    let safe = title
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"/\?%*:|"<>"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect::<String>();
+    let safe = safe.trim_end_matches(['.', ' ']);
+    let stem = safe
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase();
+    if safe.is_empty() {
+        return "试卷".into();
+    }
+    if matches!(stem.as_str(), "CON" | "PRN" | "NUL" | "AUX")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && matches!(stem.chars().nth(3), Some('0'..='9' | '¹' | '²' | '³'))
+            && stem.chars().count() == 4)
+    {
+        return format!("试卷_{safe}");
+    }
+    safe.into()
+}
+pub fn pdf_filename(sheet: bool) -> String {
+    format!(
+        "{}_{}.pdf",
+        if sheet { "sheet" } else { "paper" },
+        chrono::Local::now().format("%Y%m%d_%H%M%S")
+    )
+}
+pub fn component_status(kind: &str) -> Value {
+    engine::status(kind)
+}
+
 fn save_report(p: &Project, id: &str, v: &Value) -> Result<()> {
     let dir = native_reports(p);
     files::descend(p.root(), &dir, true)?;
@@ -154,19 +214,8 @@ fn pack(files: BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>> {
 }
 static BUSY: Mutex<()> = Mutex::new(());
 pub fn export(p: &Project, route: &str, payload: &Value, questions: &[Value]) -> Result<Artifact> {
-    let root = p.root();
-    if !root
-        .file_name()
-        .and_then(|s| s.to_str())
-        .is_some_and(|s| s.starts_with("p5-"))
-        || !root
-            .parent()
-            .is_some_and(|s| s.ends_with(".system_generated/native-validation"))
-        || files::read(&root.join(".mathbank-lab"), 64).ok().as_deref()
-            != Some(b"7522ac3aa20f3cfe58eec81697a5934f3568fe8a")
-    {
-        return Err(fail("原生试卷导出仅限标记的 P5 隔离库"));
-    }
+    mathbank_storage::native_library::verify(p)
+        .map_err(|_| fail("原生试卷导出仅限显式创建的原生库或标记的 P5 隔离库"))?;
     let _lease = BUSY.try_lock().map_err(|_| Failure {
         status: 429,
         ..fail("已有试卷正在导出，请稍后重试")
@@ -175,7 +224,7 @@ pub fn export(p: &Project, route: &str, payload: &Value, questions: &[Value]) ->
         return Err(fail("未知试卷格式"));
     }
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let mut rep = json!({"id":id,"version":1,"target":route,"status":"passed","resources":[],"errors":[],"source_sha256":{},"question_sha256":{}});
+    let mut rep = json!({"id":id,"version":1,"created_at":chrono::Utc::now().to_rfc3339(),"engine":"rust","target":route,"status":"passed","resources":[],"errors":[],"source_sha256":{},"question_sha256":{}});
     for q in questions {
         if let Some(id) = q["id"].as_i64() {
             rep["question_sha256"][id.to_string()] = hash(q.to_string()).into();
@@ -209,11 +258,17 @@ pub fn export(p: &Project, route: &str, payload: &Value, questions: &[Value]) ->
                 .map(|pair| pair.1)
                 .map_err(|_| fail("图片缺失、外置磁盘不可用或校验失败"))
         };
-        let sheet = payload["target"] == "sheet";
+        let sheet = route == "pdf" && payload["target"] == "sheet";
         if sheet && payload["paper_type"] != "exam_19" {
             return Err(fail("固定答题卡仅支持 19 题模板"));
         }
         let single = payload["as_single_docx"].as_bool().unwrap_or(false);
+        let raster = route == "word" && payload["formula_mode"] == "raster";
+        if route == "word" && !raster && engine::executable("pandoc").is_none() {
+            return Err(unavailable(
+                "未找到 Pandoc；可安装本机组件或明确选择兼容导出。",
+            ));
+        }
         let mut bytes = None;
         let mut mime = "application/zip";
         let mut native = 0;
@@ -224,33 +279,32 @@ pub fn export(p: &Project, route: &str, payload: &Value, questions: &[Value]) ->
             vec![false, true]
         };
         let title = payload["title"].as_str().unwrap_or("数学试卷");
-        let safe = title
-            .chars()
-            .map(|c| {
-                if c.is_control() || r#"/\?%*:|"<>."#.contains(c) {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect::<String>();
-        let safe = if ["CON", "PRN", "NUL", "AUX", "COM1", "LPT1"]
-            .contains(&safe.trim().to_uppercase().as_str())
-        {
-            format!("试卷_{safe}")
-        } else {
-            safe
-        };
+        let safe = safe_filename(title);
         for teacher in modes {
-            let mut d = model::build(payload, questions, teacher, false)?;
-            stage.gather(&mut d, &mut load)?;
             let label = if teacher {
                 "参考答案与解析"
             } else {
                 "试卷正文"
             };
+            let document = |mut e: Failure| {
+                e.document = Some(label);
+                e
+            };
+            let sheet_document = |mut e: Failure| {
+                e.document = Some("答题卡");
+                e
+            };
+            let current = |e| {
+                if sheet {
+                    sheet_document(e)
+                } else {
+                    document(e)
+                }
+            };
+            let mut d = model::build(payload, questions, teacher, false).map_err(current)?;
+            stage.gather(&mut d, &mut load).map_err(current)?;
             if route == "word" {
-                let (doc, n, f) = word::document(&stage, &d, notice)?;
+                let (doc, n, f) = word::document(&stage, &d, notice, raster).map_err(document)?;
                 native += n;
                 fallback += f;
                 if single {
@@ -265,12 +319,13 @@ pub fn export(p: &Project, route: &str, payload: &Value, questions: &[Value]) ->
             } else {
                 let source = render::latex(&d, notice);
                 if !sheet {
-                    rep["source_sha256"][label] = hash(&source).into();
+                    rep["source_sha256"][if teacher { "answers" } else { "paper" }] =
+                        hash(&source).into();
                     if route != "pdf" {
                         contents.insert(format!("{label}.tex"), source.as_bytes().to_vec());
                     }
                     if route != "tex" {
-                        let pdf = engine::pdf(stage.dir, &source)?;
+                        let pdf = engine::pdf(stage.dir, &source).map_err(document)?;
                         if route == "pdf" {
                             bytes = Some(pdf);
                             mime = "application/pdf";
@@ -280,13 +335,14 @@ pub fn export(p: &Project, route: &str, payload: &Value, questions: &[Value]) ->
                     }
                 }
                 if !teacher && payload["paper_type"] == "exam_19" && (sheet || route != "pdf") {
-                    let sheet_src = render::sheet(title, payload, questions, &d, notice)?;
-                    rep["source_sha256"]["答题卡"] = hash(&sheet_src).into();
+                    let sheet_src = render::sheet(title, payload, questions, &d, notice)
+                        .map_err(sheet_document)?;
+                    rep["source_sha256"]["answer_sheet"] = hash(&sheet_src).into();
                     if route != "pdf" {
                         contents.insert("答题卡.tex".into(), sheet_src.as_bytes().to_vec());
                     }
                     if route != "tex" {
-                        let pdf = engine::pdf(stage.dir, &sheet_src)?;
+                        let pdf = engine::pdf(stage.dir, &sheet_src).map_err(sheet_document)?;
                         if route == "pdf" {
                             bytes = Some(pdf);
                             mime = "application/pdf";
@@ -331,7 +387,7 @@ pub fn export(p: &Project, route: &str, payload: &Value, questions: &[Value]) ->
         }
         Err(mut e) => {
             rep["status"] = "blocked".into();
-            rep["errors"] = json!([{"reason":e.message,"question_id":e.question_id,"line":e.line}]);
+            rep["errors"] = json!([{"reason":e.message,"question_id":e.question_id,"line":e.line,"document":e.document}]);
             rep["counts"] = json!({"questions":questions.len(),"errors":1});
             save_report(p, &id, &rep)?;
             e.report = Some(Box::new(rep));

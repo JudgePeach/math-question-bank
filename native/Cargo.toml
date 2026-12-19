@@ -2,6 +2,7 @@
 resolver = "2"
 members = ["crates/*", "desktop", "client", "validation/documents"]
 default-members = ["crates/*"]
+exclude = ["crates/python_bridge"]
 
 [workspace.package]
 edition = "2021"
@@ -34,4 +35,4 @@ url = "2"
 base64 = "0.22"
 quick-xml = "0.38"
 futures-util = "0.3"
-tokio = { version = "1", features = ["rt-multi-thread","macros","sync","time","process","net","io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread","macros","sync","time","process","net","io-util","signal"] }

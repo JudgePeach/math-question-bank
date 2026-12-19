@@ -231,7 +231,7 @@ impl Builder<'_> {
 /// Word will paginate a chain of empty space-only paragraphs onto a wholly
 /// blank page. Link bounded runs with the preceding actual content (and its
 /// question label). Long explicitly requested spaces may still span pages.
-fn anchored_space(xml: &str) -> String {
+pub(super) fn anchored_space(xml: &str) -> String {
     let re = regex::Regex::new(r"(?s)<w:p(?:\s[^>]*)?>.*?</w:p>").unwrap();
     let spans: Vec<_> = re.find_iter(xml).collect();
     let mut out = String::with_capacity(xml.len());
@@ -246,7 +246,9 @@ fn anchored_space(xml: &str) -> String {
             .replace(r#"<w:pStyle w:val="P9Blank" />"#, "");
         let num = s.contains("w:val=\"P9Number\"");
         if num {
-            s = s.replace(r#"<w:pStyle w:val="P9Number" />"#, "");
+            s = s
+                .replace(r#"<w:pStyle w:val="P9Number" />"#, "")
+                .replace(r#"<w:pStyle w:val="P9Number"/>"#, "");
         }
         let b = blank(m.as_str());
         if !b {
@@ -273,6 +275,7 @@ pub fn document(
     stage: &Stage<'_>,
     doc: &Document,
     notice: &str,
+    raster: bool,
 ) -> Result<(Vec<u8>, usize, usize)> {
     let mut formulas = BTreeSet::new();
     for block in &doc.blocks {
@@ -293,7 +296,7 @@ pub fn document(
         return Err(fail("不同公式数量超出上限"));
     }
     let mut native = BTreeSet::new();
-    if !formulas.is_empty() {
+    if !formulas.is_empty() && !raster {
         // A real Pandoc probe, not success status: unsupported formulas otherwise
         // produce silent italic TeX. Map paragraphs back to their exact input.
         let data = ast(
@@ -359,6 +362,13 @@ pub fn document(
                 out.push(json!([attr(),cells]));}
                 json!({"t":"Table","c":[attr(),[null,[]],(0..n).map(|_|json!([{"t":"AlignDefault"},{"t":"ColWidthDefault"}])).collect::<Vec<_>>(),[attr(),[]],[[attr(),0,[],out]],[attr(),[]]]})}
         });
+    }
+    if raster {
+        return Ok((
+            super::portable_word::build(stage.dir, &blocks, notice)?,
+            b.n,
+            b.f,
+        ));
     }
     let bytes = convert(stage.dir, ast(blocks, notice))?;
     let xml = docxml(&bytes)?;

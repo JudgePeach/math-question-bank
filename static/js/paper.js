@@ -4410,6 +4410,10 @@
             const data = await response.json();
             const state = data.pandoc || {};
             if (state.available || state.status === 'ready') return true;
+            if (window.__mathbankNativeOnly) {
+                return window.confirm('未检测到 Pandoc。是否仅为本次启用兼容导出？公式将保留为图片，需要本机 XeLaTeX 和 pdftocairo。取消不会导出。')
+                    ? 'raster' : false;
+            }
             if (['queued', 'downloading', 'verifying'].includes(state.status) && state.task_id) {
                 resetPandocInstallModal();
                 setPandocModalVisible(true);
@@ -4520,7 +4524,8 @@
         const expectedCartSignature = getPaperCartSignature();
         try {
             if (!await ensurePaperCartReady('导出 Word 试卷', expectedCartSignature)) return;
-            if (!await ensurePandocForWordExport()) return;
+            const wordMode = await ensurePandocForWordExport();
+            if (!wordMode) return;
             if (!isPaperCartSnapshotCurrent(expectedCartSignature, '导出 Word 试卷')) return;
             const payload = {
                 title: window.PaperStore.meta.title,
@@ -4531,6 +4536,7 @@
                 show_secret: window.PaperStore.meta.show_secret !== false,
                 questions: buildCartQuestionsPayload()
             };
+            if (wordMode === 'raster') payload.formula_mode = 'raster';
             await generateAndDownloadWord(payload);
         } finally {
             finishPaperAction(actionKey);

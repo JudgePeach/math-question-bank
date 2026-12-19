@@ -1650,6 +1650,15 @@
         // Graceful server shutdown trigger
         function confirmShutdown() {
             if (window.MathBankClient?.desktop) return window.MathBankClient.close(false, true);
+            if (window.__mathbankNativeOnly) {
+                if (!confirm('确定停止这个原生网页服务吗？重新启动时，请用原来的 mathbank serve 命令。')) return;
+                return fetch('/api/shutdown', {method:'POST',headers:{'X-MathBank-Launch-ID':window.__serverInstanceId || ''}})
+                    .then(async response => {
+                        const value = await response.json();
+                        if (!response.ok) throw Error(value.detail || '服务未关闭。');
+                        showToast('原生网页服务已停止。','success');
+                    }).catch(error => showToast(error.message || '关闭结果未知，请查看启动终端。','error'));
+            }
             if (confirm("确定要关闭本地题库系统吗？关闭后网页端服务将停止运行，您需要重新双击运行桌面的启动脚本才能再次使用。")) {
                 showToast("正在关闭后端服务，请稍候...", "info");
                 

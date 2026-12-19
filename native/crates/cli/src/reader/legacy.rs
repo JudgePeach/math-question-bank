@@ -1,6 +1,9 @@
 //! Compatibility with scripts.search_questions. The explicit root prevents
-//! a command run in an unrelated directory from choosing a different bank.
+//! a command run in an unrelated directory from choosing the wrong bank.
 use super::*;
+use std::path::Path;
+mod args;
+use args::{Failure, Params, HELP, USAGE};
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Action {
@@ -9,22 +12,261 @@ enum Action {
     Catalog,
     Capabilities,
 }
-
-pub(super) fn run(root: &Project, args: Vec<String>) -> Result<(), Error> {
-    let wants_json = args.windows(2).any(|v| v == ["--format", "json"])
-        || args.iter().any(|s| s == "--format=json");
-    let (mut data,action,answers,formatted)=read(root,args).inspect_err(|_|{
-        if wants_json {
-            let _=write_json(&json!({"status":"error","error":{"type":"ValueError","message":"请检查读取参数与题库状态"}}));
+pub(crate) fn run(root: Option<&Path>, argv: Vec<String>) -> std::process::ExitCode {
+    let wants_json = argv.windows(2).any(|v| v == ["--format", "json"])
+        || argv.iter().any(|s| s == "--format=json");
+    let mut output = io::stdout().lock();
+    let result = (|| {
+        let options = Params::parse(&argv).map_err(|e| (e, wants_json))?;
+        if options.help {
+            return writeln!(output, "{USAGE}\n{HELP}")
+                .map_err(|_| (Failure::value("无法写入检索输出"), false));
         }
+        let formatted = options.formatted;
+        let fail = |e| (e, formatted);
+        let root = root.ok_or_else(|| {
+            fail(Failure::argument(
+                "需要显式题库目录；请查看 mathbank search --help",
+            ))
+        })?;
+        let root = Project::open(root)
+            .map_err(|_| fail(Failure::argument("题库目录必须为可访问的绝对路径")))?;
+        let (data, action, answers) = read(&root, options).map_err(fail)?;
+        if formatted {
+            serde_json::to_writer(&mut output, &data)
+                .map_err(|_| fail(Failure::value("无法写入检索输出")))?;
+            output
+                .write_all(b"\n")
+                .map_err(|_| fail(Failure::value("无法写入检索输出")))
+        } else {
+            markdown(&mut output, &data, action, answers)
+                .map_err(|_| fail(Failure::value("无法写入检索输出")))
+        }
+    })();
+    if let Err((e, formatted)) = result {
+        if formatted {
+            let _ = writeln!(
+                output,
+                "{}",
+                json!({"status":"error","error":{"type":e.kind,"message":e.msg}})
+            );
+        } else if e.kind == "ArgumentError" {
+            eprintln!("{USAGE}\nmathbank search: error: {}", e.msg);
+        } else {
+            eprintln!("Error: {}", e.msg)
+        }
+        return std::process::ExitCode::from(2);
+    }
+    std::process::ExitCode::SUCCESS
+}
+type ResultCli<T> = Result<T, Failure>;
+fn read(root: &Project, a: Params) -> ResultCli<(Json, Action, bool)> {
+    use mathbank_storage::readonly::ReadOnlyError::*;
+    let invalid_database = |msg: &str| Failure {
+        kind: "AgentReadError",
+        msg: msg.into(),
+    };
+    if !root.database().is_file() {
+        return Err(Failure {
+            kind: "FileNotFoundError",
+            msg: "题库数据库不存在；只读查询不会创建数据库".into(),
+        });
+    }
+    let database = ReadOnlyDatabase::open(root.database()).map_err(|e| match e {
+        UnsupportedSchema { .. } | MissingColumn { .. } => {
+            invalid_database("题库结构不兼容；只读查询不会迁移数据库")
+        }
+        MissingTable("questions") => {
+            invalid_database("当前文件不是可读取的题库：缺少 questions 表")
+        }
+        _ => invalid_database("题库数据库无法只读打开"),
     })?;
+    let conn = database.connection();
+    let selected = !a.ids.is_empty() || !a.nums.is_empty();
+    let (ids, nums) = (args::numbers(&a.ids, false)?, args::numbers(&a.nums, true)?);
+    let mut q = a.query;
+    let search_only = !q.source.is_empty()
+        || !q.knowledge_point_codes.is_empty()
+        || !q.question_type.is_empty()
+        || !q.difficulty.is_empty()
+        || a.related.is_some()
+        || !q.search_rules.is_empty()
+        || q.knowledge_point_mode != "any"
+        || q.knowledge_point_role != "main"
+        || q.sort != "desc";
+    let search_filters = search_only
+        || !q.query.is_empty()
+        || !q.compulsory.is_empty()
+        || !q.chapter.is_empty()
+        || !q.knowledge.is_empty()
+        || !q.knowledge_query.is_empty()
+        || a.page != 1
+        || a.limit.is_some();
+    let count = a.limit.unwrap_or(if a.formatted { 20 } else { 50 });
+    if a.page < 1 {
+        return Err(Failure::value("页码必须为正整数"));
+    }
+    if a.action == Action::Capabilities {
+        if search_filters
+            || selected
+            || a.profile.is_some()
+            || a.answers
+            || !q.version_code.is_empty()
+            || a.no_seq
+        {
+            return Err(Failure::value(
+                "--capabilities 读取全库能力，不能同时使用题目筛选、分层或分页参数",
+            ));
+        }
+        return Ok((
+            capabilities_in(root, &database).map_err(|_| invalid_database("题库能力读取失败"))?,
+            a.action,
+            false,
+        ));
+    }
+    let active = active_version(&metadata(root)).map_err(|_| Failure::value("活跃教材版本无效"))?;
+    q.active_version_code = active.clone();
+    if a.action == Action::Catalog {
+        if selected || search_only || a.profile.is_some() || a.answers || a.no_seq {
+            return Err(Failure::value(
+                "--catalog 查询知识点目录，不支持题目选取、题目筛选或详情参数",
+            ));
+        }
+        if !(1..=100).contains(&count) {
+            return Err(Failure::value("知识点目录每页数量必须在1到100之间"));
+        }
+        let version = version(&q.version_code, &active)?;
+        let query = if q.knowledge_query.is_empty() {
+            &q.query
+        } else {
+            &q.knowledge_query
+        };
+        valid_text(query, "知识点搜索", 200)?;
+        for (k, v) in [
+            ("compulsory", &q.compulsory),
+            ("chapter", &q.chapter),
+            ("knowledge", &q.knowledge),
+        ] {
+            valid_text(v, k, 100)?
+        }
+        let offset = (a.page - 1)
+            .checked_mul(count)
+            .ok_or_else(|| Failure::value(format!("目录偏移 必须在 0 至 {} 之间", i64::MAX)))?;
+        let r = mathbank_search::catalog::knowledge_points(
+            conn,
+            query,
+            &version,
+            &q.compulsory,
+            &q.chapter,
+            &q.knowledge,
+            count as u32,
+            offset as u64,
+        )
+        .map_err(|_| invalid_database("知识点目录读取失败"))?;
+        return Ok((r, a.action, false));
+    }
+    let seq = !a.formatted || !a.no_seq;
+    if a.action == Action::Assets {
+        if !selected {
+            return Err(Failure::value("--assets 需要 --seq-nums 或 --ids 指定题目"));
+        }
+        if search_filters || a.profile.is_some() || a.answers || !q.version_code.is_empty() {
+            return Err(Failure::value(
+                "--assets 读取所选题目的图片清单，不能同时使用搜索、分层或分页参数",
+            ));
+        }
+    }
+    let show =
+        a.answers || selected || matches!(a.profile.as_deref(), Some("teaching" | "evidence"));
+    let profile = a
+        .profile
+        .as_deref()
+        .unwrap_or(if selected || a.answers || !a.formatted {
+            "teaching"
+        } else {
+            "candidate"
+        });
+    if profile == "candidate" && a.answers {
+        return Err(Failure::value(
+            "candidate仅返回候选摘要；需要答案时请使用 teaching 或 evidence",
+        ));
+    }
+    let mut data = if selected {
+        if search_filters {
+            return Err(Failure::value(
+                "--seq-nums 和 --ids 读取指定题目，不能同时使用搜索筛选条件",
+            ));
+        }
+        let ver = version(&q.version_code, &active)?;
+        let mut rows = if !ids.is_empty() {
+            mathbank_search::details::get_questions(conn, &ids, profile, show, &ver, &active, seq)
+        } else {
+            mathbank_search::details::get_questions_by_sequences(
+                conn, &nums, profile, show, &ver, &active, seq,
+            )
+        }
+        .map_err(|_| invalid_database("指定题目读取失败"))?;
+        if a.action == Action::Assets {
+            rows.as_object_mut().unwrap().retain(|key, _| {
+                key == "items" || key.starts_with("missing_") || key.starts_with("requested_")
+            });
+            for row in rows["items"].as_array_mut().unwrap() {
+                row.as_object_mut()
+                    .unwrap()
+                    .retain(|k, _| matches!(k.as_str(), "id" | "seq_num" | "assets"));
+            }
+        }
+        rows
+    } else {
+        if count != -1 && count < 1 {
+            return Err(Failure::value(
+                "返回数量必须为正整数；兼容旧调用时可显式使用 -1",
+            ));
+        }
+        if count == -1 && a.page != 1 {
+            return Err(Failure::value("不限量读取只支持第1页"));
+        }
+        if (1..=100).contains(&count) && (a.page - 1).checked_mul(count).is_none() {
+            return Err(Failure {
+                kind: "OverflowError",
+                msg: "Python int too large to convert to SQLite INTEGER".into(),
+            });
+        }
+        q.version_code = version(&q.version_code, &active)?;
+        for (v, k, m) in [
+            (&q.query, "关键词", 500),
+            (&q.source, "来源", 500),
+            (&q.knowledge_query, "知识点名称", 200),
+            (&q.question_type, "question_type", 100),
+            (&q.difficulty, "difficulty", 100),
+            (&q.compulsory, "compulsory", 100),
+            (&q.chapter, "chapter", 100),
+            (&q.knowledge, "knowledge", 100),
+        ] {
+            valid_text(v, k, m)?
+        }
+        if q.knowledge_point_codes.len() > 64 {
+            return Err(Failure::value("知识点编码必须是不超过64项的数组"));
+        }
+        for code in &q.knowledge_point_codes {
+            if code.trim().is_empty() {
+                return Err(Failure::value("知识点编码必须是非空文本"));
+            }
+            valid_text(code, "知识点编码", 100)?;
+        }
+        valid_rules(&q.search_rules)?;
+        if a.related.is_some_and(|id| id <= 0) {
+            return Err(Failure::value(format!(
+                "关联题目 ID 必须在 1 至 {} 之间",
+                i64::MAX
+            )));
+        }
+        q.related_to = a.related;
+        paged(&database, q, a.page as u64, count, profile, show, seq)?
+    };
     let assets = mathbank_assets::Assets::from(root);
-    for item in data
-        .get_mut("items")
-        .and_then(Json::as_array_mut)
-        .into_iter()
-        .flatten()
-    {
+    mathbank_search::details::resolve_assets(&mut data, &assets);
+    for item in data["items"].as_array_mut().into_iter().flatten() {
         for entry in item
             .get_mut("assets")
             .and_then(Json::as_array_mut)
@@ -39,261 +281,114 @@ pub(super) fn run(root: &Project, args: Vec<String>) -> Result<(), Error> {
             }
         }
     }
-    if formatted {
-        write_json(&data)
-    } else {
-        markdown(io::stdout().lock(), &data, action, answers).map_err(Error::from)
+    if a.action == Action::Assets {
+        for item in data["items"].as_array_mut().into_iter().flatten() {
+            item.as_object_mut().unwrap().remove("image_paths");
+        }
     }
+    Ok((data, a.action, show))
 }
-
-fn read(root: &Project, args: Vec<String>) -> Result<(Json, Action, bool, bool), Error> {
-    let mut action = Action::Questions;
-    let (mut answers, mut no_seq, mut formatted) = (false, false, false);
-    let (mut profile, mut limit) = (None, None);
-    let mut filters = Vec::new();
-    let (mut ids, mut nums) = (Vec::new(), Vec::new());
-    let mut args = args.into_iter();
-    while let Some(arg) = args.next() {
-        let (key, inline) = arg
-            .split_once('=')
-            .map_or((arg.as_str(), None), |(k, v)| (k, Some(v.to_owned())));
-        if inline.is_none() {
-            match key {
-                "--capabilities" | "--assets" | "--catalog" => {
-                    if action != Action::Questions {
-                        return Err(Error::Config);
-                    }
-                    action = match key {
-                        "--capabilities" => Action::Capabilities,
-                        "--catalog" => Action::Catalog,
-                        _ => Action::Assets,
-                    };
-                    continue;
-                }
-                "-a" | "--with-answers" => {
-                    answers = true;
-                    continue;
-                }
-                "--no-seq-num" => {
-                    no_seq = true;
-                    continue;
-                }
-                _ => (),
-            }
-        }
-        let value = inline.or_else(|| args.next()).ok_or(Error::Config)?;
-        if value.starts_with("--") {
-            return Err(Error::Config);
-        }
-        let name = match key {
-            "--format" => {
-                formatted = match value.as_str() {
-                    "json" => true,
-                    "markdown" => false,
-                    _ => return Err(Error::Config),
-                };
-                continue;
-            }
-            "-n" | "--limit" => {
-                limit = Some(value.parse::<i64>().map_err(|_| Error::Config)?);
-                continue;
-            }
-            "--profile" => {
-                profile = Some(value);
-                continue;
-            }
-            "--ids" => {
-                ids.push(value);
-                continue;
-            }
-            "--seq-nums" => {
-                nums.push(value);
-                continue;
-            }
-            "--include" | "--exclude" => {
-                let (field, keyword) = value.split_once('=').unwrap_or(("all", &value));
-                filters.extend([
-                    "--search-rule".into(),
-                    json!({"operator":&key[2..],"field":field.trim(),"keyword":keyword})
-                        .to_string(),
-                ]);
-                continue;
-            }
-            "-q" => "--query",
-            "-t" => "--type",
-            "-d" => "--difficulty",
-            "-r" => "--related-to",
-            "--knowledge-point" => "--knowledge-point-code",
-            "--knowledge-mode" => "--knowledge-point-mode",
-            "--knowledge-role" if matches!(value.as_str(), "main" | "all") => {
-                "--knowledge-point-role"
-            }
-            "--version-code" => "--version",
-            "--sort" if matches!(value.as_str(), "asc" | "desc") => key,
-            "--query" | "--type" | "--difficulty" | "--source" | "--compulsory" | "--chapter"
-            | "--knowledge" | "--knowledge-query" | "--related-to" | "--page" => key,
-            _ => return Err(Error::Config),
-        };
-        filters.extend([name.to_owned(), value]);
+fn version(raw: &str, active: &str) -> ResultCli<String> {
+    if raw.is_empty() {
+        return Ok(active.to_owned());
     }
-    let selected = !(ids.is_empty() && nums.is_empty());
-    let custom = answers || profile.is_some();
-    let bounded = limit.is_some();
-    let count = limit.unwrap_or(if formatted { 20 } else { 50 });
-    let seq = !formatted || !no_seq;
-    if !ids.is_empty() && !nums.is_empty() {
-        return Err(Error::Config);
-    }
-    if action == Action::Capabilities {
-        if selected || custom || bounded || no_seq || !filters.is_empty() {
-            return Err(Error::Config);
-        }
-        return Ok((capabilities(root)?, action, false, formatted));
-    }
-    let q = parse_search_args(filters, &active_version(&metadata(root))?)?;
-    if q.page == 0 || !(count > 0 || count == -1 && q.page == 1) {
-        return Err(Error::Config);
-    }
-    let search_only = !q.source.is_empty()
-        || !q.question_type.is_empty()
-        || !q.difficulty.is_empty()
-        || !q.knowledge_point_codes.is_empty()
-        || q.knowledge_point_mode != "any"
-        || q.knowledge_point_role != "main"
-        || q.related_to.is_some()
-        || !q.search_rules.is_empty()
-        || q.sort != "desc";
-    if action == Action::Catalog {
-        if selected || custom || no_seq || search_only || !(1..=100).contains(&count) {
-            return Err(Error::Config);
-        }
-        let data = mathbank_search::catalog::knowledge_points(
-            read_database(root)?.connection(),
-            if q.knowledge_query.is_empty() {
-                &q.query
-            } else {
-                &q.knowledge_query
-            },
-            if q.version_code.is_empty() {
-                &q.active_version_code
-            } else {
-                &q.version_code
-            },
-            &q.compulsory,
-            &q.chapter,
-            &q.knowledge,
-            count as u32,
-            u64::from(q.page - 1) * count as u64,
-        )
-        .map_err(|_| Error::Config)?;
-        return Ok((data, action, false, formatted));
-    }
-    if action == Action::Assets && (!selected || custom || !q.version_code.is_empty()) {
-        return Err(Error::Config);
-    }
-    let show = answers || selected || matches!(profile.as_deref(), Some("teaching" | "evidence"));
-    let profile = profile
-        .as_deref()
-        .unwrap_or(if selected || answers || !formatted {
-            "teaching"
-        } else {
-            "candidate"
-        });
-    if profile == "candidate" && answers {
-        return Err(Error::Config);
-    }
-    let data = if selected {
-        if search_only
-            || bounded
-            || q.page != 1
-            || [
-                &q.query,
-                &q.knowledge_query,
-                &q.compulsory,
-                &q.chapter,
-                &q.knowledge,
-            ]
-            .iter()
-            .any(|s| !s.is_empty())
-        {
-            return Err(Error::Config);
-        }
-        let mut options = if ids.is_empty() {
-            vec!["--seq-nums".into(), nums.join(",")]
-        } else {
-            vec!["--ids".into(), ids.join(",")]
-        };
-        if action == Action::Assets {
-            if seq {
-                options.push("--include-seq-num".into());
-            }
-        } else {
-            options.extend(["--profile".into(), profile.into()]);
-            if !seq {
-                options.push("--no-seq-num".into());
-            }
-            if !q.version_code.is_empty() {
-                options.extend(["--version".into(), q.version_code]);
-            }
-        }
-        get(root, options, action == Action::Assets)?
-    } else {
-        paged(root, q, count, profile, show, seq)?
-    };
-    Ok((data, action, show, formatted))
+    normalize_version(raw).map_err(|_| Failure::value(format!("不支持的教材大纲版本: {raw}")))
 }
-
+fn valid_text(s: &str, label: &str, max: usize) -> ResultCli<()> {
+    if s.chars().count() > max || s.contains('\0') {
+        return Err(Failure::value(format!(
+            "{label} 必须是不超过 {max} 字符的文本"
+        )));
+    }
+    Ok(())
+}
+fn valid_rules(rules: &[SearchRule]) -> ResultCli<()> {
+    if rules.len() > 8 {
+        return Err(Failure::value("最多可添加 8 条关键词条件"));
+    }
+    for r in rules {
+        if !matches!(
+            r.field.as_str(),
+            "all" | "content" | "answer_markdown" | "review" | "source" | "tags"
+        ) {
+            return Err(Failure::value("关键词条件的字段或匹配方式无效"));
+        }
+        if !(1..=64).contains(&r.keyword.trim().chars().count()) {
+            return Err(Failure::value("每条关键词条件需输入 1 至 64 个字符"));
+        }
+        if r.keyword.contains('\0') {
+            return Err(Failure::value("关键词包含无效字符"));
+        }
+    }
+    Ok(())
+}
 fn paged(
-    root: &Project,
+    database: &ReadOnlyDatabase,
     mut q: Query,
+    requested: u64,
     limit: i64,
     profile: &str,
     answers: bool,
     seq: bool,
-) -> Result<Json, Error> {
-    let db = read_database(root)?;
+) -> ResultCli<Json> {
     let fetch = |q: &Query| {
-        reader::agent_search(db.connection(), q, profile, answers, seq).map_err(|_| Error::Config)
+        reader::agent_search(database.connection(), q, profile, answers, seq)
+            .map_err(|_| Failure::value("无法按当前参数查询题库"))
     };
-    let requested = q.page;
-    q.page_size = if (1..=100).contains(&limit) {
-        limit as u32
+    let small = (1..=100).contains(&limit);
+    q.page = if small {
+        u32::try_from(requested).unwrap_or(1)
     } else {
-        q.page = 1;
-        100
+        1
     };
+    q.page_size = if small { limit as u32 } else { 100 };
     let mut result = fetch(&q)?;
-    if !(1..=100).contains(&limit) {
-        let total = result["total"].as_u64().ok_or(Error::Config)?;
-        let width = if limit == -1 {
-            total.max(1)
-        } else {
-            limit as u64
-        };
-        let pages = total.div_ceil(width).max(1);
-        let page = u64::from(requested).min(pages);
-        let start = (page - 1) * width;
-        let end = (start + width).min(total);
-        let mut items = Vec::new();
-        for offset in ((start / 100 * 100)..end).step_by(100) {
-            q.page = u32::try_from(offset / 100 + 1).map_err(|_| Error::Config)?;
-            let mut chunk = if offset == 0 {
-                result["items"].take()
-            } else {
-                fetch(&q)?["items"].take()
-            };
-            let batch = chunk.as_array_mut().ok_or(Error::Config)?;
-            let upper = batch.len().min((end - offset) as usize);
-            items.extend(batch.drain((start.saturating_sub(offset) as usize)..upper));
+    let total = result["total"]
+        .as_u64()
+        .ok_or_else(|| Failure::value("题库总数读取失败"))?;
+    if small {
+        if requested > u64::from(u32::MAX) {
+            if requested <= total.div_ceil(limit as u64) {
+                return Err(Failure::value("页码超出可查询范围"));
+            }
+            result["page"] = requested.into();
+            result["items"] = json!([]);
+            result["next_page"] = Json::Null;
+            result["truncated"] = false.into();
         }
-        result["items"] = items.into();
-        result["page"] = page.into();
-        result["page_size"] = limit.into();
-        result["total_pages"] = pages.into();
-        result["next_page"] = json!((page < pages).then_some(page + 1));
-        result["truncated"] = json!(end - start < total);
+        return Ok(result);
     }
-    mathbank_search::details::resolve_assets(&mut result, &root.into());
+    let width = if limit == -1 {
+        total.max(1)
+    } else {
+        limit as u64
+    };
+    let pages = total.div_ceil(width).max(1);
+    let page = requested.min(pages);
+    let start = (page - 1) * width;
+    let end = start.saturating_add(width).min(total);
+    let mut items = Vec::new();
+    for offset in ((start / 100 * 100)..end).step_by(100) {
+        q.page =
+            u32::try_from(offset / 100 + 1).map_err(|_| Failure::value("页码超出可查询范围"))?;
+        let mut chunk = if offset == 0 {
+            result["items"].take()
+        } else {
+            fetch(&q)?["items"].take()
+        };
+        let batch = chunk
+            .as_array_mut()
+            .ok_or_else(|| Failure::value("题库读取结果无效"))?;
+        let upper = batch.len().min((end - offset) as usize);
+        let lower = (start.saturating_sub(offset) as usize).min(upper);
+        items.extend(batch.drain(lower..upper));
+    }
+    result["items"] = items.into();
+    result["page"] = page.into();
+    result["page_size"] = limit.into();
+    result["total_pages"] = pages.into();
+    result["next_page"] = json!((page < pages).then_some(page + 1));
+    result["truncated"] = (end - start < total).into();
     Ok(result)
 }
 

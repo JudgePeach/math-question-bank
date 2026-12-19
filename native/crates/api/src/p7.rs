@@ -9,13 +9,22 @@ use mathbank_ai::{
 };
 use mathbank_assets::{upload, Assets};
 use mathbank_tasks::journal::{Error as JournalError, Journal, Outcome};
-use std::{collections::VecDeque, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 use uuid::Uuid;
 
 pub struct Service {
     journal: Arc<Journal>,
     feeds: Mutex<HashMap<Uuid, Feed>>,
 }
+pub(crate) enum SolveStream {
+    Ready(Arc<AtomicBool>),
+    Event(Value),
+}
+pub(crate) type SolveSink<'a> = &'a mut (dyn FnMut(SolveStream) -> bool + Send);
 #[derive(Default)]
 struct Feed {
     items: VecDeque<(u64, Value, usize)>,
@@ -179,6 +188,8 @@ fn sse(last: Value, answer: Option<&mathbank_ai::wire::Answer>) -> transport::Re
         body: data.into_bytes(),
     }
 }
+#[path = "ai_solve_compat.rs"]
+mod solve_compat;
 impl Library {
     pub(super) fn p7_request(
         &self,
@@ -186,6 +197,17 @@ impl Library {
         url: &str,
         form: Value,
         files: Vec<(String, String, Vec<u8>)>,
+    ) -> Result<transport::Response> {
+        self.p7_request_with(method, url, form, files, None)
+    }
+
+    fn p7_request_with(
+        &self,
+        method: &str,
+        url: &str,
+        form: Value,
+        files: Vec<(String, String, Vec<u8>)>,
+        mut sink: Option<SolveSink<'_>>,
     ) -> Result<transport::Response> {
         let (path, query) = url.split_once('?').unwrap_or((url, ""));
         let path = path.trim_end_matches('/');
@@ -403,7 +425,14 @@ impl Library {
             .begin(id, &sig, group, cap as usize)
             .map_err(journal_error)?;
         if stream {
-            self.p7.add_feed(id)?
+            self.p7.add_feed(id)?;
+            if let Some(send) = sink.as_mut() {
+                // A durable single-attempt identity is already reserved. A
+                // disconnected caller at this boundary never calls the provider.
+                if !send(SolveStream::Ready(ticket.cancelled.clone())) {
+                    ticket.cancelled.store(true, Ordering::Release);
+                }
+            }
         }
         let mut tc = 0;
         let mut rc = 0;
@@ -412,14 +441,36 @@ impl Library {
                 .enable_all()
                 .build()
                 .map_err(|_| AiError::Config)?;
-            runtime.block_on(http::send(&provider,&payload,Duration::from_secs(self.policy.request_seconds.into()),&ticket.cancelled,|c,r|{
-                if stream{tc+=mathbank_ai::wire::estimate(c);rc+=mathbank_ai::wire::estimate(r);self.p7.emit(id,json!({"status":"processing","content":c,"reasoning":r,"content_count":tc,"reasoning_count":rc}),false)}
-            }))
+            runtime.block_on(http::send(
+                &provider,
+                &payload,
+                Duration::from_secs(self.policy.request_seconds.into()),
+                &ticket.cancelled,
+                |c, r| {
+                    if stream && !ticket.cancelled.load(Ordering::Acquire) {
+                        tc += mathbank_ai::wire::estimate(c);
+                        rc += mathbank_ai::wire::estimate(r);
+                        let event = json!({"status":"processing","content":c,"reasoning":r,
+                            "content_count":tc,"reasoning_count":rc});
+                        self.p7.emit(id, event.clone(), false);
+                        if let Some(send) = sink.as_mut() {
+                            if !send(SolveStream::Event(event)) {
+                                ticket.cancelled.store(true, Ordering::Release);
+                            }
+                        }
+                    }
+                },
+            ))
         };
         // dispatch() is synchronous for IPC and HTTP. A scoped worker also
         // avoids starting a nested Tokio runtime on an adapter's async thread.
         let answer =
             std::thread::scope(|scope| scope.spawn(run).join().unwrap_or(Err(AiError::Unknown)));
+        let answer = if stream && ticket.cancelled.load(Ordering::Acquire) {
+            Err(AiError::Cancelled)
+        } else {
+            answer
+        };
         let a = match answer {
             Ok(a) => a,
             Err(e) => {
@@ -434,10 +485,15 @@ impl Library {
                 let detail =
                     json!({"status":"error","message":e.to_string(),"task_id":id.to_string()});
                 if stream {
-                    self.p7.emit(id, detail.clone(), true)
+                    self.p7.emit(id, detail.clone(), true);
                 }
                 ticket.finish(outcome).map_err(journal_error)?;
                 return if stream {
+                    if let Some(send) = sink.as_mut() {
+                        send(SolveStream::Event(
+                            json!({"status":"error","message":detail["message"]}),
+                        ));
+                    }
                     Ok(sse(detail, None))
                 } else {
                     Err(Problem(ai_error(&e).0, Box::new(detail)))
@@ -643,9 +699,10 @@ impl Library {
         let done = json!({"status":"done","task_id":id.to_string(),"content_count":a.completion_tokens.unwrap_or(tc),"reasoning_count":a.reasoning_tokens.unwrap_or(rc)});
         ticket.finish(Outcome::Succeeded).map_err(journal_error)?;
         if stream {
-            self.p7.emit(id, done.clone(), true)
-        }
-        if stream {
+            self.p7.emit(id, done.clone(), true);
+            if let Some(send) = sink.as_mut() {
+                send(SolveStream::Event(json!({"status":"done"})));
+            }
             Ok(sse(done, Some(&a)))
         } else {
             Ok(transport::Response::json(200, reply))

@@ -33,6 +33,54 @@ fn file(form: Form, suffix: &str, limit: usize) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+// The existing editor posts a single FastAPI UploadFile. Like the old FormData,
+// use the last file with the requested name and ignore unrelated attachments.
+fn legacy_source(form: Form, format: Format, limit: usize) -> Result<Value> {
+    let (suffix, label) = match format {
+        Format::Tex => (".tex", "TeX"),
+        Format::Markdown => (".md", "Markdown"),
+    };
+    let (_, name, bytes) = form
+        .files
+        .into_iter()
+        .rfind(|file| file.0 == "file")
+        .ok_or_else(|| {
+            Problem(
+                422,
+                Box::new(json!({"detail":[{"type":"missing","loc":["body","file"],
+                    "msg":"Field required","input":null}]})),
+            )
+        })?;
+    let failure = |status, msg| Problem(status, Box::new(json!({"status":"error","message":msg})));
+    if !name.to_ascii_lowercase().ends_with(suffix) {
+        return Err(failure(
+            400,
+            format!("上传文件格式不正确，必须为 {suffix} 格式！"),
+        ));
+    }
+    if bytes.len() > limit {
+        return Err(failure(
+            413,
+            format!(
+                "{label} 文件过大，请上传 {}MB 以内的单文件试卷源码！",
+                limit >> 20
+            ),
+        ));
+    }
+    if bytes.is_empty() {
+        return Err(failure(400, format!("{label} 文件为空。")));
+    }
+    imports::preflight(format, &bytes, limit).map_err(|msg| {
+        let msg = if msg.starts_with("无法识别 ") {
+            format!("无法识别 {label} 文件编码；请将文件另存为 UTF-8 或 GB18030 后重试。")
+        } else if msg == format!("{label} 源码超过大小上限。") {
+            format!("{label} 源码过大，请控制在 {}MB 以内。", limit >> 20)
+        } else {
+            msg
+        };
+        failure(400, msg)
+    })
+}
 pub(super) fn respond(library: &Library, method: &str, url: &str, form: Form) -> Result<Response> {
     let path = url.split('?').next().unwrap_or("").trim_end_matches('/');
     if !handles(method, path) {
@@ -40,15 +88,8 @@ pub(super) fn respond(library: &Library, method: &str, url: &str, form: Form) ->
     }
     let limit = library.policy.text_source_bytes as usize;
     let result = match path {
-        "/api/upload/tex-source" | "/api/upload/markdown-source" => {
-            let (fmt, ext) = if path.ends_with("markdown-source") {
-                (Format::Markdown, ".md")
-            } else {
-                (Format::Tex, ".tex")
-            };
-            let bytes = file(form, ext, limit)?;
-            imports::preflight(fmt, &bytes, limit).map_err(|msg| error(400, &msg))?
-        }
+        "/api/upload/markdown-source" => legacy_source(form, Format::Markdown, limit)?,
+        "/api/upload/tex-source" => legacy_source(form, Format::Tex, limit)?,
         "/api/import/word-draft" => return word_draft::run(library, form),
         "/api/import/word-source" => {
             let bytes = file(form, ".docx", library.policy.document_upload_bytes as usize)?;

@@ -9,7 +9,7 @@ use mathbank_core::{
 };
 use mathbank_document::DocumentPaths;
 use mathbank_paper as paper;
-use mathbank_python_bridge::fixture_lock;
+use mathbank_storage::RuntimeLock;
 mod reader;
 use mathbank_tasks::TaskLimits;
 use serde_json::json;
@@ -101,6 +101,23 @@ fn run() -> Result<(), Error> {
         return Ok(());
     }
     let root = Project::open(&PathBuf::from(args.next().ok_or(Error::InvalidRoot)?))?;
+    if command == "serve" {
+        let port = match args.next() {
+            None => None,
+            Some(flag) if flag == "--port" => Some(
+                args.next()
+                    .and_then(|s| s.into_string().ok())
+                    .and_then(|s| s.parse::<u16>().ok())
+                    .filter(|n| *n > 0)
+                    .ok_or(Error::Port)?,
+            ),
+            _ => return Err(Error::Config),
+        };
+        if args.next().is_some() {
+            return Err(Error::Config);
+        }
+        return mathbank_api::web_server::run(root, port);
+    }
     if command == "external" {
         use mathbank_assets::tiered::Action;
         let args = args.collect::<Vec<_>>();
@@ -215,7 +232,7 @@ fn run() -> Result<(), Error> {
     }
     if matches!(
         command,
-        "search" | "agent-search" | "get" | "assets" | "knowledge-points" | "capabilities"
+        "agent-search" | "get" | "assets" | "knowledge-points" | "capabilities"
     ) {
         let arguments = args
             .map(|value| value.into_string().map_err(|_| Error::Config))
@@ -225,7 +242,10 @@ fn run() -> Result<(), Error> {
     if command != "test-lock" || args.next().is_some() {
         return Err(Error::Config);
     }
-    let lock = fixture_lock(&root)?;
+    if root.database().try_exists()? || !root.root().join(".native-lock-fixture").is_file() {
+        return Err(Error::InvalidPath);
+    }
+    let lock = RuntimeLock::acquire(&root)?;
     Event::LockAcquired.write(io::stdout())?;
     io::stdout().flush()?;
     io::stdin().read_line(&mut String::new())?;
@@ -238,7 +258,41 @@ fn archive_error(error: mathbank_backup::Failure) -> Error {
     eprintln!("{error}");
     Error::Database
 }
+const TOP_HELP:&str="MathBank 原生工具（隔离试用）\n\n用法：mathbank <命令> [参数]\n  search <绝对题库目录>      兼容旧 Python CLI 的只读检索；用 search --help 查看检索参数\n  serve <绝对隔离库目录>     可选的本机网页服务；用 serve --help 查看参数\n  agent-search / get / assets / knowledge-points / capabilities   Agent 只读 JSON\n  inspect / verify-db / migrate-copy    检查或迁移为独立副本\n  backup / verify-backup / restore-copy   备份与独立副本恢复\n  share-export / share-import / share-inspect / derive / external   隔离维护\n";
 fn main() -> ExitCode {
+    let mut args = std::env::args_os().skip(1);
+    match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("-h" | "--help" | "help") => {
+            print!("{TOP_HELP}");
+            return ExitCode::SUCCESS;
+        }
+        Some("serve") if args.next().is_some_and(|s| s == "--help" || s == "-h") => {
+            println!("用法：mathbank serve <绝对隔离库目录> [--port <1..65535>]\n默认关闭；手动启动才提供本机网页，仅监听回环地址。");
+            return ExitCode::SUCCESS;
+        }
+        Some("search") => {
+            let first = args.next();
+            let (root, options) = match first {
+                Some(first) if first.to_str().is_some_and(|s| s.starts_with('-')) => {
+                    (None, std::iter::once(first).chain(args).collect::<Vec<_>>())
+                }
+                Some(first) => (Some(PathBuf::from(first)), args.collect()),
+                None => (None, Vec::new()),
+            };
+            match options
+                .into_iter()
+                .map(|s| s.into_string())
+                .collect::<Result<Vec<_>, _>>()
+            {
+                Ok(options) => return reader::legacy::run(root.as_deref(), options),
+                Err(_) => {
+                    eprintln!("Error: 参数不是有效的 Unicode 文本");
+                    return ExitCode::from(2);
+                }
+            }
+        }
+        _ => (),
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(reason) => {

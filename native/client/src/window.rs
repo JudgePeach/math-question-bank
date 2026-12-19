@@ -155,7 +155,7 @@ fn open_exports(window: WebviewWindow, folder: State<'_, ExportFolder>) -> Resul
 #[tauri::command]
 fn finish(window: WebviewWindow, state: State<'_, Service>) -> Result<(), String> {
     check(&window)?;
-    let saved = state.root.state().join("window.json");
+    let saved = state.root().state().join("window.json");
     if let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) {
         let size = size.to_logical::<u32>(scale);
         let value = (
@@ -212,42 +212,60 @@ fn resource(
     *res.body_mut() = std::borrow::Cow::Owned(body);
 }
 
-type Launch = (mathbank_core::paths::Project, PathBuf, fs::File);
-pub fn arguments() -> Result<Launch, Box<dyn std::error::Error>> {
-    let mut args = std::env::args_os().skip(1);
-    let root = mathbank_core::paths::Project::open(std::path::Path::new(
-        &args.next().ok_or("missing lab")?,
-    ))?;
-    let python = PathBuf::from(args.next().ok_or("missing interpreter")?);
-    let lab = dunce::canonicalize(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.system_generated/native-validation"),
-    )?;
-    if root.root().parent() != Some(&lab)
-        || !root
-            .root()
-            .file_name()
-            .and_then(|s| s.to_str())
-            .is_some_and(|s| s.starts_with("p4-") || s.starts_with("p5-"))
-        || fs::read_to_string(root.root().join(".mathbank-lab"))?
-            != "7522ac3aa20f3cfe58eec81697a5934f3568fe8a"
-        || !python.is_absolute()
-        || !python.is_file()
+type Launch = (mathbank_core::paths::Project, bool);
+
+fn default_library() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    #[cfg(target_os = "macos")]
     {
-        return Err("expected an isolated MathBank lab".into());
+        let home = PathBuf::from(std::env::var_os("HOME").ok_or("用户资料目录未知")?);
+        if !home.is_absolute() {
+            return Err("用户资料目录无效".into());
+        }
+        Ok(home.join("Library/Application Support/local.mathbank.desktop-p10"))
     }
-    let instance = fs::File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(root.root().join(".desktop-lock"))?;
-    instance
-        .try_lock()
-        .map_err(|_| "this lab is already open")?;
-    Ok((root, python, instance))
+    #[cfg(not(target_os = "macos"))]
+    {
+        let exe = std::env::current_exe()?;
+        Ok(exe.parent().ok_or("程序目录未知")?.join("MathBank-data"))
+    }
 }
 
+pub fn arguments() -> Result<Launch, Box<dyn std::error::Error>> {
+    use mathbank_core::paths::Project;
+    use mathbank_storage::native_library;
+    let mut args = std::env::args_os().skip(1);
+    let mut path = None;
+    let mut check = false;
+    let mut create = false;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--library" | "--new-library") if path.is_none() => {
+                create = arg == "--new-library";
+                path = Some(PathBuf::from(args.next().ok_or("缺少题库目录参数")?));
+            }
+            Some("--check") if !check => check = true,
+            _ => return Err(
+                "用法：mathbank-desktop [--library 绝对路径 | --new-library 绝对路径] [--check]"
+                    .into(),
+            ),
+        }
+    }
+    let root = match path {
+        Some(p) if create => native_library::create(&p)?,
+        Some(p) => Project::open(&p)?,
+        None => {
+            let p = default_library()?;
+            match p.symlink_metadata() {
+                Ok(_) => Project::open(&p)?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && !check => {
+                    native_library::create(&p)?
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    };
+    Ok((root, check))
+}
 pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
     let service = Arc::new(bridge);
     let app_service = service.clone();
@@ -262,16 +280,19 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
             finish
         ])
         .setup(move |app| {
-            let state = app_service.root.state();
+            let state = app_service.root().state();
             let (w, h, max) = fs::read(state.join("window.json"))
                 .ok()
                 .and_then(|v| serde_json::from_slice::<(u32, u32, bool)>(&v).ok())
                 .unwrap_or((1280, 820, false));
-            let init = format!("Object.assign(window,{});", app_service.startup);
+            let init = format!(
+                "Object.assign(window,{});",
+                app_service.runtime.startup(true)
+            );
             let resources = app_service.clone();
             let builder =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .title("MathBank · 隔离试用")
+                    .title("MathBank · 原生候选版")
                     .visible(false)
                     .inner_size(w.clamp(840, 3840) as f64, h.clamp(580, 2160) as f64)
                     .min_inner_size(840., 580.)
@@ -285,7 +306,7 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
             let builder = if let Some(script) = probe {
                 use tauri::Manager;
                 assert!(app_service
-                    .root
+                    .root()
                     .root()
                     .join(".desktop-validation")
                     .is_file());
@@ -333,6 +354,5 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
             Ok(())
         })
         .run(tauri::generate_context!());
-    service.close();
     result
 }

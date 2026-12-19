@@ -143,11 +143,27 @@ fn success(msg: &str) -> Value {
     json!({"status":"success","message":msg})
 }
 impl Library {
-    pub(crate) fn project(&self) -> &Project {
+    pub(crate) fn policy_snapshot(&self) -> &mathbank_core::config::Policy {
+        &self.policy
+    }
+    pub fn project(&self) -> &Project {
         &self.project
     }
     pub fn open_lab(project: Project) -> Result<Self> {
         let writer = Writer::open_lab(&project)?;
+        Self::with_writer(project, writer)
+    }
+
+    pub fn open_native(project: Project) -> Result<Self> {
+        let writer = Writer::open_native(&project)?;
+        for relative in ["static/uploads", "data_backup"] {
+            mathbank_core::files::descend(project.root(), &project.root().join(relative), true)
+                .map_err(|_| error(503, "题库目录不可用"))?;
+        }
+        Self::with_writer(project, writer)
+    }
+
+    fn with_writer(project: Project, writer: Writer) -> Result<Self> {
         let policy = settings::policy(&project)?;
         let service = Self {
             p7: Arc::new(p7::Service::open(&project, &policy)?),
@@ -169,7 +185,7 @@ impl Library {
         mathbank_assets::tiered::maintain(&mathbank_assets::Assets::from(&self.project), action)
             .map_err(|e| error(503, &e.to_string()))
     }
-    fn metadata(&self) -> Result<Value> {
+    pub(crate) fn metadata(&self) -> Result<Value> {
         match fs::read(self.project.custom_metadata()) {
             Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
                 .ok()

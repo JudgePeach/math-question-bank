@@ -3,7 +3,15 @@
     const http = window.fetch.bind(window);
     const invoke = window.__mathbankDesktop && window.__TAURI__?.core?.invoke;
     if (!invoke) {
-        window.MathBankClient = Object.freeze({ desktop: false, fetch: http });
+        async function save(blob, name) {
+            const url = URL.createObjectURL(blob);
+            const anchor = document.createElement('a');
+            anchor.href = url; anchor.download = name;
+            document.body.append(anchor); anchor.click(); anchor.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+            return true;
+        }
+        window.MathBankClient = Object.freeze({ desktop: false, fetch: http, save });
         return;
     }
     function encode(bytes) {
@@ -93,7 +101,8 @@
         const aiSelect=lab?.enabled('aiSelect') && req.method==='POST' && url.pathname==='/api/paper/ai-select';
         const paper=lab?.enabled('paper') && /^\/api\/paper\/export\//.test(url.pathname);
         let id, live=false, cancelled=false;
-        if(ai||classify) {
+        const solve = window.__mathbankNativeOnly && req.method === 'POST' && url.pathname === '/api/ai/solve';
+        if(ai||classify||solve) {
             const form=await req.formData();id=form.get('client_request_id') || crypto.randomUUID();
             if(classify){
                 if(!window.confirm('发送本题文字（包括文字答案和解析）到已配置的分类模型？不会传图或自动采纳，可能产生费用。')) throw aborted();
@@ -108,7 +117,7 @@
             req=new Request(req.url,{method:req.method,headers:req.headers,signal,body:JSON.stringify(value)});
         }
         if(select) path='/api/paper/local-select';
-        if(ai||paper||classify||aiSelect) path='/api/native-engine/'+path.slice(5);
+        if((ai&&!solve)||paper||classify||aiSelect) path='/api/native-engine/'+path.slice(5);
         const cancel=()=>{ if(!id||cancelled) return;cancelled=true;
             invoke('request',{payload:{path:'/api/native-engine/ai/tasks/'+id+'/cancel',method:'POST',body:'',headers:{}}}).catch(()=>{});
         };

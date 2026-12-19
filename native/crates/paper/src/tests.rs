@@ -90,3 +90,45 @@ fn blanks_never_publish_private_answers_or_answer_images() {
     let d = build(&p, &[q], true, false).unwrap();
     assert!(render::latex(&d, "").contains("SECRET"));
 }
+
+#[test]
+fn raster_word_text_and_tables_require_no_optional_components() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = mathbank_storage::native_library::create(&dir.path().join("new-bank")).unwrap();
+    let q = json!({"id":1,"question_type":"detailed_answer","content":"甲&乙 < 丙。\n\n|一|二|\n|---|---|\n|三|四|","answer_markdown":"PRIVATE"});
+    let options = json!({"title":"语文无公式","as_single_docx":true,"formula_mode":"raster","questions":[{"id":1,"solution_space_lines":2}]});
+    let out = export(&p, "word", &options, &[q]).unwrap();
+    assert_eq!(out.native, 0);
+    assert_eq!(out.fallback, 0);
+    let mut ar = zip::ZipArchive::new(Cursor::new(out.bytes)).unwrap();
+    let body = ar.by_name("word/document.xml").unwrap();
+    let mut xml = String::new();
+    use std::io::Read;
+    body.take(1 << 20).read_to_string(&mut xml).unwrap();
+    assert!(xml.contains("甲&amp;乙") && xml.contains("&lt;") && !xml.contains("PRIVATE"));
+    assert!(xml.contains("<w:tbl>") && xml.contains("11906") && xml.contains("w:keepNext"));
+    let mut reader = quick_xml::Reader::from_str(&xml);
+    while !matches!(reader.read_event().unwrap(), quick_xml::events::Event::Eof) {}
+}
+#[test]
+fn historical_preflight_read_is_bounded_and_id_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = mathbank_storage::native_library::create(&dir.path().join("new-bank")).unwrap();
+    let target = preflights(&p);
+    files::descend(p.root(), &target, true).unwrap();
+    let good = "0123456789abcdef0123456789abcdef";
+    let path = target.join(format!("{good}.json"));
+    fs::write(
+        &path,
+        json!({"id":good,"version":1,"status":"blocked","legacy":true}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(report(&p, good).unwrap()["legacy"], true);
+    assert_eq!(report(&p, "../bad").unwrap_err().status, 404);
+    fs::write(
+        path,
+        json!({"id":"mismatched","version":1,"status":"passed"}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(report(&p, good).unwrap_err().status, 404);
+}

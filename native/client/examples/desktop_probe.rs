@@ -4,12 +4,12 @@ mod bridge;
 mod window;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (root, python, _guard) = window::arguments()?;
+    let (root, _) = window::arguments()?;
     if !root.root().join(".desktop-validation").is_file() {
         return Err("expected a fresh validation lab".into());
     }
     window::run(
-        bridge::Bridge::start(root, python)?,
+        bridge::Bridge::start(root)?,
         Some(include_str!("../../validation/desktop_probe.js")),
     )?;
     Ok(())

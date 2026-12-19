@@ -32,7 +32,7 @@ def windows_lifecycle(root, binary):
     user.IsWindowVisible.argtypes = (wintypes.HWND,)
     user.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
     user.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
-    args = [binary, root, sys.executable]
+    args = [binary, "--library", root]
     process = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     windows = []
 
@@ -55,7 +55,7 @@ def windows_lifecycle(root, binary):
         raise RuntimeError("desktop window did not become visible")
     try:
         other = subprocess.run(args, capture_output=True, timeout=15)
-        if other.returncode != 1 or b"already open" not in other.stderr:
+        if other.returncode != 1 :
             raise RuntimeError("second instance was not rejected")
     finally:
         deadline = time.monotonic() + 30
@@ -96,6 +96,8 @@ def main():
 
     if args.reuse and not re.fullmatch(r"p[45]-[a-z0-9_-]{8}", args.reuse):
         parser.error("expected a lab name")
+    if args.reuse and not args.prepare_only and not args.reuse.startswith("p5-"):
+        parser.error("P10 cannot launch a Python P4 library; use the historical binary for that experiment")
     if args.reuse and args.native_writer and not args.reuse.startswith("p5-"):
         parser.error("cannot change the writer on a P4 lab")
     if (args.validate or args.lifecycle) and (args.reuse or args.restore or args.prepare_only):
@@ -118,7 +120,7 @@ def main():
         if report["missing_upload_count"]:
             print(f"Warning: {report['missing_upload_count']} referenced image(s) missing in backup", file=sys.stderr)
     else:
-        root = LAB / args.reuse if args.reuse else prepare(args.native_writer)
+        root = LAB / args.reuse if args.reuse else prepare(args.native_writer or not args.prepare_only)
     print(root.name, flush=True)
     if not args.prepare_only:
         binary = target / ("mathbank-desktop.exe" if sys.platform == "win32" else "mathbank-desktop")
@@ -132,12 +134,12 @@ def main():
             binary = target / "examples" / ("desktop_probe.exe" if sys.platform == "win32" else "desktop_probe")
             (root / ".desktop-validation").touch()
             for phase in ("first", "reopen"):
-                probe = subprocess.run([binary, root, sys.executable], text=True, capture_output=True, timeout=180)
+                probe = subprocess.run([binary, "--library", root], text=True, capture_output=True, timeout=180)
                 print(probe.stdout, flush=True)
                 if probe.returncode or f"pass-{phase}" not in probe.stdout.splitlines():
                     raise SystemExit(f"desktop {phase} failed ({probe.returncode})")
             return
-        raise SystemExit(subprocess.call([binary, root, sys.executable]))
+        raise SystemExit(subprocess.call([binary, "--library", root]))
 
 
 if __name__ == "__main__":

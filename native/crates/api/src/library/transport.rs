@@ -29,6 +29,8 @@ fn lab_url(url: &str) -> Option<String> {
 pub fn handles(method: &str, path: &str) -> bool {
     path.starts_with("/api/native-engine/")
         || p8::handles(method, path)
+        || crate::p9::handles(method, path)
+        || (method == "POST" && path.trim_end_matches('/') == "/api/ai/solve")
         || super::handles(method, path)
         || (path.starts_with("/api/library-transfer/")
             && matches!(method, "GET" | "POST" | "DELETE"))
@@ -91,7 +93,23 @@ impl Form {
     }
 }
 
+pub(crate) use super::p7::SolveStream;
+pub(crate) type SolveSink<'a> = dyn FnMut(SolveStream) -> bool + Send + 'a;
+
 impl Library {
+    pub(crate) fn solve_with_sink(
+        &self,
+        content_type: &str,
+        data: Vec<u8>,
+        sink: &mut SolveSink<'_>,
+    ) -> Response {
+        let result = Form::parse(content_type, data)
+            .and_then(|form| self.p7_solve_compat_with(form.data, form.files, Some(sink)));
+        match result {
+            Ok(reply) => reply,
+            Err(Problem(status, data)) => Response::json(status, *data),
+        }
+    }
     pub fn dispatch(
         &self,
         method: &str,
@@ -130,6 +148,27 @@ impl Library {
             });
         }
         let form = Form::parse(content_type, body)?;
+        if method == "POST" && path.trim_end_matches('/') == "/api/ai/solve" {
+            return self.p7_solve_compat(form.data, form.files);
+        }
+        if method == "POST"
+            && path.trim_end_matches('/') == "/api/settings/save"
+            && matches!(
+                content_type.split(';').next().unwrap_or("").trim(),
+                "multipart/form-data" | "application/x-www-form-urlencoded"
+            )
+        {
+            if !form.files.is_empty() {
+                return Err(invalid());
+            }
+            return Ok(Response::json(200, self.legacy_settings_save(&form.data)?));
+        }
+        if crate::p9::handles(method, path) {
+            if !form.files.is_empty() {
+                return Err(invalid());
+            }
+            return crate::p9::dispatch(self, method, path, &form.data);
+        }
         if let Some(actual) = lab_url(url) {
             let route = actual.split('?').next().unwrap_or("");
             if method == "GET" && route == "/api/paper/standards" {

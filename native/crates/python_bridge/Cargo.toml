@@ -1,9 +1,11 @@
 [package]
 name = "mathbank-python-bridge"
 version = "0.1.0"
-edition.workspace = true
-rust-version.workspace = true
-publish.workspace = true
+edition = "2021"
+rust-version = "1.89"
+publish = false
+
+[workspace]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -12,12 +14,12 @@ crate-type = ["cdylib", "rlib"]
 extension = ["dep:pyo3", "dep:mathbank-search", "dep:mathbank-assets", "dep:serde_json"]
 
 [dependencies]
-mathbank-core.workspace = true
-mathbank-storage.workspace = true
-mathbank-search = { workspace = true, optional = true }
-mathbank-assets = { workspace = true, optional = true }
-serde_json = { workspace = true, optional = true }
+mathbank-core = { path = "../core" }
+mathbank-storage = { path = "../storage" }
+mathbank-search = { path = "../search", optional = true }
+mathbank-assets = { path = "../assets", optional = true }
+serde_json = { version = "1", optional = true }
 pyo3 = { version = "0.27", features = ["extension-module", "abi3-py310"], optional = true }
 
 [dev-dependencies]
-tempfile.workspace = true
+tempfile = "3"

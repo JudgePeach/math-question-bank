@@ -1,7 +1,8 @@
 // Included by the desktop build only. All previews are opt-in and stay in the isolated lab.
 (() => {
     'use strict';
-    if (window.__mathbankWriter !== 'rust' || !window.MathBankClient?.desktop) return;
+    if (window.__mathbankWriter !== 'rust' ||
+        !(window.MathBankClient?.desktop || window.__mathbankNativeOnly)) return;
     const options = { ai: false, paper: false, classify:false, localSelect:false, aiSelect:false };
     const el = (tag, text, cls) => {
         const node = document.createElement(tag);
@@ -15,7 +16,8 @@
         return { method: 'POST', body: data };
     };
     async function get(path, init) {
-        const res = await window.MathBankClient.fetch(path, init);
+        const res = await (window.MathBankClient.desktop
+            ? window.MathBankClient.fetch(path, init) : window.fetch(path, init));
         const data = await res.json();
         if (!res.ok) throw Error(data.message || data.detail || ('HTTP ' + res.status));
         return data;
@@ -226,5 +228,13 @@
         d.append(file,sideLabel,action,out,dl,prepareWord,cards);pane.prepend(d,modelBox);
     }
     window.MathBankNativeLab=Object.freeze({enabled:key=>!!options[key],remember});
-    document.addEventListener('DOMContentLoaded',()=>{controls();previewPanel();});
+    document.addEventListener('DOMContentLoaded',()=>{
+        if (window.__mathbankNativeOnly) {
+            const notice=el('p','原生候选版：不启动 Python。旧版 Word/PDF 批量任务、图片分类和部分 OCR 流程尚未兼容。可在导入中心使用“本地读取原件”，不会覆盖旧库或自动重发。',
+                'text-center text-xs py-1 px-4 bg-amber-100 text-amber-950');
+            notice.setAttribute('role','status');
+            document.body.prepend(notice);
+        }
+        controls();previewPanel();
+    });
 })();

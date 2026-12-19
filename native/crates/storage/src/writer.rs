@@ -21,21 +21,14 @@ pub enum Failure {
 
 impl Writer {
     pub fn open_lab(project: &Project) -> Result<Self, Failure> {
-        let root = project.root();
-        if !root
-            .file_name()
-            .and_then(|s| s.to_str())
-            .is_some_and(|s| s.starts_with("p5-"))
-            || !root
-                .parent()
-                .is_some_and(|p| p.ends_with(".system_generated/native-validation"))
-            || fs::read_to_string(root.join(".mathbank-lab"))
-                .as_deref()
-                .ok()
-                != Some("7522ac3aa20f3cfe58eec81697a5934f3568fe8a")
-        {
+        if !crate::native_library::is_p5(project) {
             return Err(Failure::Invalid);
         }
+        Self::open_native(project)
+    }
+
+    pub fn open_native(project: &Project) -> Result<Self, Failure> {
+        crate::native_library::verify(project)?;
         let lock = RuntimeLock::acquire(project)?;
         for suffix in ["", "-wal", "-shm", "-journal"] {
             let mut path = project.database().into_os_string();

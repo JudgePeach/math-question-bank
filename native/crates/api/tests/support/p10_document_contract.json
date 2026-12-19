@@ -1,0 +1,229 @@
+{
+  "source_commit": "7522ac3aa20f3cfe58eec81697a5934f3568fe8a",
+  "sources": {
+    "tex_wrong": {
+      "status": 400,
+      "body": {
+        "status": "error",
+        "message": "上传文件格式不正确，必须为 .tex 格式！"
+      }
+    },
+    "markdown_empty": {
+      "status": 400,
+      "body": {
+        "status": "error",
+        "message": "Markdown 文件为空。"
+      }
+    },
+    "markdown_missing": {
+      "status": 422,
+      "body": {
+        "detail": [
+          {
+            "type": "missing",
+            "loc": [
+              "body",
+              "file"
+            ],
+            "msg": "Field required",
+            "input": null
+          }
+        ]
+      }
+    },
+    "tex_over": {
+      "status": 413,
+      "body": {
+        "status": "error",
+        "message": "TeX 文件过大，请上传 5MB 以内的单文件试卷源码！"
+      }
+    },
+    "tex_bad_encoding": {
+      "status": 400,
+      "body": {
+        "status": "error",
+        "message": "无法识别 TeX 文件编码；请将文件另存为 UTF-8 或 GB18030 后重试。"
+      }
+    },
+    "markdown_over": {
+      "status": 413,
+      "body": {
+        "status": "error",
+        "message": "Markdown 文件过大，请上传 5MB 以内的单文件试卷源码！"
+      }
+    },
+    "markdown_last": {
+      "status": 200,
+      "body": {
+        "status": "success",
+        "source": "# 模拟考试\n1. 已知 $x$。\n",
+        "title": "模拟考试",
+        "diagnostics": {
+          "source_format": "markdown",
+          "referenced_graphics": [],
+          "warnings": [
+            "Markdown（.md）格式支持尚不完善，拆分结果可能有误，请谨慎使用；入库前请逐题核对题干、公式、配图和答案对应。"
+          ],
+          "source_characters": 18,
+          "model_characters": 18,
+          "encoding": "utf-8-sig",
+          "encoding_fallback": false
+        }
+      }
+    }
+  },
+  "settings": {
+    "read": {
+      "status": 200,
+      "body": {
+        "deepseek_key": "••••••••",
+        "mineru_api_token": "••••••••",
+        "mineru_pdf_figures": true,
+        "mineru_homepage": "https://mineru.net/",
+        "mineru_api_docs": "https://mineru.net/apiManage/docs",
+        "siliconflow_key": "",
+        "ali_bailian_key": "",
+        "zhongzhan_gpt_key": "synt••••back",
+        "zhongzhan_gpt_base_url": "https://example.invalid/v1",
+        "zhongzhan_gpt_api_protocol": "auto",
+        "zhongzhan_gpt_ocr_model": "legacy-ocr",
+        "zhongzhan_claude_key": "",
+        "zhongzhan_claude_base_url": "",
+        "zhongzhan_claude_api_protocol": "responses",
+        "zhongzhan_claude_ocr_model": "claude-3-5-sonnet",
+        "prefer_engine": "siliconflow",
+        "deepseek_model": "keep-ocr",
+        "siliconflow_model": "",
+        "ali_bailian_model": "qwen3.7-flash",
+        "prefer_solve_model": "deepseek-v4-pro",
+        "prefer_parse_model": "deepseek-flash",
+        "prefer_classify_model": "old-classifier",
+        "prefer_draw_model": "Qwen/Qwen3-VL-32B-Instruct",
+        "request_timeouts": {
+          "ai_seconds": 900,
+          "document_seconds": 1800
+        },
+        "processing_limits": {
+          "image_upload_bytes": 10485760,
+          "image_pixels": 30000000,
+          "normalized_image_bytes": 20971520,
+          "document_upload_bytes": 31457280,
+          "text_source_bytes": 5242880,
+          "pdf_pages": 80,
+          "document_workers": 2,
+          "document_queue": 4,
+          "classify_images": 4,
+          "classify_image_bytes": 4194304,
+          "pdf_ocr_workers": 4
+        },
+        "classification_policy": {
+          "mode": "precise",
+          "output_tokens": 10024,
+          "thinking_requested": true
+        }
+      }
+    },
+    "bad_protocol": {
+      "status": 400,
+      "body": {
+        "status": "error",
+        "message": "中转站 API 协议无效。"
+      }
+    },
+    "bad_mode": {
+      "status": 400,
+      "body": {
+        "status": "error",
+        "message": "分类质量只支持 quick 或 precise。"
+      }
+    },
+    "bad_token": {
+      "status": 400,
+      "body": {
+        "status": "error",
+        "message": "MinerU API Token 的格式无效，请填写 API 管理页面生成的 Token。"
+      }
+    },
+    "bad_toggle": {
+      "status": 422,
+      "body": {
+        "detail": [
+          {
+            "type": "bool_parsing",
+            "loc": [
+              "body",
+              "mineru_pdf_figures"
+            ],
+            "msg": "Input should be a valid boolean, unable to interpret input",
+            "input": "unknown"
+          }
+        ]
+      }
+    },
+    "newline": {
+      "status": 500,
+      "body": {
+        "status": "error",
+        "message": "保存配置失败: 配置值不能包含换行符。"
+      }
+    },
+    "save": {
+      "status": 200,
+      "body": {
+        "status": "success",
+        "message": "API 与首选大模型配置已成功保存并即时生效！"
+      }
+    },
+    "after": {
+      "status": 200,
+      "body": {
+        "deepseek_key": "",
+        "mineru_api_token": "••••••••",
+        "mineru_pdf_figures": false,
+        "mineru_homepage": "https://mineru.net/",
+        "mineru_api_docs": "https://mineru.net/apiManage/docs",
+        "siliconflow_key": "",
+        "ali_bailian_key": "",
+        "zhongzhan_gpt_key": "synt••••back",
+        "zhongzhan_gpt_base_url": "https://example.invalid/v1",
+        "zhongzhan_gpt_api_protocol": "auto",
+        "zhongzhan_gpt_ocr_model": "legacy-ocr",
+        "zhongzhan_claude_key": "",
+        "zhongzhan_claude_base_url": "",
+        "zhongzhan_claude_api_protocol": "responses",
+        "zhongzhan_claude_ocr_model": "",
+        "prefer_engine": "siliconflow",
+        "deepseek_model": "keep-ocr",
+        "siliconflow_model": "Qwen/Qwen3-VL-8B-Instruct",
+        "ali_bailian_model": "qwen3.7-flash",
+        "prefer_solve_model": " synthetic-solve (high) ",
+        "prefer_parse_model": "deepseek-flash",
+        "prefer_classify_model": "deepseek-flash",
+        "prefer_draw_model": "Qwen/Qwen3-VL-32B-Instruct",
+        "request_timeouts": {
+          "ai_seconds": 900,
+          "document_seconds": 1800
+        },
+        "processing_limits": {
+          "image_upload_bytes": 10485760,
+          "image_pixels": 30000000,
+          "normalized_image_bytes": 20971520,
+          "document_upload_bytes": 31457280,
+          "text_source_bytes": 5242880,
+          "pdf_pages": 80,
+          "document_workers": 2,
+          "document_queue": 4,
+          "classify_images": 4,
+          "classify_image_bytes": 4194304,
+          "pdf_ocr_workers": 4
+        },
+        "classification_policy": {
+          "mode": "precise",
+          "output_tokens": 10024,
+          "thinking_requested": true
+        }
+      }
+    }
+  },
+  "initial_settings": "# synthetic settings\nexport ZHONGZHAN_API_KEY='synthetic-fallback' # old relay name\nZHONGZHAN_BASE_URL=https://example.invalid/v1\nZHONGZHAN_OCR_MODEL=legacy-ocr\nZHONGZHAN_CLAUDE_API_PROTOCOL=' Responses ' # explicit\nDEEPSEEK_API_KEY=short\nDEEPSEEK_OCR_MODEL=keep-ocr\nDEEPSEEK_CLASSIFY_MODEL=old-classifier\nMATHBANK_CLASSIFY_MODE=' PRECISE '\nMATHBANK_CLASSIFY_PRECISE_MAX_TOKENS=10024 # cap\nSILICONFLOW_OCR_MODEL=\nMINERU_API_TOKEN=synthetic-token\nMINERU_PDF_FIGURES=TrUe\n"
+}

@@ -4,7 +4,7 @@ use mathbank_search::reader::{self, Query, SearchRule};
 use mathbank_storage::readonly::ReadOnlyDatabase;
 use serde_json::json;
 use serde_json::Value as Json;
-mod legacy;
+pub(crate) mod legacy;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, Write},
@@ -162,7 +162,6 @@ where
 
 pub fn dispatch(root: &Project, command: &str, args: Vec<String>) -> Result<(), Error> {
     let result = match command {
-        "search" => return legacy::run(root, args),
         "agent-search" => search(root, args),
         "get" | "assets" => get(root, args, command == "assets"),
         "knowledge-points" => knowledge_points(root, args),
@@ -363,8 +362,11 @@ fn knowledge_points(root: &Project, args: impl IntoIterator<Item = String>) -> R
 }
 
 fn capabilities(root: &Project) -> Result<Json, Error> {
+    capabilities_in(root, &read_database(root)?)
+}
+
+fn capabilities_in(root: &Project, database: &ReadOnlyDatabase) -> Result<Json, Error> {
     let data = metadata(root);
-    let database = read_database(root)?;
     let connection = database.connection();
     let question_count: i64 = connection
         .query_row("SELECT COUNT(*) FROM questions", [], |row| row.get(0))

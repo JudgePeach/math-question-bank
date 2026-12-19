@@ -1,5 +1,6 @@
 //! Cross-process exclusion shared with mathbank.backup.acquire_runtime_lock.
 pub mod migration;
+pub mod native_library;
 pub mod readonly;
 pub mod schema;
 pub mod writer;

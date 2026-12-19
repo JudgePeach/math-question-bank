@@ -10,22 +10,74 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-pub fn executable(name: &str) -> Option<PathBuf> {
+fn resolve(name: &str) -> Option<(PathBuf, &'static str)> {
     let exe = format!("{name}{}", env::consts::EXE_SUFFIX);
-    env::split_paths(&env::var_os("PATH")?)
-        .filter(|d| d.is_absolute())
-        .map(|d| d.join(&exe))
-        .find(|p| p.is_file())
+    let real = |p: &Path| {
+        if !p.is_absolute() || !p.is_file() {
+            return false;
+        }
+        #[cfg(windows)]
+        if !p
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
+        {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if p.metadata()
+                .ok()
+                .is_none_or(|m| m.permissions().mode() & 0o111 == 0)
+            {
+                return false;
+            }
+        }
+        true
+    };
+    let env_key = match name {
+        "pandoc" => Some("MATHBANK_PANDOC_PATH"),
+        "xelatex" => Some("MATHBANK_XELATEX_PATH"),
+        _ => None,
+    };
+    if let Some(p) = env_key
+        .and_then(env::var_os)
+        .map(PathBuf::from)
+        .filter(|p| real(p))
+    {
+        return Some((p, "configured"));
+    }
+    let mut system = env::var_os("PATH").map_or_else(Vec::new, |e| {
+        env::split_paths(&e)
+            .filter(|d| d.is_absolute())
+            .map(|d| d.join(&exe))
+            .collect()
+    });
+    #[cfg(windows)]
+    if name == "pandoc" {
+        for base in ["ProgramFiles", "LOCALAPPDATA"] {
+            if let Some(p) = env::var_os(base) {
+                system.push(PathBuf::from(p).join("Pandoc").join(&exe));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    for d in [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/Library/TeX/texbin",
+        "/usr/bin",
+    ] {
+        system.push(Path::new(d).join(&exe));
+    }
+    system.into_iter().find(|p| real(p)).map(|p| (p, "system"))
 }
-pub fn run(dir: &Path, name: &str, args: &[&str], timeout: Duration) -> Result<()> {
-    let exe = executable(name).ok_or_else(|| {
-        unavailable(match name {
-            "xelatex" => "未安装 XeLaTeX 或不在 PATH 中",
-            "pandoc" => "未安装 Pandoc 或不在 PATH 中",
-            _ => "缺少可用的本地 PDF 光栅化组件",
-        })
-    })?;
-    let mut cmd = Command::new(&exe);
+pub fn executable(name: &str) -> Option<PathBuf> {
+    resolve(name).map(|p| p.0)
+}
+fn command(dir: &Path, exe: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(exe);
     cmd.current_dir(dir)
         .args(args)
         .stdin(Stdio::null())
@@ -61,16 +113,16 @@ pub fn run(dir: &Path, name: &str, args: &[&str], timeout: Duration) -> Result<(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
+    cmd
+}
+fn wait(mut cmd: Command, timeout: Duration) -> Result<bool> {
     let mut child = cmd
         .spawn()
         .map_err(|_| unavailable("无法启动本地排版组件"))?;
     let start = Instant::now();
     loop {
         if let Some(exit) = child.try_wait()? {
-            if exit.success() {
-                return Ok(());
-            }
-            break;
+            return Ok(exit.success());
         }
         if start.elapsed() > timeout {
             let _ = child.kill();
@@ -78,6 +130,18 @@ pub fn run(dir: &Path, name: &str, args: &[&str], timeout: Duration) -> Result<(
             return Err(fail("排版超时，已停止本次操作"));
         }
         thread::sleep(Duration::from_millis(40));
+    }
+}
+pub fn run(dir: &Path, name: &str, args: &[&str], timeout: Duration) -> Result<()> {
+    let exe = executable(name).ok_or_else(|| {
+        unavailable(match name {
+            "xelatex" => "未安装 XeLaTeX 或不在 PATH 中",
+            "pandoc" => "未安装 Pandoc 或不在 PATH 中",
+            _ => "缺少可用的本地 PDF 光栅化组件",
+        })
+    })?;
+    if wait(command(dir, &exe, args), timeout)? {
+        return Ok(());
     }
     let mut e = fail(match name {
         "xelatex" => "XeLaTeX 编译失败",
@@ -113,6 +177,102 @@ pub fn run(dir: &Path, name: &str, args: &[&str], timeout: Duration) -> Result<(
         }
     }
     Err(e)
+}
+type ProbeCache = BTreeMap<
+    &'static str,
+    (
+        PathBuf,
+        Option<std::time::SystemTime>,
+        Option<String>,
+        Instant,
+    ),
+>;
+static PROBE: LazyLock<Mutex<ProbeCache>> = LazyLock::new(Default::default);
+fn version(dir: &Path, exe: &Path, kind: &str) -> Option<String> {
+    let result = tempfile::tempfile().ok()?;
+    let mut cmd = command(dir, exe, &["--version"]);
+    cmd.stdout(result.try_clone().ok()?);
+    if !wait(cmd, Duration::from_secs(4)).ok()? {
+        return None;
+    }
+    use std::io::{Seek, SeekFrom};
+    let mut result = result;
+    result.seek(SeekFrom::Start(0)).ok()?;
+    let mut text = String::new();
+    result.take(4096).read_to_string(&mut text).ok()?;
+    let line = text.lines().next()?.trim();
+    if line.len() > 160 {
+        return None;
+    }
+    let version = match kind {
+        "pandoc" => {
+            let v = line.strip_prefix("pandoc ")?;
+            let release = v.split_ascii_whitespace().next()?;
+            if release.split('.').next()?.parse::<u16>().ok()? < 3 {
+                return None;
+            }
+            release
+        }
+        "xelatex" => {
+            let v = line.strip_prefix("XeTeX ")?;
+            return Some(format!(
+                "XeTeX {}",
+                v.chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || " -.()/".contains(*c))
+                    .collect::<String>()
+            ));
+        }
+        _ => return None,
+    };
+    if version.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        Some(format!("pandoc {version}"))
+    } else {
+        None
+    }
+}
+pub fn status(kind: &str) -> Value {
+    let (name, message) = match kind {
+        "pandoc" => (
+            "pandoc",
+            "未找到可运行的 Pandoc 3；可手动安装或明确选择将公式转为图片。",
+        ),
+        "xelatex" => (
+            "xelatex",
+            "未找到可运行的 XeLaTeX；可安装 TeX Live 或仅导出 LaTeX 源码。",
+        ),
+        _ => return json!({"status":"unsupported","available":false}),
+    };
+    let mut out = json!({"status":"missing","available":false,"path":null,"version":null,"source":null,
+        "platform":match (env::consts::OS,env::consts::ARCH){("macos","aarch64")=>"macos-arm64",("macos","x86_64")=>"macos-x86_64",("windows","x86_64")=>"windows-x86_64",_=>"other"},
+        "download_size":null,"installation":"manual","message":message,
+        "compatibility_mode":if name=="pandoc"{Some("raster")}else{None},
+        "probe":"version"});
+    if let Some((binary, source)) = resolve(name) {
+        let modified = binary.metadata().ok().and_then(|m| m.modified().ok());
+        let Ok(mut cache) = PROBE.lock() else {
+            return out;
+        };
+        let cached = cache.get(name).filter(|v| {
+            v.0 == binary && v.1 == modified && v.3.elapsed() < Duration::from_secs(20)
+        });
+        let version = if let Some(v) = cached {
+            v.2.clone()
+        } else {
+            let v = tempfile::tempdir()
+                .ok()
+                .and_then(|d| version(d.path(), &binary, name));
+            cache.insert(name, (binary, modified, v.clone(), Instant::now()));
+            v
+        };
+        if let Some(v) = version {
+            out["status"] = "ready".into();
+            out["available"] = true.into();
+            out["version"] = v.into();
+            out["source"] = source.into();
+            out["message"] = Value::Null;
+        }
+    }
+    out
 }
 type Cache = VecDeque<(String, Vec<u8>)>;
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);

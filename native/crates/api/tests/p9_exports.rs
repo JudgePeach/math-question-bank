@@ -47,8 +47,8 @@ fn native_export_alias_hydrates_sql_checks_missing_media_and_recovers_reports() 
     assert_eq!(report["preflight"]["status"], "passed");
     assert_eq!(report["preflight"]["counts"]["questions"], 1);
     assert_ne!(
-        report["preflight"]["source_sha256"]["试卷正文"],
-        report["preflight"]["source_sha256"]["参考答案与解析"]
+        report["preflight"]["source_sha256"]["paper"],
+        report["preflight"]["source_sha256"]["answers"]
     );
     paper["questions"][0]["id"] = 9999.into();
     assert_eq!(req(paper).status, 400);
