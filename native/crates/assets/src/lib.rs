@@ -4,6 +4,7 @@ use std::path::PathBuf;
 pub mod lifecycle;
 pub mod promotion;
 pub mod reader;
+pub mod tiered;
 pub mod upload;
 
 /// Input is a tightly packed RGBA buffer after applying EXIF orientation.

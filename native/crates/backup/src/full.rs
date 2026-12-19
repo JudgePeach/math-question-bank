@@ -357,7 +357,7 @@ fn relative(name: &str, strict: bool) -> Result<PathBuf> {
 }
 fn checked(path: &Path, root: &Path, restore: bool) -> Result<Value> {
     let mut zip = archive(path)?;
-    let manifest: Value = serde_json::from_slice(&member(&mut zip, MANIFEST, MAX_MANIFEST)?)?;
+    let manifest = share::strict::parse(&member(&mut zip, MANIFEST, MAX_MANIFEST)?)?;
     let version = manifest["format_version"]
         .as_u64()
         .ok_or(Failure::Invalid)?;
@@ -380,6 +380,15 @@ fn checked(path: &Path, root: &Path, restore: bool) -> Result<Value> {
                 .get("content_sources_included")
                 .is_none_or(|v| v == credits),
     )?;
+    if credits {
+        credits::check(&share::strict::parse(&member(
+            &mut zip,
+            credits::JSON,
+            1 << 20,
+        )?)?)?;
+        let notice = member(&mut zip, credits::NOTICE, 1 << 20)?;
+        ensure(std::str::from_utf8(&notice).is_ok_and(|v| !v.trim().is_empty()))?;
+    }
     ensure(manifest["metadata_included"] == entries.contains_key(METADATA))?;
     for (name, expected) in entries {
         let dest = root.join(relative(name, strict)?);

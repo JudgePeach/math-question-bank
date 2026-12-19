@@ -143,6 +143,11 @@ def main():
                 z.writestr(member, data)
         return work / name
 
+    def bad_notice(manifest, files):
+        key = "CONTENT_SOURCES.txt"
+        files[key] = b"  "
+        manifest["files"][key].update(size=2, sha256=hashlib.sha256(files[key]).hexdigest())
+
     def legacy(manifest, files):
         manifest["format_version"] = 1
         manifest["database"].pop("referenced_uploads")
@@ -165,6 +170,7 @@ def main():
         ("extra", lambda m, f: f.update({"uploads/extra.png": b"unexpected"})),
         ("inconsistent", lambda m, f: m["database"].update(referenced_uploads=[])),
         ("missing", lambda m, f: f.pop("uploads/" + IMAGE)),
+        ("blank-notice-with-correct-hash", bad_notice),
     ):
         damaged = edit_archive(name + ".zip", change)
         cli("verify-backup", damaged, fail=True)

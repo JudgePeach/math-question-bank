@@ -14,7 +14,7 @@ use std::{
     path::Path,
 };
 use zip::{write::SimpleFileOptions, ZipWriter};
-mod strict;
+pub(super) mod strict;
 mod validate;
 
 const FORMAT: &str = "mathbank-library-transfer";

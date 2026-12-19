@@ -108,8 +108,8 @@ pub fn export_file(assets: &Assets, reference: &str) -> io::Result<File> {
     let (path, _, _) = reader::resolve(assets, reference).ok_or_else(files::invalid)?;
     match files::open(&path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            if let Some(f) =
-                reader::external::read(assets, &path).map_err(|_| io::ErrorKind::NotConnected)?
+            if let Some((f, _)) = reader::external::for_library(assets, &path)
+                .map_err(|_| io::ErrorKind::NotConnected)?
             {
                 return Ok(f);
             }
@@ -125,21 +125,21 @@ pub fn serve(assets: &Assets, url: &str, limit: u64) -> io::Result<(&'static str
         return Err(files::invalid());
     }
     if !path.try_exists()? {
-        if let Some(mut source) =
-            reader::external::read(assets, &path).map_err(|_| io::ErrorKind::NotConnected)?
+        if let Some((mut source, sha)) =
+            reader::external::for_library(assets, &path).map_err(|_| io::ErrorKind::NotConnected)?
         {
             if source.metadata()?.len() > limit {
                 return Err(files::invalid());
             }
-            let mut temp = tempfile::NamedTempFile::new_in(&assets.uploads)?;
-            io::copy(&mut source, &mut temp)?;
-            temp.as_file().sync_all()?;
-            temp.persist_noclobber(&path)?;
+            let size = source.metadata()?.len();
+            super::tiered::copy(&mut source, &path, &sha, size).map_err(io::Error::other)?;
         } else {
             restore(assets, url)?;
         }
     }
     let bytes = files::read(&path, limit)?;
+    // A present local file remains usable if the secondary catalog is unavailable.
+    let _ = super::tiered::touch(assets, &path);
     if image::guess_format(&bytes).ok() != Some(format) {
         return Err(files::invalid());
     }

@@ -101,6 +101,27 @@ fn run() -> Result<(), Error> {
         return Ok(());
     }
     let root = Project::open(&PathBuf::from(args.next().ok_or(Error::InvalidRoot)?))?;
+    if command == "external" {
+        use mathbank_assets::tiered::Action;
+        let args = args.collect::<Vec<_>>();
+        let sub = args.first().and_then(|s| s.to_str()).ok_or(Error::Config)?;
+        let action = match (sub, args.len()) {
+            ("initialize", 2) => Action::Initialize(args[1].to_str().ok_or(Error::Config)?),
+            ("verify", 1) => Action::Verify,
+            ("evict", 1) => Action::Evict,
+            ("restore", 1) => Action::Restore,
+            ("disable", 1) => Action::Disable,
+            _ => return Err(Error::Config),
+        };
+        let report = mathbank_api::library::Library::open_lab(root)
+            .and_then(|service| service.external_storage(action))
+            .map_err(|e| {
+                eprintln!("{}", e.1);
+                Error::Database
+            })?;
+        writeln!(io::stdout(), "{report}")?;
+        return Ok(());
+    }
     if command == "derive" {
         if args.next().is_some() {
             return Err(Error::Config);

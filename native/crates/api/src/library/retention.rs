@@ -143,7 +143,8 @@ impl Library {
         }
         let a = Assets::from(&self.project);
         // Never treat a managed cache as an ordinary orphan.
-        if a.tiered.join("config.json").try_exists().unwrap_or(true) {
+        let managed = a.tiered.join("config.json").try_exists().unwrap_or(true);
+        if managed && startup {
             return Ok(0);
         }
         let db = ReadOnlyDatabase::open(self.project.database()).map_err(|_| invalid())?;
@@ -155,10 +156,15 @@ impl Library {
             .collect::<HashSet<_>>();
         let mut count = 0;
         for path in candidates {
-            let Some((_, url, _)) = reader::resolve(&a, &path) else {
+            let Some((file, url, _)) = reader::resolve(&a, &path) else {
                 continue;
             };
             if protected.contains(&url.to_ascii_lowercase()) {
+                continue;
+            }
+            if managed {
+                count +=
+                    usize::from(mathbank_assets::tiered::retain_cold(&a, &file).unwrap_or(false));
                 continue;
             }
             let reason = if !startup {

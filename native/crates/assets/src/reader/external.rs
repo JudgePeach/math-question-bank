@@ -7,24 +7,24 @@ use std::{
 };
 
 #[cfg(unix)]
-fn identity(dir: &Path) -> Option<String> {
+pub(crate) fn identity(dir: &Path) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let m = dir.symlink_metadata().ok()?;
     (m.is_dir() && !linked(&m)).then(|| format!("{}:{}", m.dev(), m.ino()))
 }
 
 #[cfg(not(unix))]
-fn identity(_: &Path) -> Option<String> {
+pub(crate) fn identity(_: &Path) -> Option<String> {
     None
 }
 
 #[cfg(not(target_os = "macos"))]
-fn mount(_: &str) -> Option<PathBuf> {
+pub(crate) fn mount(_: &str) -> Option<PathBuf> {
     None
 }
 
 #[cfg(target_os = "macos")]
-fn mount(uuid: &str) -> Option<PathBuf> {
+pub(crate) fn mount(uuid: &str) -> Option<PathBuf> {
     use std::os::unix::fs::MetadataExt;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
@@ -64,7 +64,11 @@ fn mount(uuid: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn read(assets: &Assets, path: &Path) -> Result<Option<File>, ()> {
-    lookup(assets, path, identity, mount)
+    lookup(assets, path, identity, mount, false).map(|v| v.map(|(file, _)| file))
+}
+
+pub(crate) fn for_library(assets: &Assets, path: &Path) -> Result<Option<(File, String)>, ()> {
+    lookup(assets, path, identity, mount, true)
 }
 
 fn lookup(
@@ -72,7 +76,8 @@ fn lookup(
     path: &Path,
     identify: impl Fn(&Path) -> Option<String>,
     volume: impl Fn(&str) -> Option<PathBuf>,
-) -> Result<Option<File>, ()> {
+    retained: bool,
+) -> Result<Option<(File, String)>, ()> {
     let config = assets.tiered.join("config.json");
     if path.parent() != Some(&assets.uploads) || !config.try_exists().map_err(|_| ())? {
         return Ok(None);
@@ -123,8 +128,8 @@ fn lookup(
     }
     let row = db
         .query_row(
-            "SELECT parent,sha256,size FROM entries WHERE path=? AND state='backed'",
-            [key],
+            "SELECT parent,sha256,size FROM entries WHERE path=? AND (state='backed' OR (? AND state='retained'))",
+            rusqlite::params![key,retained],
             |r| {
                 Ok((
                     r.get::<_, String>(0)?,
@@ -179,7 +184,7 @@ fn lookup(
         return Err(());
     }
     file.rewind().map_err(|_| ())?;
-    Ok(Some(file))
+    Ok(Some((file, sha)))
 }
 
 #[test]
@@ -215,6 +220,7 @@ fn verified_external_object_is_never_hydrated_or_taken_from_retention() {
             &path,
             |_| Some(name.to_owned()),
             |_| present.then(|| volume.clone()),
+            false,
         )
     };
     assert!(read("replaced", true).unwrap().is_none());
@@ -223,6 +229,7 @@ fn verified_external_object_is_never_hydrated_or_taken_from_retention() {
     read("original", true)
         .unwrap()
         .unwrap()
+        .0
         .read_to_string(&mut content)
         .unwrap();
     assert_eq!(content, "example");
@@ -232,5 +239,17 @@ fn verified_external_object_is_never_hydrated_or_taken_from_retention() {
     db.execute("UPDATE entries SET state='retained'", [])
         .unwrap();
     assert!(read("original", true).unwrap().is_none());
+    fs::write(&file, b"example").unwrap();
+    let (mut f, expected) = lookup(
+        &assets,
+        &path,
+        |_| Some("original".to_owned()),
+        |_| Some(volume.clone()),
+        true,
+    )
+    .unwrap()
+    .unwrap();
+    fs::write(&file, b"changed").unwrap();
+    assert!(crate::tiered::copy(&mut f, &path, &expected, 7).is_err());
     assert!(!path.exists());
 }

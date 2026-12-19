@@ -53,7 +53,7 @@ impl<'de> Visitor<'de> for Node {
         Ok(Unique(Value::Array(a)))
     }
 }
-pub(super) fn parse(data: &[u8]) -> Result<Value> {
+pub(crate) fn parse(data: &[u8]) -> Result<Value> {
     Ok(serde_json::from_slice::<Unique>(data)?.0)
 }
 pub(super) fn visit_records(input: impl Read, emit: impl FnMut(Value) -> Result<()>) -> Result<()> {

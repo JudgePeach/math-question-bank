@@ -154,6 +154,11 @@ impl Library {
         let _ = service.clean_tasks();
         Ok(service)
     }
+    pub fn external_storage(&self, action: mathbank_assets::tiered::Action<'_>) -> Result<Value> {
+        let _gate = self.lifecycle.lock().map_err(|_| error(503, "题库忙"))?;
+        mathbank_assets::tiered::maintain(&mathbank_assets::Assets::from(&self.project), action)
+            .map_err(|e| error(503, &e.to_string()))
+    }
     fn metadata(&self) -> Result<Value> {
         match fs::read(self.project.custom_metadata()) {
             Ok(bytes) => serde_json::from_slice::<Value>(&bytes)

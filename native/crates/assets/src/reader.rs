@@ -91,7 +91,13 @@ pub(crate) fn open_file(path: PathBuf) -> io::Result<File> {
 pub fn signature(assets: &Assets, reference: &str, max_pixels: u64) -> Option<(String, String)> {
     use image::ImageDecoder;
     let (path, url, format) = resolve(assets, reference)?;
-    let file = open_file(path).ok()?;
+    let file = match open_file(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            super::lifecycle::export_file(assets, &url).ok()?
+        }
+        Err(_) => return None,
+    };
     let reader = ImageReader::new(BufReader::new(file))
         .with_guessed_format()
         .ok()?;
