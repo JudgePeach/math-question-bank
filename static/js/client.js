@@ -244,5 +244,9 @@
         button.onclick = () => invoke('open_exports').catch(e => window.showToast?.(String(e), 'error'));
         shutdown.before(button);
     });
-    window.MathBankClient = Object.freeze({ desktop: true, fetch: request, close, save });
+    async function previewPdf(blob, target) {
+        const body = encode(new Uint8Array(await blob.arrayBuffer()));
+        await invoke('preview_pdf', { target, body });
+    }
+    window.MathBankClient = Object.freeze({ desktop: true, fetch: request, close, save, previewPdf });
 })();

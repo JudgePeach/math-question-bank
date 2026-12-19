@@ -6,7 +6,9 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use tauri::{State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+#[path = "pdf_preview.rs"]
+mod pdf_preview;
 
 type Service = Arc<Bridge>;
 type ExportFolder = Mutex<Option<PathBuf>>;
@@ -87,6 +89,22 @@ async fn save_export(
 }
 
 #[tauri::command]
+async fn preview_pdf(
+    window: WebviewWindow,
+    state: State<'_, Service>,
+    target: String,
+    body: String,
+) -> Result<(), String> {
+    check(&window)?;
+    let data_directory = state.root().state().join("webview");
+    tauri::async_runtime::spawn_blocking(move || {
+        pdf_preview::open(window, data_directory, &target, body)
+    })
+    .await
+    .map_err(|_| "PDF 预览窗口打开失败")?
+}
+
+#[tauri::command]
 async fn save_transfer(
     window: WebviewWindow,
     state: State<'_, Service>,
@@ -164,6 +182,11 @@ fn finish(window: WebviewWindow, state: State<'_, Service>) -> Result<(), String
             window.is_maximized().unwrap_or(false),
         );
         let _ = fs::write(saved, serde_json::to_vec(&value).unwrap());
+    }
+    for (label, preview) in window.app_handle().webview_windows() {
+        if label.starts_with(pdf_preview::LABEL_PREFIX) {
+            let _ = preview.destroy();
+        }
     }
     window.destroy().map_err(|_| "无法关闭窗口".into())
 }
@@ -275,6 +298,7 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
         .invoke_handler(tauri::generate_handler![
             request,
             save_export,
+            preview_pdf,
             save_transfer,
             open_exports,
             finish
@@ -304,7 +328,6 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
                     .on_web_resource_request(move |req, res| resource(&resources, req, res))
                     .initialization_script(init);
             let builder = if let Some(script) = probe {
-                use tauri::Manager;
                 assert!(app_service
                     .root()
                     .root()

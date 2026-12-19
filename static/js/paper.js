@@ -3985,8 +3985,10 @@
         if (!beginPaperAction(actionKey, `导出${targetName} PDF`)) return;
         const expectedCartSignature = getPaperCartSignature();
 
-        // Pre-open single tab synchronously during click event -> 100% bypasses popup blockers!
-        const tab = window.open('', '_blank');
+        // Browsers need a tab reserved during the click. The desktop deliberately
+        // denies arbitrary popups; it opens a PDF-only native window after compilation.
+        const client = window.MathBankClient;
+        const tab = client?.desktop ? null : window.open('', '_blank');
         setPdfTabLoadingState(tab, `${iconEmoji} ${targetName} PDF 编译中`, iconEmoji, `正在为您在线静默编译 ${targetName} 高清 PDF...`);
 
         try {
@@ -4023,11 +4025,21 @@
                 document.getElementById('paperCompileErrorPanel')?.remove();
                 rememberPaperExportPreflight(res);
                 const blob = await res.blob();
-                const url = URL.createObjectURL(blob);
-                if (tab && !tab.closed) {
-                    tab.location.href = url;
+                if (client?.desktop) {
+                    try {
+                        await client.previewPdf(blob, target);
+                    } catch (error) {
+                        const message = `${targetName} PDF 已编译，但未能打开预览：${String(error?.message || error)}`;
+                        window.showToast?.(message, 'error');
+                        return;
+                    }
+                } else if (tab && !tab.closed) {
+                    tab.location.href = URL.createObjectURL(blob);
+                } else {
+                    window.showToast?.(`${targetName} PDF 已编译，但预览窗口未打开。请允许弹窗后重试。`, 'warning');
+                    return;
                 }
-                if (window.showToast) window.showToast(`${targetName} PDF 编译成功！已在新窗口打开`, 'success');
+                window.showToast?.(`${targetName} PDF 编译成功！已在新窗口打开`, 'success');
             } else {
                 let errLog = `${targetName} PDF 编译失败`;
                 let errData = {};
