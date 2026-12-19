@@ -184,16 +184,12 @@ impl Bridge {
             return Err("本地服务已断开，请重新打开试用库");
         }
         if let Some(library) = &self.library {
-            if mathbank_api::library::handles(&req.method, path) {
+            if mathbank_api::library::transport::handles(&req.method, path) {
                 let body = STANDARD.decode(&req.body).map_err(|_| "请求编码无效")?;
                 if body.len() > 64 * 1024 * 1024 {
                     return Err("请求过大");
                 }
-                let data = if body.is_empty() {
-                    Value::Null
-                } else {
-                    serde_json::from_slice(&body).map_err(|_| "请求格式错误")?
-                };
+                let content_type = req.headers.get("content-type").map_or("", String::as_str);
                 let revision = req
                     .headers
                     .get("x-question-delete-revision")
@@ -201,27 +197,23 @@ impl Bridge {
                 if req.method != "GET" {
                     self.native_writes.fetch_add(1, Ordering::AcqRel);
                 }
-                let result = library.request(&req.method, &req.path, &data, revision);
+                let result = library.dispatch(&req.method, &req.path, content_type, body, revision);
                 if req.method != "GET" {
                     self.native_writes.fetch_sub(1, Ordering::AcqRel);
                 }
-                let (status, value) = match result {
-                    Ok(v) => (200, v),
-                    Err(e) => (e.0, *e.1),
-                };
                 let role = if req.method == "GET" {
                     "x-mathbank-reader"
                 } else {
                     "x-mathbank-writer"
                 };
                 return Ok(Response {
-                    status,
+                    status: result.status,
                     headers: BTreeMap::from([
-                        ("content-type".into(), "application/json".into()),
+                        ("content-type".into(), result.content_type.into()),
                         (role.into(), "rust".into()),
                         ("cache-control".into(), "no-store".into()),
                     ]),
-                    body: STANDARD.encode(value.to_string()),
+                    body: STANDARD.encode(result.body),
                 });
             }
         }

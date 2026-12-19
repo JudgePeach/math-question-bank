@@ -7,3 +7,17 @@ publish.workspace = true
 
 [dependencies]
 mathbank-core.workspace = true
+mathbank-storage.workspace = true
+mathbank-assets.workspace = true
+mathbank-search.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+zip.workspace = true
+url.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+sha2.workspace = true
+tempfile.workspace = true
+rusqlite.workspace = true
+thiserror.workspace = true
+regex.workspace = true

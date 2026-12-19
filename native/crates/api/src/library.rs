@@ -21,6 +21,7 @@ mod papers;
 mod questions;
 mod references;
 mod settings;
+pub mod transport;
 pub fn handles(method: &str, path: &str) -> bool {
     let Some(route) = path.trim_end_matches('/').strip_prefix("/api/") else {
         return false;

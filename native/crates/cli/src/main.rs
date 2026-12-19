@@ -86,7 +86,35 @@ fn run() -> Result<(), Error> {
     let mut args = std::env::args_os().skip(1);
     let command = args.next().ok_or(Error::Config)?;
     let command = command.to_str().ok_or(Error::Config)?;
+    if command == "verify-backup" {
+        let path = PathBuf::from(args.next().ok_or(Error::Config)?);
+        if args.next().is_some() {
+            return Err(Error::Config);
+        }
+        let report = mathbank_backup::full::verify(&path).map_err(archive_error)?;
+        writeln!(io::stdout(), "{report}")?;
+        return Ok(());
+    }
     let root = Project::open(&PathBuf::from(args.next().ok_or(Error::InvalidRoot)?))?;
+    if matches!(command, "backup" | "restore-copy") {
+        let path = PathBuf::from(args.next().ok_or(Error::Config)?);
+        let allow_missing = match args.next() {
+            None => false,
+            Some(arg) if command == "backup" && arg == "--allow-missing" => true,
+            _ => return Err(Error::Config),
+        };
+        if args.next().is_some() || !path.is_absolute() {
+            return Err(Error::Config);
+        }
+        let report = if command == "backup" {
+            mathbank_backup::full::create(&root, &path, allow_missing)
+        } else {
+            mathbank_backup::full::restore_copy(&path, &root)
+        }
+        .map_err(archive_error)?;
+        writeln!(io::stdout(), "{report}")?;
+        return Ok(());
+    }
     if matches!(command, "migrate-copy" | "verify-db") {
         if args.next().is_some() {
             return Err(Error::Config);
@@ -129,6 +157,10 @@ fn run() -> Result<(), Error> {
     Ok(())
 }
 
+fn archive_error(error: mathbank_backup::Failure) -> Error {
+    eprintln!("{error}");
+    Error::Database
+}
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,

@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, BufReader};
 use std::path::PathBuf;
-mod external;
+pub(crate) mod external;
 
 fn linked(meta: &Metadata) -> bool {
     #[cfg(windows)]
@@ -17,7 +17,7 @@ fn linked(meta: &Metadata) -> bool {
     meta.is_symlink()
 }
 
-fn component(s: &str) -> bool {
+pub fn component(s: &str) -> bool {
     let stem = s.split('.').next().unwrap_or("").to_ascii_uppercase();
     s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && s.bytes()

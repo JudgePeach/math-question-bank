@@ -27,3 +27,11 @@ thiserror = "2"
 regex = "1"
 unicode-normalization = "0.1"
 rusqlite = { version = "0.44", features = ["bundled"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+uuid = { version = "1", features = ["v4"] }
+zip = { version = "4", default-features = false, features = ["deflate"] }
+url = "2"
+base64 = "0.22"
+quick-xml = "0.38"
+futures-util = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread","macros","sync","time","process","net","io-util"] }

@@ -1,5 +1,6 @@
 """Create and run a desktop lab from an archived, tracked source revision."""
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -76,7 +77,9 @@ def windows_lifecycle(root, binary):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reuse")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--reuse")
+    source.add_argument("--restore", type=Path, help="Restore a backup into a new, isolated Rust-owned library")
     parser.add_argument("--native-writer", action="store_true", help="Use a fresh Rust-owned P5 lab")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--release", action="store_true")
@@ -87,14 +90,29 @@ def main():
         parser.error("expected a lab name")
     if args.reuse and args.native_writer and not args.reuse.startswith("p5-"):
         parser.error("cannot change the writer on a P4 lab")
-    if (args.validate or args.lifecycle) and (args.reuse or args.prepare_only):
+    if (args.validate or args.lifecycle) and (args.reuse or args.restore or args.prepare_only):
         parser.error("validation always uses a fresh lab")
     if args.lifecycle and (args.validate or sys.platform != "win32" or args.release):
         parser.error("lifecycle uses the regular Windows debug binary")
-    root = LAB / args.reuse if args.reuse else prepare(args.native_writer)
+    target = PROJECT_ROOT / "native" / "target" / ("release" if args.release else "debug")
+    if args.restore:
+        cli = target / ("mathbank.exe" if sys.platform == "win32" else "mathbank")
+        report = json.loads(subprocess.check_output(
+            [cli, "restore-copy", PROJECT_ROOT, args.restore.absolute()], encoding="utf8"))
+        if report["schema_version"] != 16:
+            parser.error(f"restored {report['lab']}, older database requires a separate migrate-copy step")
+        if not re.fullmatch(r"p5-[0-9a-f]{8}", report["lab"]):
+            parser.error("invalid restore destination")
+        root = LAB / report["lab"]
+        if root.resolve().parent != LAB.resolve() or (root / "main.py").exists():
+            parser.error("unexpected restore destination")
+        checkout(root)
+        if report["missing_upload_count"]:
+            print(f"Warning: {report['missing_upload_count']} referenced image(s) missing in backup", file=sys.stderr)
+    else:
+        root = LAB / args.reuse if args.reuse else prepare(args.native_writer)
     print(root.name, flush=True)
     if not args.prepare_only:
-        target = PROJECT_ROOT / "native" / "target" / ("release" if args.release else "debug")
         binary = target / ("mathbank-desktop.exe" if sys.platform == "win32" else "mathbank-desktop")
         if args.lifecycle:
             return windows_lifecycle(root, binary)

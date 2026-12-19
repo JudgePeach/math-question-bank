@@ -23,15 +23,7 @@
         const { signal } = req;
         const aborted = () => new DOMException('请求已取消', 'AbortError');
         if (signal.aborted) throw aborted();
-        const form = window.__mathbankWriter === 'rust' && req.body &&
-            /^\/api\/(?:format\/fractions|settings\/save|questions(?:\/\d+(?:\/(?:associate|figure_align|figure_layout))?)?)\/?$/.test(url.pathname) &&
-            /^(multipart\/form-data|application\/x-www-form-urlencoded)/i.test(req.headers.get('content-type') || '');
-        let body = '';
-        if (form) {
-            const entries = await req.formData();
-            if ([...entries.values()].some(value => typeof value !== 'string')) throw new TypeError('题目表单中不能直接附带文件');
-            body = encode(new TextEncoder().encode(JSON.stringify(Object.fromEntries(entries))));
-        } else if (req.body) body = encode(new Uint8Array(await req.arrayBuffer()));
+        const body = req.body ? encode(new Uint8Array(await req.arrayBuffer())) : "";
         if (signal.aborted) throw aborted();
         const payload = { method: req.method, path: url.pathname + url.search, body,
             headers: Object.fromEntries(req.headers.entries()) };

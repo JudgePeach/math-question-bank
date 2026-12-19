@@ -32,6 +32,26 @@ window.addEventListener('load', async () => {
         picture.src = '/static/uploads/0123456789abcdef0123456789abcdef.png';
         await picture.decode();
         assert(picture.naturalWidth === 37 && picture.naturalHeight === 19);
+        if (window.__mathbankWriter === 'rust') {
+            step('native-upload');
+            const source = await fetch(picture.src);
+            assert(source.headers.get('x-mathbank-reader') === 'rust');
+            const png = await source.blob();
+            const response = await fetch('/api/upload', form({file:new File([png], '测试.jpg')}));
+            assert(response.ok && response.headers.get('x-mathbank-writer') === 'rust');
+            const image = await response.json();
+            assert(image.filename === '测试.jpg' && image.file_path.endsWith('.png'));
+            const stored = new Image();
+            stored.src = image.file_path;
+            await stored.decode();
+            assert(stored.naturalWidth === 37 && stored.naturalHeight === 19);
+            const batch = new FormData();
+            for (const name of ['一.png','二.png']) batch.append('files', png, name);
+            const pair = await api('/api/upload/batch',{method:'POST',body:batch});
+            assert(pair.mapping['一.png'] && pair.mapping['二.png'] && pair.mapping['一.png'] !== pair.mapping['二.png']);
+            const invalid = await fetch('/api/upload',form({file:new File(['bad'], '图片.png')}));
+            assert(invalid.status === 400);
+        }
         step('list');
         const list = () => api('/api/questions?page=1&q=' + encodeURIComponent('试用函数'), {}, true);
         const before = await list();

@@ -63,7 +63,7 @@ fn mount(uuid: &str) -> Option<PathBuf> {
     Some(root)
 }
 
-pub(super) fn read(assets: &Assets, path: &Path) -> Result<Option<File>, ()> {
+pub(crate) fn read(assets: &Assets, path: &Path) -> Result<Option<File>, ()> {
     lookup(assets, path, identity, mount)
 }
 

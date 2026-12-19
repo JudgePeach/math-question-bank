@@ -7,6 +7,8 @@ publish.workspace = true
 
 [dependencies]
 mathbank-core.workspace = true
+uuid.workspace = true
+thiserror.workspace = true
 sha2.workspace = true
 serde_json.workspace = true
 rusqlite.workspace = true
