@@ -20,3 +20,6 @@ impl From<&Project> for DocumentPaths {
         }
     }
 }
+pub mod imports;
+pub mod pdf;
+pub mod word;

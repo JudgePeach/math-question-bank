@@ -1,6 +1,9 @@
 # AGENTS.md - 本地化数学题库管理系统 开发与 AI 代理指南
 
-## Rust / Tauri 隔离重构（P0 至 P6 开发中）
+## Rust / Tauri 隔离重构（Windows 试用）
+
+- P7–P9 使用先前写入方已经隔离的 `p5-…` 实验副本。见 [试用说明和验证入口](native/validation/p7_p9_guide.md)。未经验证的模型、云文档和复杂版式仍保持兼容路径；不得把预览、只读证据或模型回放当成整条链已经等价。
+- 实验中的模型动作不能在结果未知时自动重发，单次网络动作关联可查询 UUID。PDF 转录、视觉复核分别确认，原件预览不发送网络请求。禁止以真实付费服务或正式库作自动化验收。
 
 - P6 外置资料管理目前限停服实验库的显式维护。用 `mathbank external <p5绝对路径> initialize <VolumeUUID>` 登记历史文件排除清单，`verify` 核验并归档符合条件的新文件，`evict` 只处理超出宽限期且本地和外置内容、磁盘及父目录身份全部复核一致的缓存，`restore` 回填，`disable` 逐条复核后停用。断盘时冷图可标记保留，回执待重连再写。不得自动初始化缺失索引。使用 `cargo test --locked --manifest-path native/Cargo.toml -p mathbank-assets` 做模拟验证。Windows 模拟卷不能替代 macOS 实机拔盘与空间不足演练，未启用周期自动迁出。
 - 在本机编译 release CLI 后，运行 `python -B -m native.validation.p6_metrics <P0运行目录名>`。复用冻结万题分享包和只读库的 SQLite 副本，对照导入数据、引用、图片和逐条 JSON。P0 为 Python 进程内计时，Rust 测量包含进程启动和导入前备份，两者均为同机合成数据。

@@ -44,6 +44,7 @@ fn main() {
     for script in [
         "api",
         "client",
+        "native-lab",
         "dashboard",
         "document-import-queue",
         "document-import-session",
@@ -113,7 +114,7 @@ fn main() {
                 .unwrap()
                 .replace(
                     "</body>",
-                    "<script src=\"/static/js/storage-status.js\"></script></body>",
+                    "<script src=\"/static/js/storage-status.js\"></script><script src=\"/static/js/native-lab.js\"></script></body>",
                 )
                 .into_bytes();
         }

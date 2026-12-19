@@ -839,6 +839,14 @@ fn sequence_target(
     .optional()
 }
 
+/// Reuse the web reader's parameterized predicates before stratified paper sampling.
+/// Identifiers are fixed here, and user inputs remain separate SQLite parameters.
+pub fn paper_filter(conn: &Connection, query: &Query) -> rusqlite::Result<(String, Vec<Value>)> {
+    let resolved = resolve_points(conn, query)?;
+    let (sql, params, _) = build(conn, query, false, &resolved)?;
+    Ok((sql, params))
+}
+
 pub fn list(conn: &Connection, query: &Query) -> rusqlite::Result<Page> {
     let resolved = resolve_points(conn, query)?;
     page(conn, query, false, &resolved, None)

@@ -33,6 +33,26 @@ window.addEventListener('load', async () => {
         await picture.decode();
         assert(picture.naturalWidth === 37 && picture.naturalHeight === 19);
         if (window.__mathbankWriter === 'rust') {
+            step('native-offline-preview');
+            const choices = document.querySelector('#nativeDocumentPreview');
+            assert(choices && window.MathBankNativeLab && !window.MathBankNativeLab.enabled('ai'));
+            const sourceFile=new File(['# 试卷\n\n1. 计算 $x+1$。\n\n2. 求 $x^2$。'],'原件.md',{type:'text/markdown'});
+            const transfer=new DataTransfer();transfer.items.add(sourceFile);
+            const input=choices.querySelector('input[type=file]');input.files=transfer.files;
+            input.dispatchEvent(new Event('change',{bubbles:true}));choices.querySelector('button').click();
+            for(let n=0;n<100 && choices.querySelector('button').disabled;n++) await new Promise(ok=>setTimeout(ok,60));
+            assert(choices.querySelector('pre').textContent.includes('2 张待核对题卡'));
+            assert(choices.querySelector('pre').textContent.includes('$x+1$'));
+            step('native-word-file');
+            const docBytes=Uint8Array.from(atob("UEsDBBQAAAAIAEyvk12ioZohgwAAAKEAAAARAAAAd29yZC9kb2N1bWVudC54bWyzKbdKyU8uzU3NK1GoyM3JK7Yqt1XKKCkpsNLXL07OSM1NLNbLL0jNA8ql5RflJpYAuUXp+uX5RSkFRfnJqcXFmXnpuTn6RgYGZvq5iZl5SnY25VZJ+SmVILoARBSBiBI7Qz2FZxubXs5d9Hz5+scNTTb6IEEQWQQmC8AkRKM+wlF2AFBLAQIUABQAAAAIAEyvk12ioZohgwAAAKEAAAARAAAAAAAAAAAAAACAAQAAAAB3b3JkL2RvY3VtZW50LnhtbFBLBQYAAAAAAQABAD8AAACyAAAAAAA="),c=>c.charCodeAt(0));
+            const dt=new DataTransfer();dt.items.add(new File([docBytes],'桌面小题.docx'));input.files=dt.files;
+            input.dispatchEvent(new Event('change',{bubbles:true}));choices.querySelector('button').click();
+            for(let n=0;n<100&&choices.querySelector('button').disabled;n++) await new Promise(ok=>setTimeout(ok,60));
+            assert(choices.querySelector('pre').textContent.includes('1. 求面积。'));
+            step('native-reference-catalog');
+            const catalog=await api('/api/native-engine/paper/standards',{},true);
+            assert(catalog.catalog_sha256?.length===64&&catalog.entries?.length>100);
+            const references=await api('/api/paper/reference-exams',{},true);assert(Array.isArray(references.data));
             step('native-upload');
             const source = await fetch(picture.src);
             assert(source.headers.get('x-mathbank-reader') === 'rust');
@@ -130,6 +150,18 @@ window.addEventListener('load', async () => {
         const exportFile = await fetch('/api/paper/export/tex',json(paper));
         const archive = new Uint8Array(await exportFile.arrayBuffer());
         assert(exportFile.ok && archive[0] === 80 && archive[1] === 75);
+        if(window.__mathbankWriter==='rust'){
+            step('native-export');
+            const local=await fetch('/api/paper/local-select',json({limit:1,reference_mode:'none',prompt:'选1道'}));
+            assert(local.ok&&local.headers.get('x-mathbank-writer')==='rust');
+            const chosen=await local.json();assert(chosen.count===1&&chosen.selection_reading.model_calls===0);
+            const box=document.querySelector('#nativeLabPaper');assert(box&&!box.checked);box.click();
+            const native=await fetch('/api/paper/export/tex',json(paper));
+            assert(native.ok&&native.headers.get('x-mathbank-writer')==='rust');
+            const id=native.headers.get('x-export-preflight-id');assert(id);
+            const data=new Uint8Array(await native.arrayBuffer());assert(data[0]===80&&data[1]===75);
+            const report=await fetch('/api/paper/export/preflight/'+id);assert(report.ok&&report.headers.get('x-mathbank-reader')==='rust');box.click();
+        }
         step('cart');
         assert(window.isInCart(id));
         step('open-paper');

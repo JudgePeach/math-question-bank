@@ -12,8 +12,70 @@
             value += String.fromCharCode(...bytes.subarray(i, i + 32768));
         return btoa(value);
     }
+    // Each paid operation is invoked once. Only read-only event queries repeat.
+    // Shared IPC is request/response; indexed events allow live delivery without
+    // granting the WebView a new filesystem or network capability.
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const BoundedSSE = new TextEncoder();
+    function decoded(reply, head) {
+        const data = [204, 205, 304].includes(reply.status) || head
+            ? null : Uint8Array.from(atob(reply.body), c => c.charCodeAt(0));
+        return new Response(data, { status: reply.status, headers: reply.headers });
+    }
+    function liveSolve(id, pending, signal, cancel) {
+        let complete=false, finalReply, failure, stopped=false, settled=false;
+        pending.then(r=>{finalReply=r; settled=true;},e=>{failure=e;settled=true;});
+        const abort=()=>{if(!complete){stopped=true;cancel();}};
+        signal.addEventListener('abort',abort,{once:true});
+        const stream=new ReadableStream({
+            async start(ctrl) {
+                let after=0;
+                try {
+                    while(!stopped) {
+                        if (failure) throw failure;
+                        const startedAfterCompletion=settled, previous=after;
+                        const poll=await invoke('request',{payload:{
+                            method:'GET',path:'/api/native-engine/ai/tasks/'+id+'/events?after='+after,
+                            headers:{},body:''
+                        }});
+                        if(stopped) break;
+                        if(poll.status===200){
+                            const data=await decoded(poll,false).json();
+                            for(const evt of data.events||[]) {
+                                if (!Number.isSafeInteger(evt.sequence) || evt.sequence!==after+1) throw Error('事件序列不完整，请查询任务状态；未重新请求模型。');
+                                if (!evt.data || typeof evt.data!=='object') throw Error('本地事件格式无效。');
+                                after=evt.sequence; ctrl.enqueue(BoundedSSE.encode('data: '+JSON.stringify(evt.data)+'\n\n'));
+                                if(['done','success','error','cancelled'].includes(evt.data.status)) complete=true;
+                            }
+                        } else if(poll.status!==404) throw Error('事件读取失败，请查询原任务；未重新请求模型。');
+                        if(complete) break;
+                        if(settled) {
+                            // If the POST settled during this GET, take one more fresh
+                            // view. A busy feed may need many 128-event windows.
+                            if(after>previous || !startedAfterCompletion) continue;
+                            if(!after && finalReply) {
+                                const r=decoded(finalReply,false);
+                                if(!r.ok) {let m='HTTP '+r.status;try {const j=await r.json();m=j.message||j.detail||m;}catch{} throw Error(m);}
+                                if(!r.headers.get('content-type')?.includes('text/event-stream')) throw Error('原生解题未返回事件流。');
+                                const bytes=new Uint8Array(await r.arrayBuffer()); if(bytes.length) ctrl.enqueue(bytes);
+                                complete=true;
+                            } else throw Error('事件流中断；请查看原任务。');
+                            break;
+                        }
+                        await wait(150);
+                    }
+                    if(stopped&&!complete) throw new DOMException('请求已取消','AbortError');
+                    ctrl.close();
+                } catch(e) {try{ctrl.error(e);}catch{}}
+                finally {signal.removeEventListener('abort',abort);}
+            },
+            cancel(){abort();}
+        });
+        if(signal.aborted) abort();
+        return new Response(stream,{headers:{'content-type':'text/event-stream; charset=utf-8','x-mathbank-writer':'rust','x-mathbank-task-id':id,'cache-control':'no-store'}});
+    }
     async function request(input, init) {
-        const req = new Request(input, init);
+        let req = new Request(input, init);
         const url = new URL(req.url);
         if (url.origin !== location.origin) {
             if (url.protocol === 'blob:' || url.protocol === 'data:') return http(req);
@@ -23,20 +85,47 @@
         const { signal } = req;
         const aborted = () => new DOMException('请求已取消', 'AbortError');
         if (signal.aborted) throw aborted();
+        let path = url.pathname + url.search;
+        const lab=window.MathBankNativeLab;
+        const ai=lab?.enabled('ai') && req.method==='POST' && /^\/api\/(?:ai\/(?:solve|draw_tikz|draw_tikz_from_image)|ocr|correct_tikz)$/.test(url.pathname);
+        const classify=lab?.enabled('classify') && req.method==='POST' && url.pathname==='/api/ai/classify';
+        const select=lab?.enabled('localSelect') && req.method==='POST' && url.pathname==='/api/paper/ai-select';
+        const aiSelect=lab?.enabled('aiSelect') && req.method==='POST' && url.pathname==='/api/paper/ai-select';
+        const paper=lab?.enabled('paper') && /^\/api\/paper\/export\//.test(url.pathname);
+        let id, live=false, cancelled=false;
+        if(ai||classify) {
+            const form=await req.formData();id=form.get('client_request_id') || crypto.randomUUID();
+            if(classify){
+                if(!window.confirm('发送本题文字（包括文字答案和解析）到已配置的分类模型？不会传图或自动采纳，可能产生费用。')) throw aborted();
+                form.set('request_id',id);form.set('approve_model_request','true');form.set('text_only','true');
+            } else form.set('client_request_id',id);live=url.pathname==='/api/ai/solve' && form.get('stream')==='true';
+            const headers=new Headers(req.headers);headers.delete('content-type');
+            req=new Request(req.url,{method:req.method,body:form,headers,signal});
+        }
+        if(aiSelect){
+            if(!window.confirm('发送当前候选题目的文字到已配置模型筛选？不发送原图，不自动加入试卷，可能产生费用。'))throw aborted();
+            const value=await req.json();id=crypto.randomUUID();value.request_id=id;value.allow_send_candidate_text=true;
+            req=new Request(req.url,{method:req.method,headers:req.headers,signal,body:JSON.stringify(value)});
+        }
+        if(select) path='/api/paper/local-select';
+        if(ai||paper||classify||aiSelect) path='/api/native-engine/'+path.slice(5);
+        const cancel=()=>{ if(!id||cancelled) return;cancelled=true;
+            invoke('request',{payload:{path:'/api/native-engine/ai/tasks/'+id+'/cancel',method:'POST',body:'',headers:{}}}).catch(()=>{});
+        };
         const body = req.body ? encode(new Uint8Array(await req.arrayBuffer())) : "";
         if (signal.aborted) throw aborted();
-        const payload = { method: req.method, path: url.pathname + url.search, body,
+        const payload = { method: req.method, path, body,
             headers: Object.fromEntries(req.headers.entries()) };
         let onAbort;
         try {
+            if(id) lab?.remember?.(id,url.pathname.split('/').pop());
             const done = invoke('request', { payload });
+            if(live) return liveSolve(id,done,signal,cancel);
             const reply = await Promise.race([done, new Promise((_, reject) => {
-                onAbort = () => reject(aborted());
+                onAbort = () => {cancel();reject(aborted());};
                 signal.addEventListener('abort', onAbort, { once: true });
             })]);
-            const data = [204, 205, 304].includes(reply.status) || req.method === 'HEAD'
-                ? null : Uint8Array.from(atob(reply.body), c => c.charCodeAt(0));
-            return new Response(data, { status: reply.status, headers: reply.headers });
+            return decoded(reply, req.method === "HEAD");
         } finally {
             signal.removeEventListener('abort', onAbort);
         }

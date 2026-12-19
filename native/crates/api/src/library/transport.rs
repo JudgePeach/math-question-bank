@@ -1,9 +1,12 @@
 //! Body decoding is shared by IPC and the optional HTTP adapter.
 use super::*;
+#[path = "../p8.rs"]
+mod p8;
 use mathbank_assets::{lifecycle, upload, Assets};
 
 pub struct Response {
     pub status: u16,
+    pub headers: Vec<(String, String)>,
     pub content_type: &'static str,
     pub body: Vec<u8>,
 }
@@ -11,13 +14,22 @@ impl Response {
     pub(super) fn json(status: u16, value: Value) -> Self {
         Self {
             status,
+            headers: Vec::new(),
             content_type: "application/json",
             body: value.to_string().into_bytes(),
         }
     }
 }
+// Optional engines have a separate lab URL. A declined experiment cannot
+// fall through to the Python sidecar or silently repeat a paid request.
+fn lab_url(url: &str) -> Option<String> {
+    url.strip_prefix("/api/native-engine/")
+        .map(|tail| format!("/api/{tail}"))
+}
 pub fn handles(method: &str, path: &str) -> bool {
-    super::handles(method, path)
+    path.starts_with("/api/native-engine/")
+        || p8::handles(method, path)
+        || super::handles(method, path)
         || (path.starts_with("/api/library-transfer/")
             && matches!(method, "GET" | "POST" | "DELETE"))
         || (method == "POST"
@@ -112,11 +124,55 @@ impl Library {
                 .map_err(|_| error(404, "图片不存在或校验失败"))?;
             return Ok(Response {
                 status: 200,
+                headers: Vec::new(),
                 content_type,
                 body: if method == "HEAD" { vec![] } else { bytes },
             });
         }
         let form = Form::parse(content_type, body)?;
+        if let Some(actual) = lab_url(url) {
+            let route = actual.split('?').next().unwrap_or("");
+            if method == "GET" && route == "/api/paper/standards" {
+                return Ok(Response::json(200, super::selection::standards_catalog()?));
+            }
+            if method == "POST" && route == "/api/paper/standards-review" {
+                if !form.files.is_empty() {
+                    return Err(invalid());
+                }
+                return Ok(Response::json(
+                    200,
+                    super::selection::standards_review(self, &form.data)?,
+                ));
+            }
+            if method == "POST" && route == "/api/paper/ai-select" {
+                if !form.files.is_empty() {
+                    return Err(invalid());
+                }
+                return Ok(Response::json(200, super::selection::ai(self, &form.data)?));
+            }
+            if method == "POST" && route == "/api/ai/parse-paper" {
+                return p8::ai_split(self, form);
+            }
+            if method == "POST" && route == "/api/ai/classify" {
+                if !form.files.is_empty() {
+                    return Err(invalid());
+                }
+                return Ok(Response::json(200, self.native_classify(&form.data)?));
+            }
+            if crate::p9::handles(method, route) {
+                if !form.files.is_empty() {
+                    return Err(invalid());
+                }
+                return crate::p9::dispatch(self, method, route, &form.data);
+            }
+            if super::p7::handles(method, route) {
+                return self.p7_request(method, &actual, form.data, form.files);
+            }
+            return Err(error(404, "该操作尚未接入原生试用引擎；没有发送兼容请求。"));
+        }
+        if p8::handles(method, path) {
+            return p8::respond(self, method, url, form);
+        }
         if let Some(route) = path
             .trim_end_matches('/')
             .strip_prefix("/api/library-transfer/")

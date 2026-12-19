@@ -1,0 +1,212 @@
+{
+  "source_commit": "7522ac3aa20f3cfe58eec81697a5934f3568fe8a",
+  "cases": [
+    {
+      "format": "markdown",
+      "base64": "77u/IyAqKua1i+ivleWNtyoqDQoxLiDor7vmlbAgMjAl77yM5rGCICR4JOOAgg0KIVvmm7Lnur9dKGZpZ3MvY3VydmUucG5nKQ0K",
+      "response": {
+        "status": "success",
+        "source": "# **测试卷**\n1. 读数 20%，求 $x$。\n![曲线](figs/curve.png)\n",
+        "title": "测试卷",
+        "diagnostics": {
+          "source_format": "markdown",
+          "referenced_graphics": [
+            "figs/curve.png"
+          ],
+          "warnings": [
+            "Markdown（.md）格式支持尚不完善，拆分结果可能有误，请谨慎使用；入库前请逐题核对题干、公式、配图和答案对应。",
+            "检测到配图引用，请上传同名配套图片；不会自动读取本地路径或下载外部图片。"
+          ],
+          "source_characters": 49,
+          "model_characters": 49,
+          "encoding": "utf-8-sig",
+          "encoding_fallback": false
+        }
+      }
+    },
+    {
+      "format": "markdown",
+      "base64": "vde2zrzssuIKPT09PT09PT09CgoxLiDS0daqICR4JKOsx/PWtaGjCg==",
+      "response": {
+        "status": "success",
+        "source": "阶段检测\n=========\n\n1. 已知 $x$，求值。\n",
+        "title": "阶段检测",
+        "diagnostics": {
+          "source_format": "markdown",
+          "referenced_graphics": [],
+          "warnings": [
+            "Markdown（.md）格式支持尚不完善，拆分结果可能有误，请谨慎使用；入库前请逐题核对题干、公式、配图和答案对应。"
+          ],
+          "source_characters": 30,
+          "model_characters": 30,
+          "encoding": "gb18030",
+          "encoding_fallback": true
+        }
+      }
+    },
+    {
+      "format": "markdown",
+      "base64": "//5+AH4AfgBtAGQACgAjACAAOnmLTwoAIQBbAEdQXQAoAGYAYQBrAGUALgBwAG4AZwApAAoAfgB+AH4ACgAjACAAY2uHZQoAMQAuACAAQmw8UAIw",
+      "response": {
+        "status": "success",
+        "source": "~~~md\n# 示例\n![假](fake.png)\n~~~\n# 正文\n1. 求值。",
+        "title": "正文",
+        "diagnostics": {
+          "source_format": "markdown",
+          "referenced_graphics": [],
+          "warnings": [
+            "Markdown（.md）格式支持尚不完善，拆分结果可能有误，请谨慎使用；入库前请逐题核对题干、公式、配图和答案对应。"
+          ],
+          "source_characters": 41,
+          "model_characters": 41,
+          "encoding": "utf-16",
+          "encoding_fallback": false
+        }
+      }
+    },
+    {
+      "format": "markdown",
+      "base64": "MS4g5rGC5YC844CCCiAgICAhW+e7reihjF0oZmlncy9hY3R1YWwucG5nICLlm74iKQoKYGBgbWQKIVvnpLrkvotdKGlnbm9yZS5wbmcpCmBgYAo=",
+      "response": {
+        "status": "success",
+        "source": "1. 求值。\n    ![续行](figs/actual.png \"图\")\n\n```md\n![示例](ignore.png)\n```\n",
+        "title": "",
+        "diagnostics": {
+          "source_format": "markdown",
+          "referenced_graphics": [
+            "figs/actual.png"
+          ],
+          "warnings": [
+            "Markdown（.md）格式支持尚不完善，拆分结果可能有误，请谨慎使用；入库前请逐题核对题干、公式、配图和答案对应。",
+            "检测到配图引用，请上传同名配套图片；不会自动读取本地路径或下载外部图片。"
+          ],
+          "source_characters": 67,
+          "model_characters": 67,
+          "encoding": "utf-8-sig",
+          "encoding_fallback": false
+        }
+      }
+    },
+    {
+      "format": "tex",
+      "base64": "//5cAHQAaQB0AGwAZQB7AFwAdABlAHgAdABiAGYAewBLbdWLd1N9AH0AXABiAGUAZwBpAG4AewBkAG8AYwB1AG0AZQBuAHQAfQBcAHEAdQBlAHMAdABpAG8AbgAgAPJd5XcgACQAeAArADEAJAACMFwAZQBuAGQAewBkAG8AYwB1AG0AZQBuAHQAfQA=",
+      "response": {
+        "status": "success",
+        "source": "\\title{\\textbf{测试卷}}\\begin{document}\\question 已知 $x+1$。\\end{document}",
+        "title": "测试卷",
+        "diagnostics": {
+          "document_body_extracted": true,
+          "comments_removed": 0,
+          "macros_found": 0,
+          "macros_expanded": 0,
+          "unsupported_macros": [],
+          "choice_commands_converted": 0,
+          "referenced_graphics": [],
+          "external_inputs": [],
+          "tikz_environment_count": 0,
+          "table_environment_count": 0,
+          "question_count_estimate": 1,
+          "warnings": [],
+          "source_characters": 69,
+          "model_characters": 19,
+          "encoding": "utf-16",
+          "encoding_fallback": false
+        }
+      }
+    },
+    {
+      "format": "tex",
+      "base64": "XGRvY3VtZW50Y2xhc3N7ZXhhbX0KJSBjb21tZW50ClxuZXdjb21tYW5ke1xSfXtcbWF0aGJie1J9fQpcbmV3Y29tbWFuZHtcYWJzfVsxXXtcbGVmdHwjMVxyaWdodHx9Clx0aXRsZXtcdGV4dGJme73Xts687LLifX0KXGJlZ2lue2RvY3VtZW50fQpccXVlc3Rpb24g0tHWqiAkeFxpblxSJKOsx/MgJFxhYnN7eH0koaMKXGJlZ2lue2Nob2ljZXN9XGNob2ljZSAxIFxDb3JyZWN0Q2hvaWNlIDJcZW5ke2Nob2ljZXN9ClxxdWVzdGlvbiDI5828XGluY2x1ZGVncmFwaGljc1t3aWR0aD0zY21de2ZpZ3MvY3VydmUucG5nfaGjClxiZWdpbnt0YWJ1bGFyfXtjY3281ybS0lxcMSYyXGVuZHt0YWJ1bGFyfQpcZW5ke2RvY3VtZW50fQ==",
+      "response": {
+        "status": "success",
+        "source": "\\documentclass{exam}\n% comment\n\\newcommand{\\R}{\\mathbb{R}}\n\\newcommand{\\abs}[1]{\\left|#1\\right|}\n\\title{\\textbf{阶段检测}}\n\\begin{document}\n\\question 已知 $x\\in\\R$，求 $\\abs{x}$。\n\\begin{choices}\\choice 1 \\CorrectChoice 2\\end{choices}\n\\question 如图\\includegraphics[width=3cm]{figs/curve.png}。\n\\begin{tabular}{cc}甲&乙\\\\1&2\\end{tabular}\n\\end{document}",
+        "title": "阶段检测",
+        "diagnostics": {
+          "document_body_extracted": true,
+          "comments_removed": 1,
+          "macros_found": 2,
+          "macros_expanded": 2,
+          "unsupported_macros": [],
+          "choice_commands_converted": 2,
+          "referenced_graphics": [
+            "figs/curve.png"
+          ],
+          "external_inputs": [],
+          "tikz_environment_count": 0,
+          "table_environment_count": 1,
+          "question_count_estimate": 2,
+          "warnings": [
+            "检测到配图引用，请在配图区上传同名图片：figs/curve.png"
+          ],
+          "source_characters": 338,
+          "model_characters": 221,
+          "encoding": "gb18030",
+          "encoding_fallback": true
+        }
+      }
+    },
+    {
+      "format": "tex",
+      "base64": "XG5ld2NvbW1hbmR7XHBhaXJ9WzJdeygjMSwjMil9ClxiZWdpbntkb2N1bWVudH0KXHF1ZXN0aW9uICRccGFpcnthfXtifSTjgIIKXGlucHV0e2V4dHJhfQpcZW5ke2RvY3VtZW50fQ==",
+      "response": {
+        "status": "success",
+        "source": "\\newcommand{\\pair}[2]{(#1,#2)}\n\\begin{document}\n\\question $\\pair{a}{b}$。\n\\input{extra}\n\\end{document}",
+        "title": "",
+        "diagnostics": {
+          "document_body_extracted": true,
+          "comments_removed": 0,
+          "macros_found": 1,
+          "macros_expanded": 0,
+          "unsupported_macros": [
+            "\\pair"
+          ],
+          "choice_commands_converted": 0,
+          "referenced_graphics": [],
+          "external_inputs": [
+            "extra"
+          ],
+          "tikz_environment_count": 0,
+          "table_environment_count": 0,
+          "question_count_estimate": 1,
+          "warnings": [
+            "以下自定义宏未能安全自动展开：\\pair",
+            "单文件模式无法读取外部子文件：extra"
+          ],
+          "source_characters": 101,
+          "model_characters": 138,
+          "encoding": "utf-8-sig",
+          "encoding_fallback": false
+        }
+      }
+    },
+    {
+      "format": "tex",
+      "base64": "XGJlZ2lue2VudW1lcmF0ZX0KXGl0ZW0gJHgkClxiZWdpbntlbnVtZXJhdGV9XGl0ZW0gJGEkXGVuZHtlbnVtZXJhdGV9ClxpdGVtICR5JApcZW5ke2VudW1lcmF0ZX0=",
+      "response": {
+        "status": "success",
+        "source": "\\begin{enumerate}\n\\item $x$\n\\begin{enumerate}\\item $a$\\end{enumerate}\n\\item $y$\n\\end{enumerate}",
+        "title": "",
+        "diagnostics": {
+          "document_body_extracted": false,
+          "comments_removed": 0,
+          "macros_found": 0,
+          "macros_expanded": 0,
+          "unsupported_macros": [],
+          "choice_commands_converted": 0,
+          "referenced_graphics": [],
+          "external_inputs": [],
+          "tikz_environment_count": 0,
+          "table_environment_count": 0,
+          "question_count_estimate": 2,
+          "warnings": [
+            "未找到完整的 document 环境，已按正文片段处理"
+          ],
+          "source_characters": 95,
+          "model_characters": 95,
+          "encoding": "utf-8-sig",
+          "encoding_fallback": false
+        }
+      }
+    }
+  ]
+}

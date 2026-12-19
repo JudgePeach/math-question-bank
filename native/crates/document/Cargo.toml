@@ -4,7 +4,25 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+build = "src/pdf/build.rs"
+
+[features]
+mupdf = []
+
+[build-dependencies]
+cc = "1"
 
 [dependencies]
 mathbank-core.workspace = true
 uuid = "1"
+quick-xml.workspace = true
+zip.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+base64.workspace = true
+regex.workspace = true
+tempfile.workspace = true
+url.workspace = true
+encoding_rs = "0.8"
+cfb = "0.14"

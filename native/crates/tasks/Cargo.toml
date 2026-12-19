@@ -7,3 +7,9 @@ publish.workspace = true
 
 [dependencies]
 mathbank-core.workspace = true
+uuid.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

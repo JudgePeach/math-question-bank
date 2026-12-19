@@ -5,8 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+mupdf = ["mathbank-document/mupdf"]
+
 [dependencies]
 mathbank-core.workspace = true
+mathbank-ai.workspace = true
+mathbank-tasks.workspace = true
+mathbank-paper.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 mathbank-storage.workspace = true
@@ -26,3 +32,6 @@ multer = "3.1"
 futures-util.workspace = true
 futures-executor = "0.3"
 base64.workspace = true
+
+[dev-dependencies]
+zip.workspace = true

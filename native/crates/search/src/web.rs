@@ -143,6 +143,26 @@ pub fn list(c: &Connection, query: &Query, paginated: bool) -> Result<Json> {
     Ok(Json::Array(page.items))
 }
 
+/// Project up to thirty selected paper rows using one shared sequence map.
+pub fn paper_rows(c: &Connection, ids: &[i64], version: &str) -> Result<Vec<Json>> {
+    if ids.len() > 30 {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut rows = details::read_rows(c, ids)?;
+    project(
+        c,
+        &mut rows,
+        version,
+        true,
+        false,
+        &details::sequence_map(c)?,
+    )?;
+    Ok(rows)
+}
+
 pub fn get(c: &Connection, id: i64, version: &str) -> Result<Option<Json>> {
     let mut rows = details::read_rows(c, &[id])?;
     if rows.is_empty() {

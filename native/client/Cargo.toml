@@ -11,6 +11,9 @@ path = "examples/desktop_probe.rs"
 [build-dependencies]
 tauri-build = "2"
 
+[features]
+mupdf = ["mathbank-api/mupdf"]
+
 [dependencies]
 tauri = { version = "2", features = ["custom-protocol"] }
 serde.workspace = true

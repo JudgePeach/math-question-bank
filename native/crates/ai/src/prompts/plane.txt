@@ -1,0 +1,10 @@
+【平面几何可交给本地程序计算】
+新画的平面图若能完整表达为下列图元和构造，优先只输出一个 JSON 对象。下列数字和点名只是格式示例，按本题替换：
+{"mathbank_geometry":1,"axes":false,"points":[["A","below left","xy",0,0],["B","below right","xy",4,0],["C","above","isosceles_apex","A","B",30,"left"]],"draw":[["segment","A","B"],["segment","B","C"],["segment","C","A"],["angle","A","C","B"]],"checks":[["angle","A","C","B",30,"题中含30度的原文短句"]]}
+points 每项为 [点名,标签位置,构造,参数...]，前面的点才可引用。每个点都会可见标注；点名用如 A、T1 的 ASCII 字母数字，位置用 above、below、left、right 或如 above left。
+能用点、线段、坐标轴和圆完整复现的图，特别是三角形、等腰梯形等的外接圆，使用此 JSON。圆心用 circumcenter(A,B,C) 由三个不共线顶点求得，写 ["circle_through","E","A"] 绘制圆 E，使圆心、半径与顶点共享单位。用 equal_length(E,A,E,D) 等验算其余顶点。无需为原图未画出的动点切换为普通 TikZ。
+构造参数：xy(x,y) 仅用于已知点、坐标系原点或自由基点，不能手填可构造的派生点；midpoint(A,B)；foot(P,A,B)、reflect(P,A,B) 关于直线 AB；intersection(A,B,C,D) 为两直线 AB/CD 交点；sss(B,C,AB,AC,left/right) 与 isosceles_apex(B,C,顶角度数,left/right) 均构造相对 B→C 左/右侧的顶点；incenter(A,B,C)；bisector(A,B,C) 为 A 的内角平分线与 BC 交点；tangent(P,O,半径,left/right) 相对 O→P 选切点；conic(P,dx,dy,O,横半轴,纵半轴,first/last) 为 P+t(dx,dy) 与轴向椭圆的较小/较大 t 交点，圆的两半轴相等。
+draw 每项任选 segment(A,B) 或 segment(A,B,"dashed")、circle(O,r)、circle_through(O,P) 画以 O 为圆心过 P 的圆、ellipse(O,rx,ry)、angle(A,B,C) 标 B 处实际内角度数、right_angle(A,B,C) 标 B 处直角。axes 控制是否绘制直角坐标轴。列齐要求的实线、虚线、点名和曲线；切点或圆锥曲线交点须使用同一圆或椭圆参数绘制。对于明确要求画出的线段 AB，可用 drawn_segment(A,B) 检查实际图元；要求 P 在画出的 AB 上，可用 on_drawn_segment(P,A,B)。这两种也是 checks 项，最后附原文短引文。
+checks 每项为 [检查名,参数...,题干或绘图要求中的逐字短引文]。至少一项，逐条覆盖能够表达的明确题设，不得把求证结论或示意比例当成题设。可用 distance(A,B,长度)、equal_length(A,B,C,D)、angle(A,B,C,度数) 检查 B 处内角、perpendicular(A,B,C,D)、parallel(A,B,C,D)、on_line(P,A,B)、on_segment(P,A,B)、midpoint(P,A,B)、on_conic(P,O,rx,ry)、same_side(P,Q,A,B)、opposite_side(P,Q,A,B)、x_less(A,B)、y_less(A,B)。
+一般函数曲线、未支持的构造或参考图上必须保留的复杂标签、刻度等，输出下面规定的完整 TikZ 源码。不要为使用 JSON 而省略对象。仅输出一种格式。
+参考图含圆锥曲线时，先判定开口、轴向及对应的分支，再联立方程求交点、切点或垂足。自由动点取与原图同一分支、同一侧的代表位置。保留有意义的延长线：点在直线而不在线段内时，线应画到该点。图中的轴交点、重复符号和相交关系须用同一命名坐标表达。

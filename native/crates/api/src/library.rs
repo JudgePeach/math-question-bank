@@ -14,13 +14,18 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod classify_native;
 mod curriculum;
+mod exams;
 mod knowledge;
 mod lookups;
+#[path = "p7.rs"]
+mod p7;
 mod papers;
 mod questions;
 mod references;
 mod retention;
+mod selection;
 mod settings;
 mod transfer;
 pub mod transport;
@@ -34,12 +39,12 @@ pub fn handles(method: &str, path: &str) -> bool {
             "GET",
             ["questions" | "papers" | "stats" | "settings" | "categories" | "sources"
             | "knowledge-points"]
-            | ["paper", "questions"]
+            | ["paper", "questions" | "reference-exams"]
             | ["config", "sub-knowledge"]
             | ["questions", "association-candidates"],
         )
         | ("POST", ["questions", "check-duplicates"] | ["format", "fractions"])
-        | ("POST", ["settings", "save"])
+        | ("POST", ["paper", "local-select"] | ["settings", "save"])
         | ("GET" | "POST", ["config", "metadata"])
         | ("GET", ["config", "curriculum-presets", _])
         | ("POST", ["questions" | "knowledge-points"] | ["paper", "save"]) => true,
@@ -81,6 +86,7 @@ fn stats(c: &Connection) -> Result<Value> {
 pub struct Library {
     project: Project,
     writer: Arc<Writer>,
+    p7: Arc<p7::Service>,
     policy: Arc<mathbank_core::config::Policy>,
     lifecycle: Arc<Mutex<()>>,
     transfers: Arc<Mutex<HashMap<String, String>>>,
@@ -137,10 +143,14 @@ fn success(msg: &str) -> Value {
     json!({"status":"success","message":msg})
 }
 impl Library {
+    pub(crate) fn project(&self) -> &Project {
+        &self.project
+    }
     pub fn open_lab(project: Project) -> Result<Self> {
         let writer = Writer::open_lab(&project)?;
         let policy = settings::policy(&project)?;
         let service = Self {
+            p7: Arc::new(p7::Service::open(&project, &policy)?),
             project,
             writer: Arc::new(writer),
             policy: Arc::new(policy),
@@ -223,6 +233,17 @@ impl Library {
         if method == "POST" && route.as_slice() == ["config", "metadata"] {
             return curriculum::save(self, &meta, input);
         }
+        if method == "POST" && route.as_slice() == ["paper", "local-select"] {
+            if input
+                .get("expected_version_code")
+                .is_some_and(|v| !v.is_null() && v.as_str() != Some(active))
+            {
+                return Err(error(409, "教材版本已切换，请刷新后再次筛选。"));
+            }
+            let db = ReadOnlyDatabase::open(self.project.database())
+                .map_err(|_| error(503, "题库无法读取"))?;
+            return selection::local(db.connection(), active, input);
+        }
         if method == "GET"
             || (method == "POST" && route.as_slice() == ["questions", "check-duplicates"])
         {
@@ -242,6 +263,7 @@ impl Library {
                 ["config", "curriculum-presets", version] => curriculum::preset(version),
                 ["stats"] => stats(c),
                 ["questions", _, "delete-impact"] => papers::impact(c, id()?, &meta, active),
+                ["paper", "reference-exams"] => exams::list(c),
                 ["papers"] => papers::list(c),
                 ["papers", _] => papers::detail(c, id()?, active),
                 ["paper", "questions"] => papers::basket(c, url, active),

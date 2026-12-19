@@ -7,3 +7,15 @@ publish.workspace = true
 
 [dependencies]
 mathbank-core.workspace = true
+mathbank-assets.workspace = true
+mathbank-backup.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+regex.workspace = true
+tempfile.workspace = true
+zip.workspace = true
+thiserror.workspace = true
+quick-xml.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+base64.workspace = true

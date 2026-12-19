@@ -222,13 +222,32 @@ impl Bridge {
                 } else {
                     "x-mathbank-writer"
                 };
+                let mut headers = BTreeMap::from([
+                    ("content-type".to_owned(), result.content_type.to_owned()),
+                    (role.to_owned(), "rust".to_owned()),
+                    ("cache-control".to_owned(), "no-store".to_owned()),
+                ]);
+                // Only export evidence fields may cross the desktop IPC boundary.
+                for (name, value) in result.headers {
+                    let key = name.to_ascii_lowercase();
+                    if matches!(
+                        key.as_str(),
+                        "content-disposition"
+                            | "x-export-preflight-id"
+                            | "x-word-native-formulas"
+                            | "x-word-fallback-formulas"
+                            | "x-word-failed-formulas"
+                            | "x-word-missing-images"
+                            | "x-word-answer-card-omitted"
+                    ) && value.len() <= 2048
+                        && !value.chars().any(char::is_control)
+                    {
+                        headers.insert(key, value);
+                    }
+                }
                 return Ok(Response {
                     status: result.status,
-                    headers: BTreeMap::from([
-                        ("content-type".into(), result.content_type.into()),
-                        (role.into(), "rust".into()),
-                        ("cache-control".into(), "no-store".into()),
-                    ]),
+                    headers,
                     body: STANDARD.encode(result.body),
                 });
             }

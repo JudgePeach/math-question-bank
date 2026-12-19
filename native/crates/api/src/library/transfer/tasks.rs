@@ -95,6 +95,7 @@ fn download(path: &Path) -> Result<Response> {
     let bytes = files::read(path, 64 << 20)
         .map_err(|_| error(413, "分享包无法读取或超过 64 MiB，请用原生命令行导出"))?;
     Ok(Response {
+        headers: Vec::new(),
         status: 200,
         content_type: "application/zip",
         body: bytes,
@@ -286,6 +287,7 @@ impl Library {
                 write(&dir, &state)?;
                 let _ = fs::remove_file(archive(&dir));
                 return Ok(Response {
+                    headers: Vec::new(),
                     status: 204,
                     body: vec![],
                     content_type: "application/json",
@@ -376,6 +378,7 @@ impl Library {
                 let mut bytes = Vec::new();
                 std::io::Read::read_to_end(&mut file, &mut bytes).map_err(disk)?;
                 Ok(Response {
+                    headers: Vec::new(),
                     status: 200,
                     content_type: "application/zip",
                     body: bytes,

@@ -218,7 +218,7 @@ pub(super) fn get(project: &Project, policy: &Policy) -> Result<Value> {
     }
     Ok(result)
 }
-fn read(project: &Project) -> Result<(String, Settings)> {
+pub(super) fn read(project: &Project) -> Result<(String, Settings)> {
     let path = project.environment();
     if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file() || m.len() > 1024 * 1024) {
         return Err(failure());

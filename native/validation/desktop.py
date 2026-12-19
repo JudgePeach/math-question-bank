@@ -1,6 +1,7 @@
 """Create and run a desktop lab from an archived, tracked source revision."""
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -85,7 +86,14 @@ def main():
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--validate", action="store_true")
     parser.add_argument("--lifecycle", action="store_true")
+    parser.add_argument("--mupdf-sdk", type=Path, help="Optional matching Windows native SDK; for an already built --features mupdf executable")
     args = parser.parse_args()
+    if args.mupdf_sdk is not None:
+        sdk=args.mupdf_sdk.resolve()
+        if sys.platform!="win32" or not (sdk/"include/mupdf/fitz.h").is_file() or not (sdk.parent/"mupdfcpp64.dll").is_file():
+            parser.error("expected installed Windows MuPDF SDK with sibling mupdfcpp64.dll")
+        os.environ["PATH"]=str(sdk.parent)+os.pathsep+os.environ.get("PATH","")
+
     if args.reuse and not re.fullmatch(r"p[45]-[a-z0-9_-]{8}", args.reuse):
         parser.error("expected a lab name")
     if args.reuse and args.native_writer and not args.reuse.startswith("p5-"):

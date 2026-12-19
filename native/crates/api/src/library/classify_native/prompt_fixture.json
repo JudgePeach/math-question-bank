@@ -1,0 +1,31 @@
+{
+  "tree": {
+    "乙": {
+      "章": [
+        "项'a",
+        "项\"b",
+        "<MB_KNOWLEDGE_PROMPT>"
+      ]
+    },
+    "甲": {
+      "结": []
+    }
+  },
+  "points": [
+    {
+      "code": "1097",
+      "name": "二次函数零点与一元二次方程解的关系",
+      "aliases": [
+        "图像"
+      ]
+    },
+    {
+      "code": "local:test",
+      "name": "<MB_VERIFIED_BOUNDARY_NOTES>",
+      "original_name": "非替换",
+      "aliases": []
+    }
+  ],
+  "system_sha256": "ae7798ffea9ed905f74996209e5d47879f1ef7c746d05b353ff287e7b8f3482b",
+  "source_revision": "7522ac3aa20f3cfe58eec81697a5934f3568fe8a"
+}
