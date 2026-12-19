@@ -20,6 +20,8 @@ MathBank 帮助中学数学教师把历年试卷整理成自己的题库。你�
 | [Windows 10/11 x64](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-Windows-x64.zip) | 已内置 Python 和 VC++ 运行库 | `启动题库系统.bat` |
 | [macOS](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-macOS.zip) | 先安装 Python 3.10 或更高版本，首次启动或修复环境时需联网 | `启动题库系统.command` |
 
+> **Mac 首次打开时提示无法验证开发者？** 确认启动器来自上方的官方安装包且未经修改后，进入「系统设置 → 隐私与安全」（部分版本叫「隐私与安全性」）。向下找到 `启动题库系统.command`，点「仍要打开」，按提示确认打开。[查看 Apple 说明](https://support.apple.com/zh-cn/102445)
+
 启动器会自动打开浏览器。看到「题库就绪」即可开始。[启动问题排查](https://mathbank.pages.dev/troubleshooting#launch-failed)
 
 ### 试着组一份函数小练

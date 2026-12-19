@@ -20,6 +20,8 @@ For a first installation, download the [V3.1.1 release](https://github.com/Judge
 | [Windows 10/11 x64](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-Windows-x64.zip) | Python and the VC++ runtime are included. | `启动题库系统.bat` |
 | [macOS](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-macOS.zip) | Install Python 3.10 or later. Stay online for initial setup and environment repairs. | `启动题库系统.command` |
 
+> **Mac can’t verify the developer on first launch?** If the launcher came from the official download above and hasn’t been modified, go to **System Settings → Privacy & Security**. Scroll down to the message about `启动题库系统.command`, click **Open Anyway**, then click **Open** to confirm. [Apple’s instructions](https://support.apple.com/en-us/102445)
+
 The launcher opens your browser. Look for **题库就绪** (library ready). [Troubleshoot startup](https://mathbank.pages.dev/troubleshooting#launch-failed)
 
 ### Make a short quiz on functions
