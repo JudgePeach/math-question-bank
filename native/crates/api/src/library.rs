@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 mod curriculum;
@@ -77,11 +77,13 @@ fn stats(c: &Connection) -> Result<Value> {
     Ok(data)
 }
 
+#[derive(Clone)]
 pub struct Library {
     project: Project,
-    writer: Writer,
-    policy: mathbank_core::config::Policy,
-    lifecycle: Mutex<()>,
+    writer: Arc<Writer>,
+    policy: Arc<mathbank_core::config::Policy>,
+    lifecycle: Arc<Mutex<()>>,
+    transfers: Arc<Mutex<HashMap<String, String>>>,
 }
 #[derive(Debug)]
 pub struct Problem(pub u16, pub Box<Value>);
@@ -140,14 +142,16 @@ impl Library {
         let policy = settings::policy(&project)?;
         let service = Self {
             project,
-            writer,
-            policy,
-            lifecycle: Mutex::new(()),
+            writer: Arc::new(writer),
+            policy: Arc::new(policy),
+            lifecycle: Default::default(),
+            transfers: Default::default(),
         };
         service.writer.write::<_, Problem>(|c| {
             curriculum::recover(c, &service.project)?;
             knowledge::seed(c)
         })?;
+        let _ = service.clean_tasks();
         Ok(service)
     }
     fn metadata(&self) -> Result<Value> {

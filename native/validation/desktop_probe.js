@@ -73,6 +73,35 @@ window.addEventListener('load', async () => {
         const id = page.items[0].id;
         const item = await api('/api/questions/' + id, {}, true);
         assert(item.source === '离线合成卷' && item.answer_markdown === '$9$');
+        if (window.__mathbankWriter === 'rust') {
+            step('share-preview');
+            const route = '/api/library-transfer/';
+            const filters = {source_keywords:['离线合成卷']};
+            const selection = await api(route + 'select-ids',json({filters}));
+            assert(selection.ids.length === 1 && selection.ids[0] === id);
+            const preview = await api(route + 'preview',json({question_ids:[id,90001]}));
+            assert(preview.missing_ids[0] === 90001 && preview.items[0].content === content);
+            assert(!('answer_markdown' in preview.items[0]));
+            step('share-task');
+            const key = 'mathbank-lab-transfer';
+            if (!before.total) {
+                const taskId = crypto.randomUUID();
+                const result = await api(route + 'tasks/export',json({client_request_id:taskId,question_ids:[id]}));
+                assert(result.task_id === taskId);
+                localStorage.setItem(key,taskId);
+            }
+            const endpoint = route + 'tasks/' + localStorage.getItem(key);
+            for (let n = 0; n < 100; n++) {
+                const status = await api(endpoint,{},true);
+                if (status.status === 'completed') break;
+                assert(['queued','running'].includes(status.status));
+                await new Promise(resolve => setTimeout(resolve,75));
+            }
+            step('share-download');
+            const zip = await fetch(endpoint + '/download');
+            const bytes = new Uint8Array(await zip.arrayBuffer());
+            assert(zip.ok && bytes[0] === 80 && bytes[1] === 75);
+        }
         step('markdown');
         const file = new File(['# 导入样本\n\n试用函数 $x^2$'], '样本.md', {type:'text/markdown'});
         const uploaded = await api('/api/upload/markdown-source',form({file}));

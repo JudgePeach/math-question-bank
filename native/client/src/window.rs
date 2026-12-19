@@ -87,6 +87,49 @@ async fn save_export(
 }
 
 #[tauri::command]
+async fn save_transfer(
+    window: WebviewWindow,
+    state: State<'_, Service>,
+    folder: State<'_, ExportFolder>,
+    id: String,
+) -> Result<bool, String> {
+    check(&window)?;
+    let service = state.inner().clone();
+    let mut file = tauri::async_runtime::spawn_blocking(move || service.share_file(&id))
+        .await
+        .map_err(|_| "无法打开分享包")??;
+    let Some(target) = rfd::AsyncFileDialog::new()
+        .set_file_name("MathBank.zip")
+        .add_filter("zip", &["zip"])
+        .save_file()
+        .await
+    else {
+        return Ok(false);
+    };
+    let path = target.path().to_owned();
+    if path
+        .extension()
+        .is_none_or(|s| !s.eq_ignore_ascii_case("zip"))
+    {
+        return Err("请选择 .zip 文件".into());
+    }
+    let directory = path.parent().ok_or("导出目录无效")?.to_owned();
+    let save_in = directory.clone();
+    tauri::async_runtime::spawn_blocking(move || -> std::io::Result<()> {
+        let mut temp = tempfile::NamedTempFile::new_in(save_in)?;
+        std::io::copy(&mut file, &mut temp)?;
+        temp.as_file().sync_all()?;
+        temp.persist(path)?;
+        Ok(())
+    })
+    .await
+    .map_err(|_| "无法保存分享包")?
+    .map_err(|_| "请检查存储空间与写入权限")?;
+    *folder.lock().unwrap() = Some(directory);
+    Ok(true)
+}
+
+#[tauri::command]
 fn open_exports(window: WebviewWindow, folder: State<'_, ExportFolder>) -> Result<(), String> {
     check(&window)?;
     let directory = folder
@@ -214,6 +257,7 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
         .invoke_handler(tauri::generate_handler![
             request,
             save_export,
+            save_transfer,
             open_exports,
             finish
         ])

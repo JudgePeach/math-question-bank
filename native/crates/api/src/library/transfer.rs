@@ -9,6 +9,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
+mod selector;
+mod tasks;
 
 type Names = HashMap<String, String>;
 fn disk(_: std::io::Error) -> Problem {
@@ -305,6 +307,14 @@ impl Library {
             .map_err(package)
     }
     pub fn import_share(&self, path: &Path, confirm: Option<&str>) -> Result<Value> {
+        self.checked_import(path, confirm, None)
+    }
+    fn checked_import(
+        &self,
+        path: &Path,
+        confirm: Option<&str>,
+        expected: Option<&str>,
+    ) -> Result<Value> {
         let _gate = self.lifecycle.lock().map_err(|_| error(503, "题库忙"))?;
         let uploads = Assets::from(&self.project).uploads;
         files::descend(self.project.root(), &uploads, true).map_err(disk)?;
@@ -317,13 +327,14 @@ impl Library {
                 |r| r.get::<_, bool>(0),
             )
         };
-        if confirm.is_some_and(|s| s != digest) {
+        if confirm.is_some_and(|s| s != digest) || expected.is_some_and(|s| s != digest) {
             return Err(bad("分享包与确认的摘要不一致"));
         }
         self.writer.write::<_, Problem>(|c| {
             if confirm.is_none() && exists(c)? {
                 let mut conflict = error(409, "该分享包已导入，需明确确认是否再次导入");
                 conflict.1["archive_sha256"] = digest.into();
+                conflict.1["code"] = "repeat_import".into();
                 return Err(conflict);
             }
             Ok(())
@@ -386,7 +397,7 @@ impl Library {
             // second snapshot proving the absence of every row permits cleanup.
             installed.retain=true;
             Ok(json!({"imported_count":ids.len(),"image_count":installed.paths.len(),"id_map":ids,
-                      "archive_sha256":digest,"backup":backup}))
+                      "archive_sha256":digest,"backup":backup,"backup_path":format!("data_backup/pre_restore/{backup}"),"active_version_code":version,"backup_warnings":[],"status":"success"}))
         });
         if result.is_err() && installed.retain {
             if let Ok(db) = ReadOnlyDatabase::open(self.project.database()) {
@@ -400,6 +411,11 @@ impl Library {
                         .unwrap_or(false)
                 });
             }
+        }
+        if result.is_err() && installed.retain {
+            let mut unknown = error(503, "提交状态未知，请先核对原任务和题库，勿直接重试");
+            unknown.1["code"] = "commit_unknown".into();
+            return Err(unknown);
         }
         result
     }

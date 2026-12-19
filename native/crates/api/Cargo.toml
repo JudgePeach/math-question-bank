@@ -21,6 +21,7 @@ uuid = {version = "1", features = ["v4"]}
 tempfile.workspace = true
 form_urlencoded = "1"
 mathbank-backup.workspace = true
+tokio.workspace = true
 multer = "3.1"
 futures-util.workspace = true
 futures-executor = "0.3"

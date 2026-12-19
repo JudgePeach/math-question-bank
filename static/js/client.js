@@ -113,6 +113,23 @@
     }
     document.addEventListener('DOMContentLoaded', () => {
         recoverEditor();
+        // A WebView anchor would navigate outside the embedded document.
+        document.getElementById('libraryTransferDownload')?.addEventListener('click', async event => {
+            event.preventDefault();
+            const path = new URL(event.currentTarget.href).pathname;
+            const match = /^\/api\/library-transfer\/tasks\/([0-9a-f-]{36})\/download$/i.exec(path);
+            if (!match) return;
+            try {
+                if (window.__mathbankWriter === 'rust') {
+                    if (await invoke('save_transfer', { id: match[1] }))
+                        document.getElementById('desktopExports')?.removeAttribute('hidden');
+                } else {
+                    const reply = await request(path);
+                    if (!reply.ok) throw Error('无法下载分享包');
+                    await save(await reply.blob(), 'MathBank.zip');
+                }
+            } catch (error) { window.showToast?.(String(error), 'error'); }
+        });
         for (const type of ['input', 'change', 'click']) document.addEventListener(type, scheduleRecovery, true);
         window.addEventListener('mathbank-question-mutated', scheduleRecovery);
         window.addEventListener('pagehide', rememberEditor);

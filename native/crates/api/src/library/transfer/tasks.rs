@@ -1,0 +1,387 @@
+//! A UUID denotes a single immutable operation. Reconnect never submits work.
+use super::*;
+use crate::library::transport::Response;
+use std::sync::OnceLock;
+use std::time::{Duration, SystemTime};
+use tokio::runtime::{Builder, Runtime};
+
+fn pool() -> Result<&'static Runtime> {
+    static POOL: OnceLock<Option<Runtime>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(2)
+            .enable_time()
+            .thread_name("library-transfer")
+            .build()
+            .ok()
+    })
+    .as_ref()
+    .ok_or_else(|| error(503, "无法启动分享任务"))
+}
+fn identifier(s: &str) -> Result<String> {
+    let id = Uuid::parse_str(s).map_err(|_| invalid())?.to_string();
+    if !s.eq_ignore_ascii_case(&id) {
+        return Err(invalid());
+    }
+    Ok(id)
+}
+const UPLOAD_TTL: u64 = 600;
+const DOWNLOAD_TTL: u64 = 7 * 24 * 3600;
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+fn write(dir: &Path, state: &Value) -> Result<()> {
+    let mut item = state.clone();
+    item["updated_at"] = now().into();
+    files::atomic(&dir.join("state.json"), item.to_string().as_bytes(), true).map_err(disk)
+}
+fn expire(dir: &Path, state: &mut Value, startup: bool) -> Result<()> {
+    let age = now().saturating_sub(state["updated_at"].as_u64().unwrap_or_default());
+    let upload = state["operation"] == "import"
+        && state["status"] == "awaiting_confirmation"
+        && (age >= UPLOAD_TTL || startup);
+    let download = state["operation"] == "export"
+        && state["status"] == "completed"
+        && startup
+        && age >= DOWNLOAD_TTL;
+    if upload || download {
+        state["status"] = "failed".into();
+        state["error"] =
+            json!({"code":"expired","message":"分享包暂存已失效，请重新选择文件或导出。"});
+        write(dir, state)?;
+    }
+    if upload || download || (startup && state["operation"] == "import") {
+        let _ = fs::remove_file(archive(dir));
+    }
+    Ok(())
+}
+fn public(mut state: Value) -> Value {
+    if let Some(m) = state.as_object_mut() {
+        m.remove("request_hash");
+        m.remove("digest");
+    }
+    state
+}
+fn read(dir: &Path, id: &str, running: bool) -> Result<Value> {
+    let data =
+        files::read(&dir.join("state.json"), 65536).map_err(|_| error(404, "未找到分享任务"))?;
+    let mut v: Value = serde_json::from_slice(&data).map_err(|_| invalid())?;
+    if v["task_id"] != id || !matches!(text(&v, "operation"), "import" | "export") {
+        return Err(invalid());
+    }
+    if !running && matches!(text(&v, "status"), "queued" | "running" | "committing") {
+        v["status"] = if v["operation"] == "import" {
+            "unknown"
+        } else {
+            "interrupted"
+        }
+        .into();
+        v["error"] = json!({"message":"上次任务中断，请核对题库后再操作。"});
+        write(dir, &v)?;
+    }
+    if !running {
+        expire(dir, &mut v, false)?;
+    }
+    Ok(v)
+}
+fn archive(dir: &Path) -> PathBuf {
+    dir.join("library.zip")
+}
+fn download(path: &Path) -> Result<Response> {
+    let bytes = files::read(path, 64 << 20)
+        .map_err(|_| error(413, "分享包无法读取或超过 64 MiB，请用原生命令行导出"))?;
+    Ok(Response {
+        status: 200,
+        content_type: "application/zip",
+        body: bytes,
+    })
+}
+fn upload(mut files: Vec<(String, String, Vec<u8>)>) -> Result<Vec<u8>> {
+    let (key, _, bytes) = files.pop().ok_or_else(invalid)?;
+    if !files.is_empty() || key != "file" || bytes.is_empty() || bytes.len() > 512 << 20 {
+        return Err(invalid());
+    }
+    Ok(bytes)
+}
+struct Active {
+    registered: bool,
+    service: Library,
+    id: String,
+}
+impl Drop for Active {
+    fn drop(&mut self) {
+        if !self.registered {
+            return;
+        }
+        if let Ok(mut running) = self.service.transfers.lock() {
+            running.remove(&self.id);
+        }
+    }
+}
+impl Active {
+    fn run(
+        mut self,
+        dir: PathBuf,
+        mut state: Value,
+        options: Value,
+        confirm: Option<String>,
+    ) -> Result<()> {
+        let path = archive(&dir);
+        let import = state["operation"] == "import";
+        state["status"] = "running".into();
+        state["stage"] = if import { "validating" } else { "reading" }.into();
+        write(&dir, &state)?;
+        let result = if import {
+            self.service
+                .checked_import(&path, confirm.as_deref(), state["digest"].as_str())
+        } else {
+            self.service.export_share(&path, &options)
+        };
+        match result {
+            Ok(mut result) => {
+                if import {
+                    if let Some(m) = result.as_object_mut() {
+                        m.remove("id_map");
+                    }
+                    if self.service.derive_files().is_err() {
+                        result["backup_warnings"] = json!([{"message":"导入已提交，派生文件未能更新。请用 derive 命令重建。"}]);
+                    }
+                }
+                state["status"] = "completed".into();
+                state["result"] = result;
+            }
+            Err(Problem(_, mut data)) => {
+                state["status"] = match text(&data, "code") {
+                    "repeat_import" => {
+                        data["staged_task_id"] = self.id.clone().into();
+                        "awaiting_confirmation"
+                    }
+                    "commit_unknown" => "unknown",
+                    _ => "failed",
+                }
+                .into();
+                state["error"] = *data;
+            }
+        }
+        let mut running = self.service.transfers.lock().map_err(|_| invalid())?;
+        state["stage"] = state["status"].clone();
+        write(&dir, &state)?;
+        if import && state["status"] != "awaiting_confirmation" {
+            let _ = fs::remove_file(path);
+        }
+        if state["status"] == "awaiting_confirmation" {
+            let weak = Arc::downgrade(&self.service.transfers);
+            let id = self.id.clone();
+            pool()?.spawn(async move {
+                tokio::time::sleep(Duration::from_secs(UPLOAD_TTL + 1)).await;
+                if let Some(active) = weak.upgrade() {
+                    if let Ok(active) = active.lock() {
+                        if !active.contains_key(&id) && files::directory(&dir).is_ok() {
+                            let _ = read(&dir, &id, false);
+                        }
+                    }
+                }
+            });
+        }
+        running.remove(&self.id);
+        self.registered = false;
+        Ok(())
+    }
+}
+impl Library {
+    pub(in crate::library) fn clean_tasks(&self) -> Result<()> {
+        let root = self.task_root()?;
+        let _guard = self.transfers.lock().map_err(|_| invalid())?;
+        for entry in fs::read_dir(&root).map_err(disk)?.flatten() {
+            let path = entry.path();
+            let Some(id) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if identifier(id).is_err() || files::directory(&path).is_err() {
+                continue;
+            }
+            if let Ok(mut state) = read(&path, id, false) {
+                expire(&path, &mut state, true)?
+            }
+        }
+        Ok(())
+    }
+    pub fn transfer_busy(&self) -> bool {
+        self.transfers
+            .lock()
+            .map_or(true, |tasks| !tasks.is_empty())
+    }
+    fn task_root(&self) -> Result<PathBuf> {
+        let dir = self.project.state().join("native-transfer");
+        files::descend(self.project.root(), &dir, true).map_err(disk)?;
+        Ok(dir)
+    }
+    fn task_snapshot(&self, id: &str) -> Result<(PathBuf, Value)> {
+        let id = identifier(id)?;
+        let dir = self.task_root()?.join(&id);
+        let active = self.transfers.lock().map_err(|_| invalid())?;
+        files::directory(&dir).map_err(|_| error(404, "未找到分享任务"))?;
+        let v = read(&dir, &id, active.contains_key(&id))?;
+        Ok((dir, v))
+    }
+    pub fn open_share_download(&self, id: &str) -> Result<fs::File> {
+        let (dir, state) = self.task_snapshot(id)?;
+        if state["operation"] != "export" || state["status"] != "completed" {
+            return Err(error(409, "分享包尚未生成"));
+        }
+        let mut file = files::open(&archive(&dir)).map_err(|_| error(410, "分享包已失效"))?;
+        let mut digest = Sha256::new();
+        std::io::copy(&mut file, &mut digest).map_err(disk)?;
+        if state["result"]["archive_sha256"] != format!("{:x}", digest.finalize()) {
+            return Err(bad("分享包校验失败"));
+        }
+        file.rewind().map_err(disk)?;
+        Ok(file)
+    }
+    fn export_share(&self, path: &Path, options: &Value) -> Result<Value> {
+        let _gate = self.lifecycle.lock().map_err(|_| error(503, "题库忙"))?;
+        let db = ReadOnlyDatabase::open(self.project.database()).map_err(|_| invalid())?;
+        let ids = selector::export_ids(db.connection(), options)?;
+        let meta = self.metadata()?;
+        share::export(&self.project, path, text(&meta, "curriculum_version"), &ids).map_err(package)
+    }
+    fn submit(
+        &self,
+        op: &str,
+        data: Value,
+        bytes: Option<Vec<u8>>,
+        action: Option<(&str, bool)>,
+    ) -> Result<Response> {
+        let id = identifier(action.map_or_else(|| text(&data, "client_request_id"), |a| a.0))?;
+        let pool = pool()?;
+        let root = self.task_root()?;
+        let dir = root.join(&id);
+        let mut active = self.transfers.lock().map_err(|_| invalid())?;
+        let digest = bytes.as_ref().map(hash);
+        let request = hash(json!([op, digest, data]).to_string());
+        let mut confirm = data["confirm_repeat_sha256"].as_str().map(str::to_owned);
+        let mut state = json!({"task_id":id,"operation":op,"request_hash":request,"digest":digest,"created_at":now()});
+        if dir.try_exists().map_err(disk)? {
+            files::directory(&dir).map_err(disk)?;
+            state = read(&dir, &id, active.contains_key(&id))?;
+            if state["operation"] != op || (action.is_none() && state["request_hash"] != request) {
+                return Err(error(409, "该任务编号已用于不同请求"));
+            }
+            if action.is_some() && state["error"]["code"] == "expired" {
+                return Err(error(410, "分享包暂存已失效"));
+            }
+            if action.is_none()
+                || state["status"] != "awaiting_confirmation"
+                || active.contains_key(&id)
+            {
+                return Ok(Response::json(200, public(state)));
+            }
+            if action.is_some_and(|a| a.1) {
+                state["status"] = "failed".into();
+                state["error"] = json!({"message":"已取消重复导入"});
+                write(&dir, &state)?;
+                let _ = fs::remove_file(archive(&dir));
+                return Ok(Response {
+                    status: 204,
+                    body: vec![],
+                    content_type: "application/json",
+                });
+            }
+            files::open(&archive(&dir)).map_err(|_| error(410, "分享包暂存已失效"))?;
+            confirm = Some(state["digest"].as_str().ok_or_else(invalid)?.to_owned());
+            state["error"] = Value::Null;
+        } else if action.is_some() {
+            return Err(error(410, "分享包暂存已失效"));
+        }
+        if let Some((other, _)) = active.iter().find(|(_, kind)| kind.as_str() == op) {
+            let mut conflict = error(409, "已有同类分享任务正在执行");
+            if op == "import" {
+                conflict.1["active_task_id"] = other.as_str().into();
+            }
+            return Err(conflict);
+        }
+        files::descend(self.project.root(), &dir, true).map_err(disk)?;
+        if let Some(bytes) = bytes {
+            files::atomic(&archive(&dir), &bytes, false).map_err(disk)?;
+        }
+        state["status"] = "queued".into();
+        state["stage"] = "queued".into();
+        write(&dir, &state)?;
+        active.insert(id.clone(), op.to_owned());
+        let reply = public(state.clone());
+        let job = Active {
+            registered: true,
+            service: self.clone(),
+            id,
+        };
+        pool.spawn_blocking(move || {
+            let _ = job.run(dir, state, data, confirm);
+        });
+        Ok(Response::json(202, reply))
+    }
+    pub(in crate::library) fn share_request(
+        &self,
+        method: &str,
+        route: &str,
+        data: Value,
+        files: Vec<(String, String, Vec<u8>)>,
+    ) -> Result<Response> {
+        let parts = route.split('/').collect::<Vec<_>>();
+        if !files.is_empty() && !matches!(parts.as_slice(), ["import"] | ["tasks", "import"]) {
+            return Err(invalid());
+        }
+        match (method, parts.as_slice()) {
+            ("POST", ["preview" | "select-ids"]) => Ok(Response::json(
+                200,
+                selector::select(self, &data, route == "select-ids")?,
+            )),
+            ("POST", ["export"]) => {
+                selector::only(&data, "question_ids source_keywords")?;
+                let dir = tempfile::tempdir_in(self.task_root()?).map_err(disk)?;
+                let file = archive(dir.path());
+                self.export_share(&file, &data)?;
+                download(&file)
+            }
+            ("POST", ["import"]) => {
+                let tmp = tempfile::tempdir_in(self.task_root()?).map_err(disk)?;
+                let path = archive(tmp.path());
+                files::atomic(&path, &upload(files)?, false).map_err(disk)?;
+                let mut v = self.import_share(&path, data["confirm_repeat_sha256"].as_str())?;
+                if self.derive_files().is_err() {
+                    v["backup_warnings"] = json!([{"message":"派生文件未更新"}]);
+                }
+                Ok(Response::json(200, v))
+            }
+            ("POST", ["tasks", "import"]) => {
+                selector::only(&data, "client_request_id confirm_repeat_sha256")?;
+                self.submit("import", data, Some(upload(files)?), None)
+            }
+            ("POST", ["tasks", "export"]) => {
+                selector::only(&data, "client_request_id question_ids source_keywords")?;
+                self.submit("export", data, None, None)
+            }
+            ("POST" | "DELETE", ["tasks", id, "confirm-import"]) => {
+                self.submit("import", Value::Null, None, Some((id, method == "DELETE")))
+            }
+            ("GET", ["tasks", id]) => Ok(Response::json(200, public(self.task_snapshot(id)?.1))),
+            ("GET", ["tasks", id, "download"]) => {
+                let mut file = self.open_share_download(id)?;
+                if file.metadata().map_err(disk)?.len() > 64 << 20 {
+                    return Err(error(413, "请使用桌面另存为"));
+                }
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(&mut file, &mut bytes).map_err(disk)?;
+                Ok(Response {
+                    status: 200,
+                    content_type: "application/zip",
+                    body: bytes,
+                })
+            }
+            _ => Err(error(404, "未找到分享任务")),
+        }
+    }
+}

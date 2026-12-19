@@ -149,8 +149,24 @@ impl Bridge {
         })
     }
 
+    pub fn share_file(&self, id: &str) -> Result<std::fs::File, String> {
+        self.library
+            .as_ref()
+            .ok_or("分享任务不可用")?
+            .open_share_download(id)
+            .map_err(|e| {
+                e.1["message"]
+                    .as_str()
+                    .unwrap_or("无法读取分享包")
+                    .to_owned()
+            })
+    }
+
     pub fn busy(&self) -> bool {
-        self.native_writes.load(Ordering::Acquire) > 0
+        self.library
+            .as_ref()
+            .is_some_and(|library| library.transfer_busy())
+            || self.native_writes.load(Ordering::Acquire) > 0
             || self
                 .pending
                 .lock()

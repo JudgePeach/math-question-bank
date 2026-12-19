@@ -2,6 +2,7 @@
 
 ## Rust / Tauri 隔离重构（P0 至 P6 开发中）
 
+- P5 桌面试用库的设置页通过 `library::transfer` 处理分享预览、勾选、同步传输和后台任务。后台按导入、导出各限 1 个，结果记录在实验库的 `.system_generated/native-transfer/<UUID>/`，断线只查询原任务，重开后未确认提交的导入标为未知，不自动重放。重复导入暂存 10 分钟或到本次关闭，已完成的导出在 7 天后重开清理。另存为命令只接受任务 ID，须校验已完成的导出及摘要，路径由系统对话框返回。桌面上传仍受 64 MiB IPC 请求上限约束，更大的分享包使用 CLI。运行 Windows 原生桌面首次和重开验收及 API 集成测试。
 - P6 分享与派生文件由 Rust 读取同一 SQLite 快照，每批至多 100 题。按下一条命令重建 CLI 与 writer_probe 后运行 `python -B -m native.validation.p6_share`，对照冻结版验证双向分享、来源、派生文件、正文与图片、题号重排、包外引用、冲突确认、损坏包和事务失败。导入前需成功生成完整备份，回执与题目在同一事务内提交。重复追加必须提供上次包的确切摘要。只有标记过的 P5 库可导入或重写派生文件。桌面在启动兼容进程前检查过期孤图，提交换图或删题后仅核对原图候选。正常图片与临时图的启动宽限期分别为 1 小时、10 分钟。文档工程损坏或存在外置管理配置时不自动移图，保留区不自动永久清空。
 - P6 实验库由 Rust 解析表单与图片，按解码格式、首帧、方向和大小重新编码。P5 桌面上传和原图读取经 `library::transport`，保留区使用旧版相对路径与 SHA-256 回执，Agent 读取不得恢复文件。运行 `cargo build --locked --manifest-path native/Cargo.toml -p mathbank-cli -p mathbank-api --bin mathbank --example writer_probe` 后，使用 `python -B -m native.validation.p6_backup` 检查 v1 样本、v2 双向恢复、v3 显式缺图、原文、13 表、引用、图片、来源声明和损坏归档拒绝。CLI 的 `restore-copy` 只创建新副本，始终保留原目录；旧 schema 仍需独立迁移。完整备份不包含文档工程、凭据、草稿或外置目录，不能替代 P11 归档。
 

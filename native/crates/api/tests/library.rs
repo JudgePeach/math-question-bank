@@ -95,6 +95,110 @@ fn get(s: &Library, path: &str) -> Value {
     s.request("GET", path, &Value::Null, None).unwrap()
 }
 #[test]
+fn sharing_tasks_are_idempotent_across_retries_and_restarts() {
+    let (_lab, root, s) = setup();
+    let mut q = form("正弦值 $\\sin x$ 为多少？");
+    q["source"] = "例%_题".into();
+    q["answer_markdown"] = "保密资料".into();
+    q["knowledge_points"] = json!([{"code":"1015","status":"suggested"}]);
+    post(&s, &q);
+    post(&s, &form("已知两个不同的正整数，求其最小公倍数。"));
+    let select = |v: Value| {
+        let r = s.dispatch(
+            "POST",
+            "/api/library-transfer/preview",
+            "application/json",
+            v.to_string().into_bytes(),
+            None,
+        );
+        assert_eq!(r.status, 200);
+        serde_json::from_slice::<Value>(&r.body).unwrap()
+    };
+    let page = select(
+        json!({"filters":{"source_keywords":["%_"],"search":"保密资料","knowledge_point_codes":["1015"]}}),
+    );
+    assert_eq!(page["total"], 1);
+    assert!(!page.to_string().contains("保密资料"));
+    let page = select(json!({"question_ids":[2,999,1]}));
+    assert_eq!(page["missing_ids"], json!([999]));
+    assert_eq!(page["items"][0]["id"], 2);
+    let archive = s.dispatch(
+        "POST",
+        "/api/library-transfer/export",
+        "application/json",
+        br#"{"question_ids":[1]}"#.to_vec(),
+        None,
+    );
+    assert_eq!(archive.status, 200);
+    let submit = |s: &Library, id: &str| {
+        let mut body=format!("--x\r\nContent-Disposition: form-data; name=\"client_request_id\"\r\n\r\n{id}\r\n--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"library.zip\"\r\nContent-Type: application/zip\r\n\r\n").into_bytes();
+        body.extend_from_slice(&archive.body);
+        body.extend_from_slice(b"\r\n--x--\r\n");
+        s.dispatch(
+            "POST",
+            "/api/library-transfer/tasks/import",
+            "multipart/form-data; boundary=x",
+            body,
+            None,
+        )
+    };
+    let check = |s: &Library, id: &str| {
+        let path = format!("/api/library-transfer/tasks/{id}");
+        for _ in 0..600 {
+            let result = s.dispatch("GET", &path, "", vec![], None);
+            assert_eq!(result.status, 200);
+            let status: Value = serde_json::from_slice(&result.body).unwrap();
+            if !matches!(
+                status["status"].as_str(),
+                Some("running" | "queued" | "committing")
+            ) {
+                assert!(status.get("digest").is_none());
+                return status;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20))
+        }
+        panic!("task did not finish")
+    };
+    let id = "4d52b36d-73cb-4ca2-b9fe-711c430dbb3f";
+    assert_eq!(submit(&s, id).status, 202);
+    assert_eq!(submit(&s, id).status, 200);
+    let status = check(&s, id);
+    assert_eq!(status["status"], "completed", "{status}");
+    assert_eq!(status["result"]["imported_count"], 1);
+    let repeat = "48ff8921-af9f-4674-8c84-2ffb2ef10bce";
+    assert_eq!(submit(&s, repeat).status, 202);
+    assert_eq!(check(&s, repeat)["status"], "awaiting_confirmation");
+    let path = format!("/api/library-transfer/tasks/{repeat}/confirm-import");
+    assert_eq!(s.dispatch("POST", &path, "", vec![], None).status, 202);
+    assert_eq!(check(&s, repeat)["status"], "completed");
+    assert_eq!(s.dispatch("POST", &path, "", vec![], None).status, 200);
+    let cancel = "306c22ca-4d16-48c1-81c8-91af00aa56a1";
+    assert_eq!(submit(&s, cancel).status, 202);
+    assert_eq!(check(&s, cancel)["status"], "awaiting_confirmation");
+    let path = format!("/api/library-transfer/tasks/{cancel}/confirm-import");
+    assert_eq!(s.dispatch("DELETE", &path, "", vec![], None).status, 204);
+    assert!(!root
+        .state()
+        .join("native-transfer")
+        .join(cancel)
+        .join("library.zip")
+        .exists());
+    let uncertain = "7aedabd7-eb8f-4244-94bb-a4bf2c8e6187";
+    let dir = root.state().join("native-transfer").join(uncertain);
+    fs::create_dir(&dir).unwrap();
+    fs::write(
+        dir.join("state.json"),
+        json!({"task_id":uncertain,"operation":"import","status":"running"}).to_string(),
+    )
+    .unwrap();
+    drop(s);
+    let s = Library::open_lab(root).unwrap();
+    assert_eq!(check(&s, uncertain)["status"], "unknown");
+    assert_eq!(submit(&s, id).status, 200);
+    assert_eq!(get(&s, "/api/stats")["total_count"], 4);
+}
+
+#[test]
 fn committed_edits_keep_shared_images_until_the_last_reference_is_removed() {
     use base64::Engine;
     let (_lab, root, s) = setup();

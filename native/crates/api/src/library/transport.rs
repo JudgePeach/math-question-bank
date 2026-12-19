@@ -8,7 +8,7 @@ pub struct Response {
     pub body: Vec<u8>,
 }
 impl Response {
-    fn json(status: u16, value: Value) -> Self {
+    pub(super) fn json(status: u16, value: Value) -> Self {
         Self {
             status,
             content_type: "application/json",
@@ -18,6 +18,8 @@ impl Response {
 }
 pub fn handles(method: &str, path: &str) -> bool {
     super::handles(method, path)
+        || (path.starts_with("/api/library-transfer/")
+            && matches!(method, "GET" | "POST" | "DELETE"))
         || (method == "POST"
             && matches!(
                 path.trim_end_matches('/'),
@@ -115,6 +117,12 @@ impl Library {
             });
         }
         let form = Form::parse(content_type, body)?;
+        if let Some(route) = path
+            .trim_end_matches('/')
+            .strip_prefix("/api/library-transfer/")
+        {
+            return self.share_request(method, route, form.data, form.files);
+        }
         if matches!(
             path.trim_end_matches('/'),
             "/api/upload" | "/api/upload/batch"
