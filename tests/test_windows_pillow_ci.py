@@ -38,6 +38,8 @@ def test_native_pillow_job_does_not_replace_existing_platform_coverage():
     assert {"test", "sharing-windows", "pandoc-native", "release-guards"} <= jobs.keys()
     assert 'python-version: ["3.10", "3.14", "3.15"]' in jobs["test"]
     assert 'os: [ubuntu-latest]' in jobs["test"]
+    assert 'name: Python ${{ matrix.python-version }} / tests and static JS${{ matrix.suffix }}' in jobs["test"]
+    assert 'suffix: " (macOS)"' in jobs["test"]
     assert re.search(r'- os: macos-15\s+python-version: "3\.15"', jobs["test"])
     assert '--only-binary=:all: -r requirements-dev.txt' in jobs["test"]
     assert 'python-version: "3.10"' in jobs["sharing-windows"]

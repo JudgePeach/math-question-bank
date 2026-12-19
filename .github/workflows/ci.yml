@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   test:
-    name: Python ${{ matrix.python-version }} / ${{ matrix.os }} / tests and static JS
+    name: Python ${{ matrix.python-version }} / tests and static JS${{ matrix.suffix }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -23,6 +23,7 @@ jobs:
         include:
           - os: macos-15
             python-version: "3.15"
+            suffix: " (macOS)"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,7 +34,7 @@ jobs:
             requirements.txt
             requirements-dev.txt
       - name: Install locked dependencies without source builds
-        run: python -m pip install --disable-pip-version-check --only-binary=:all: -r requirements-dev.txt
+        run: "python -m pip install --disable-pip-version-check --only-binary=:all: -r requirements-dev.txt"
       - name: Verify dependency consistency
         run: python -m pip check
       - name: Run test suite
