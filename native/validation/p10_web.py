@@ -91,6 +91,57 @@ def open_large_download(port, path):
     return urlopen(f"http://127.0.0.1:{port}{path}", timeout=30)
 
 
+def share_upload_gate(port, token, launch_id):
+    """Keep three incomplete (and never committed) requests at the splice point."""
+    route = "/api/library-transfer/tasks/import"
+    content_type = "multipart/form-data; boundary=MathBankLocalUnitTestForm"
+    body = (b"--MathBankLocalUnitTestForm\r\n"
+            b"Content-Disposition: form-data; name=\"file\"; filename=\"unit.zip\"\r\n"
+            b"Content-Type: application/zip\r\n\r\nPK" + b"z" * 8192)
+    holders = []
+    try:
+        for _ in range(3):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            holders.append(conn)
+            conn.putrequest("POST", route)
+            conn.putheader("Content-Type", content_type)
+            conn.putheader("X-Local-Token", token)
+            conn.putheader("Content-Length", str(1 << 20))
+            conn.endheaders(body)
+        for _ in range(30):
+            with closing_connection(port) as conn:
+                conn.request("POST", route, body=b"", headers={
+                    "Content-Type":content_type,"X-Local-Token":token})
+                reply=conn.getresponse()
+                reply.read()
+                if reply.status==503:
+                    assert reply.getheader("Retry-After")=="2"
+                    break
+            time.sleep(.03)
+        else:
+            raise AssertionError("three pending receipts did not reserve the bounded upload gate")
+        with closing_connection(port) as conn:
+            conn.request("GET","/healthz")
+            reply=conn.getresponse()
+            assert reply.status==200 and json.loads(reply.read())["ready"]
+        with closing_connection(port) as conn:
+            conn.request("POST","/api/shutdown",headers={"X-Local-Token":token,
+                         "X-MathBank-Launch-Id":launch_id})
+            reply=conn.getresponse()
+            assert reply.status==409
+            reply.read()
+    finally:
+        for conn in holders:
+            conn.close()
+    # The caller still tests that it can subsequently shut down its own server.
+    time.sleep(.35)
+
+
+def closing_connection(port):
+    from contextlib import closing
+    return closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5))
+
+
 def run(desktop, cli, libraries, edge):
     with tempfile.TemporaryDirectory(prefix="MathBank P10 网页 ",ignore_cleanup_errors=True) as temp:
         path = Path(temp).resolve() / "合成题库"
@@ -151,6 +202,7 @@ def run(desktop, cli, libraries, edge):
             assert version["current_version"] == "3.1.1"
             assert version["project_instance_id"] == health["project_instance_id"]
             launch_id = version["server_instance_id"]
+            assert re.fullmatch(r"[a-f0-9]{32}", launch_id) and launch_id == health["server_instance_id"]
             index, headers = call("GET","/",200)
             bootstrap = Bootstrap()
             bootstrap.feed(index.decode())
@@ -239,6 +291,7 @@ def run(desktop, cli, libraries, edge):
             call("GET",legacy_project,404)
             call("GET",legacy_project+"/source",404)
             call("POST","/api/upload/docx-task",501)
+            share_upload_gate(port,token,launch_id)
             call("POST","/api/shutdown",409,headers={"X-MathBank-Launch-Id":"stale"})
             call("POST","/api/shutdown",200,headers={"X-MathBank-Launch-Id":launch_id})
             assert process.wait(timeout=15) == 0

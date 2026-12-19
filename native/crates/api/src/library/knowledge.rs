@@ -20,36 +20,85 @@ pub(super) fn tree(version: &str) -> Result<Value> {
     })
     .map_err(|_| invalid())
 }
-fn normalize_path(p: &Value) -> Result<Value> {
-    let version = p["version_code"]
+fn creation_error(msg: impl std::fmt::Display) -> Problem {
+    Problem(
+        400,
+        Box::new(json!({"detail":format!("创建知识点失败: {msg}")})),
+    )
+}
+fn named<'a>(
+    value: &'a Value,
+    field: &str,
+    max: usize,
+    empty: bool,
+    preserve: bool,
+) -> Result<&'a str> {
+    let raw = value
         .as_str()
-        .unwrap_or("A")
-        .trim()
-        .to_uppercase();
-    let tree = tree(&version)?;
-    let comp = label(&p["compulsory"], 100)?;
-    let chap = label(&p["chapter"], 100)?;
-    let know = text(p, "knowledge").trim();
+        .ok_or_else(|| creation_error(format!("{field} 必须是文本")))?;
+    let trimmed = raw.trim();
+    if (!empty && trimmed.is_empty()) || raw.chars().count() > max || raw.contains('\0') {
+        return Err(creation_error(format!("{field} 为空或超过允许长度")));
+    }
+    Ok(if preserve { raw } else { trimmed })
+}
+fn normalize_path(p: &Value) -> Result<Value> {
+    if !p.is_object() {
+        return Err(creation_error("知识点教材归属必须是对象"));
+    }
+    let raw = p.get("version_code");
+    let label = raw.map_or_else(
+        || "A".into(),
+        |v| {
+            if v.is_null()
+                || v == false
+                || v == 0
+                || v == ""
+                || v.as_array().is_some_and(Vec::is_empty)
+                || v.as_object().is_some_and(serde_json::Map::is_empty)
+            {
+                "A".into()
+            } else if v == true {
+                "True".into()
+            } else {
+                v.as_str().map_or_else(|| v.to_string(), str::to_owned)
+            }
+        },
+    );
+    let version = label.trim().to_uppercase();
+    let tree =
+        tree(&version).map_err(|_| creation_error(format!("不支持的教材大纲版本: {label}")))?;
+    let comp = named(&p["compulsory"], "学段", 100, false, false)?;
+    let chap = named(&p["chapter"], "章节", 100, false, false)?;
+    let know = p
+        .get("knowledge")
+        .map(|v| named(v, "小节", 100, true, false))
+        .transpose()?
+        .unwrap_or("");
     let sections = tree[comp][chap]
         .as_array()
-        .ok_or_else(|| bad("教材章节无效"))?;
-    let level = p["level"]
-        .as_str()
-        .unwrap_or(if know.is_empty() { "chapter" } else { "leaf" });
-    let reference = p["reference_section"]
-        .as_str()
-        .unwrap_or(if know.is_empty() { chap } else { know });
-    if (!know.is_empty() && !sections.iter().any(|s| s == know))
-        || !matches!(level, "leaf" | "parent" | "chapter")
-        || (level == "chapter") != know.is_empty()
-        || reference.chars().count() > 200
-        || reference.contains('\0')
-    {
-        return Err(bad("教材归属无效"));
+        .ok_or_else(|| creation_error("知识点归属不是所选教材中的真实学段/章节"))?;
+    if !know.is_empty() && !sections.iter().any(|s| s == know) {
+        return Err(creation_error("知识点归属不是所选章节中的真实小节"));
     }
+    let level = p
+        .get("level")
+        .map_or(
+            Some(if know.is_empty() { "chapter" } else { "leaf" }),
+            Value::as_str,
+        )
+        .filter(|s| matches!(*s, "leaf" | "parent" | "chapter"))
+        .ok_or_else(|| creation_error("知识点归属层级无效"))?;
+    if (level == "chapter") != know.is_empty() {
+        return Err(creation_error("知识点归属层级与小节不一致"));
+    }
+    let reference = p
+        .get("reference_section")
+        .map(|v| named(v, "参考小节", 200, true, true))
+        .transpose()?
+        .unwrap_or(if know.is_empty() { chap } else { know });
     Ok(
-        json!({"version_code":version,"compulsory":comp,"chapter":chap,"knowledge":know,
-        "level":level,"reference_section":reference}),
+        json!({"version_code":version,"compulsory":comp,"chapter":chap,"knowledge":know,"level":level,"reference_section":reference}),
     )
 }
 
@@ -101,47 +150,79 @@ fn replace_points(c: &Connection, id: i64, v: &Value) -> Result<()> {
 }
 
 pub(super) fn create(c: &Connection, v: &Value) -> Result<Value> {
-    let name = label(&v["name"], 200)?;
-    let mut aliases = vec![];
-    if let Some(a) = v.get("aliases") {
-        for s in array(a, 32)? {
-            let s = label(s, 200)?;
-            if aliases.contains(&s) {
-                return Err(bad("搜索别名重复"));
+    use mathbank_assets::upload::legacy_casefold as fold;
+    let name = named(&v["name"], "知识点名称", 200, false, false)?;
+    let limited = |key, msg| {
+        v.get(key)
+            .map(|a| {
+                a.as_array()
+                    .filter(|a| a.len() <= 32)
+                    .ok_or_else(|| creation_error(msg))
+            })
+            .transpose()
+    };
+    let mut aliases = Vec::new();
+    if let Some(values) = limited("aliases", "搜索别名必须是最多32项的列表")? {
+        for item in values {
+            let value = named(item, "搜索别名", 200, false, false)?;
+            if aliases.contains(&value) {
+                return Err(creation_error("搜索别名重复"));
             }
-            aliases.push(s);
+            aliases.push(value);
         }
     }
-    let names: HashSet<_> = aliases
+    let names = aliases
         .iter()
         .copied()
         .chain([name])
-        .map(str::to_lowercase)
-        .collect();
-    let mut stmt = c.prepare(
-        "SELECT name FROM knowledge_points UNION ALL SELECT original_name FROM knowledge_points
-        UNION ALL SELECT j.value FROM knowledge_points k,json_each(k.aliases) j",
-    )?;
-    for s in stmt.query_map([], |r| r.get::<_, String>(0))? {
-        if names.contains(&s?.trim().to_lowercase()) {
-            return Err(bad("已有同名或同义知识点"));
+        .map(fold)
+        .collect::<HashSet<_>>();
+    // This query runs under the existing BEGIN IMMEDIATE writer transaction.
+    // Report the exact existing catalogue row while keeping original spelling.
+    let mut stmt =
+        c.prepare("SELECT code,name,original_name,aliases FROM knowledge_points ORDER BY rowid")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let code: String = row.get(0)?;
+        let display: String = row.get(1)?;
+        let original: String = row.get(2)?;
+        let existing = serde_json::from_str::<Vec<String>>(&row.get::<_, String>(3)?)
+            .map_err(|_| creation_error("原知识点目录的搜索别名无效，未修改目录"))?;
+        if existing
+            .iter()
+            .map(String::as_str)
+            .chain([display.as_str(), original.as_str()])
+            .any(|candidate| names.contains(&fold(candidate.trim())))
+        {
+            return Err(creation_error(format!(
+                "已有同名或同义知识点：{display}（{code}）"
+            )));
         }
     }
+    let pathkey = if v.get("curriculum_paths").is_some() {
+        "curriculum_paths"
+    } else {
+        "paths"
+    };
     let mut paths = vec![];
-    if let Some(a) = v.get("curriculum_paths").or_else(|| v.get("paths")) {
-        for p in array(a, 32)? {
-            let path = normalize_path(p)?;
-            if paths.contains(&path) {
-                return Err(bad("知识点教材归属重复"));
-            }
-            paths.push(path);
+    if let Some(raw) = limited(pathkey, "知识点教材归属必须是最多32项的列表")? {
+        for p in raw {
+            paths.push(normalize_path(p)?)
+        }
+        if paths
+            .iter()
+            .enumerate()
+            .any(|(i, p)| paths[..i].contains(p))
+        {
+            return Err(creation_error("知识点教材归属重复"));
         }
     }
-    let point = json!({"code":format!("local:{}",uuid::Uuid::new_v4().simple()),"name":name,
-        "original_name":name,"source":"local","aliases":aliases,"curriculum_paths":paths});
+    let point = json!({"code":format!("local:{}",uuid::Uuid::new_v4().simple()),"name":name,"original_name":name,
+        "source":"local","aliases":aliases,"curriculum_paths":paths});
     insert(c, &point)?;
     Ok(point)
 }
+
 pub(super) fn insert(c: &Connection, point: &Value) -> Result<()> {
     let code = label(&point["code"], 100)?;
     // Preserve leading spaces from the bundled directory, just like the Python seeder.

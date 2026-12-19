@@ -23,6 +23,7 @@ const MANIFEST: &str = "manifest.json";
 const CATALOG: &str = "content_sources.json";
 const NOTICE: &str = "CONTENT_SOURCES.txt";
 const MAX_ZIP: u64 = 512 << 20;
+const MAX_CONTENT: u64 = 1 << 30;
 const MAX_MANIFEST: u64 = 4 << 20;
 const MAX_QUESTIONS: usize = 50000;
 
@@ -78,13 +79,24 @@ pub fn prepare(path: &Path, uploads: &Path) -> Result<Package> {
 fn read(path: &Path, stage: Option<&Path>) -> Result<Package> {
     let tmp = tempfile::NamedTempFile::new()?;
     let hash = full::transfer(files::open(path)?, tmp.as_file(), MAX_ZIP)?;
-    let mut zip = full::archive(tmp.path())?;
+    read_verified(full::archive(tmp.path())?, &hash, stage, &|| false)
+}
+fn read_verified(
+    mut zip: zip::ZipArchive<File>,
+    hash: &Value,
+    stage: Option<&Path>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Package> {
+    stop(cancelled)?;
     ensure(zip.len() <= 50004)?;
-    let mut total = 0;
+    let mut total = 0u64;
     for i in 0..zip.len() {
-        total += zip.by_index_raw(i)?.size();
+        stop(cancelled)?;
+        total = total
+            .checked_add(zip.by_index_raw(i)?.size())
+            .ok_or(Failure::Invalid)?;
     }
-    ensure(total <= 1 << 30)?;
+    ensure(total <= MAX_CONTENT)?;
     let manifest = strict::parse(&full::member(&mut zip, MANIFEST, MAX_MANIFEST)?)?;
     let version = string(&manifest, "active_version_code")?;
     ensure(
@@ -101,10 +113,11 @@ fn read(path: &Path, stage: Option<&Path>) -> Result<Package> {
     let mut records = tempfile::tempfile()?;
     let policy = Policy::resolve(&Default::default());
     for item in listed {
+        stop(cancelled)?;
         let name = string(item, "name")?;
         ensure(name != MANIFEST && names.insert(name))?;
         let limit = match name {
-            RECORDS => MAX_ZIP,
+            RECORDS => MAX_CONTENT,
             CATALOG | NOTICE => 1 << 20,
             _ => policy.normalized_image_bytes.into(),
         };
@@ -117,11 +130,13 @@ fn read(path: &Path, stage: Option<&Path>) -> Result<Package> {
         ensure(size <= limit && item["size"] == size)?;
         if name == RECORDS {
             let mut raw = tempfile::tempfile()?;
-            let actual = full::transfer(zip.by_name(name)?, &mut raw, size)?;
+            let actual =
+                full::transfer(Cancellable(zip.by_name(name)?, cancelled), &mut raw, size)?;
             ensure(actual["size"] == size && actual["sha256"] == item["sha256"])?;
             raw.rewind()?;
             let mut out = BufWriter::new(&mut records);
-            strict::visit_records(BufReader::new(raw), |row| {
+            strict::visit_records(BufReader::new(Cancellable(raw, cancelled)), |row| {
+                stop(cancelled)?;
                 rules.add(&row, version)?;
                 if stage.is_some() {
                     serde_json::to_writer(&mut out, &row)?;
@@ -131,7 +146,11 @@ fn read(path: &Path, stage: Option<&Path>) -> Result<Package> {
             })?;
             out.flush()?;
         } else {
-            let bytes = full::member(&mut zip, name, limit)?;
+            let mut bytes = Vec::with_capacity(size as usize);
+            Cancellable(zip.by_name(name)?, cancelled)
+                .take(size + 1)
+                .read_to_end(&mut bytes)?;
+            ensure(bytes.len() as u64 == size)?;
             ensure(item["sha256"] == format!("{:x}", Sha256::digest(&bytes)))?;
             match name {
                 CATALOG => credits::check(&strict::parse(&bytes)?)?,
@@ -186,15 +205,37 @@ fn read(path: &Path, stage: Option<&Path>) -> Result<Package> {
     })
 }
 
+fn stop(cancelled: &dyn Fn() -> bool) -> std::io::Result<()> {
+    if cancelled() {
+        Err(std::io::ErrorKind::ConnectionAborted.into())
+    } else {
+        Ok(())
+    }
+}
+struct Cancellable<'a, R>(R, &'a dyn Fn() -> bool);
+impl<R: Read> Read for Cancellable<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        stop(self.1)?;
+        self.0.read(buf)
+    }
+}
+
 fn add(
     zip: &mut ZipWriter<&mut File>,
     items: &mut Vec<Value>,
     name: &str,
     input: impl Read,
     limit: u64,
+    compression: zip::CompressionMethod,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<()> {
-    zip.start_file(name, SimpleFileOptions::default().unix_permissions(0o600))?;
-    let mut item = full::transfer(input, zip, limit)?;
+    zip.start_file(
+        name,
+        SimpleFileOptions::default()
+            .compression_method(compression)
+            .unix_permissions(0o600),
+    )?;
+    let mut item = full::transfer(Cancellable(input, cancelled), zip, limit)?;
     item["name"] = name.into();
     items.push(item);
     Ok(())
@@ -213,7 +254,65 @@ pub fn export(project: &Project, dest: &Path, version: &str, ids: &[i64]) -> Res
         dest.is_absolute() && !dest.try_exists()? && dest.extension().is_some_and(|e| e == "zip"),
     )?;
     let db = ReadOnlyDatabase::open(project.database()).map_err(|_| Failure::Invalid)?;
-    let c = db.connection();
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    let result = generate(
+        project,
+        parent,
+        db.connection(),
+        version,
+        ids,
+        tmp.as_file_mut(),
+        zip::CompressionMethod::default(),
+        MAX_ZIP,
+        &|| false,
+    )?;
+    tmp.persist_noclobber(dest).map_err(|e| e.error)?;
+    files::sync_directory(parent)?;
+    Ok(result)
+}
+
+/// Generate and validate one sharing ZIP in a private anonymous file. The
+/// caller pins the read transaction that also produced the selected IDs.
+pub fn export_anonymous(
+    project: &Project,
+    directory: &Path,
+    db: &ReadOnlyDatabase,
+    version: &str,
+    ids: &[i64],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(File, Value)> {
+    files::directory(directory)?;
+    ensure(!ids.is_empty())?;
+    stop(cancelled)?;
+    let mut file = tempfile::tempfile_in(directory)?;
+    let summary = generate(
+        project,
+        directory,
+        db.connection(),
+        version,
+        ids,
+        &mut file,
+        zip::CompressionMethod::Deflated,
+        MAX_CONTENT,
+        cancelled,
+    )?;
+    Ok((file, summary))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn generate(
+    project: &Project,
+    parent: &Path,
+    c: &rusqlite::Connection,
+    version: &str,
+    ids: &[i64],
+    output: &mut File,
+    compress: zip::CompressionMethod,
+    record_limit: u64,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value> {
+    let assets = Assets::from(project);
+    stop(cancelled)?;
     let all;
     let ids = if ids.is_empty() {
         all = c
@@ -225,8 +324,7 @@ pub fn export(project: &Project, dest: &Path, version: &str, ids: &[i64]) -> Res
         ids
     };
     ensure((1..=MAX_QUESTIONS).contains(&ids.len()))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    let mut zip = ZipWriter::new(tmp.as_file_mut());
+    let mut zip = ZipWriter::new(&mut *output);
     let mut items = vec![];
     let mut paths = BTreeSet::new();
     let mut raw = tempfile::tempfile_in(parent)?;
@@ -235,6 +333,7 @@ pub fn export(project: &Project, dest: &Path, version: &str, ids: &[i64]) -> Res
         buffer.write_all(b"[")?;
         let mut first = true;
         for batch in ids.chunks(100) {
+            stop(cancelled)?;
             for row in web::exchange_rows(c, batch, version, true)? {
                 for path in details::image_roles(&row).keys() {
                     paths.insert(canonical(path)?);
@@ -245,24 +344,43 @@ pub fn export(project: &Project, dest: &Path, version: &str, ids: &[i64]) -> Res
                 first = false;
                 serde_json::to_writer(&mut buffer, &row)?;
             }
-            ensure(buffer.stream_position()? <= MAX_ZIP)?;
+            ensure(buffer.stream_position()? <= record_limit)?;
         }
         buffer.write_all(b"]")?;
         buffer.flush()?;
     }
-    drop(db);
     raw.rewind()?;
-    add(&mut zip, &mut items, RECORDS, raw, MAX_ZIP)?;
+    add(
+        &mut zip,
+        &mut items,
+        RECORDS,
+        raw,
+        record_limit,
+        compress,
+        cancelled,
+    )?;
     for (name, bytes) in credits::snapshot(project)? {
-        add(&mut zip, &mut items, name, &bytes[..], 1 << 20)?;
+        add(
+            &mut zip,
+            &mut items,
+            name,
+            &bytes[..],
+            1 << 20,
+            compress,
+            cancelled,
+        )?;
     }
     ensure(paths.len() <= 50000)?;
-    let mut remaining = (1u64 << 30)
-        - items
-            .iter()
-            .map(|item| item["size"].as_u64().unwrap())
-            .sum::<u64>();
+    let mut remaining = MAX_CONTENT
+        .checked_sub(
+            items
+                .iter()
+                .map(|item| item["size"].as_u64().unwrap())
+                .sum::<u64>(),
+        )
+        .ok_or(Failure::Invalid)?;
     for (i, path) in paths.iter().enumerate() {
+        stop(cancelled)?;
         let ext = path
             .rsplit_once('.')
             .ok_or(Failure::Invalid)?
@@ -270,7 +388,15 @@ pub fn export(project: &Project, dest: &Path, version: &str, ids: &[i64]) -> Res
             .to_ascii_lowercase();
         let file = lifecycle::export_file(&assets, path).map_err(|_| Failure::Missing)?;
         let name = format!("assets/{:06}.{ext}", i + 1);
-        add(&mut zip, &mut items, &name, file, remaining.min(20 << 20))?;
+        add(
+            &mut zip,
+            &mut items,
+            &name,
+            file,
+            remaining.min(20 << 20),
+            compress,
+            cancelled,
+        )?;
         let item = items.last_mut().unwrap();
         remaining -= item["size"].as_u64().unwrap();
         item["path"] = path.as_str().into();
@@ -283,12 +409,71 @@ pub fn export(project: &Project, dest: &Path, version: &str, ids: &[i64]) -> Res
     ensure(encoded.len() as u64 <= MAX_MANIFEST.min(remaining))?;
     zip.start_file(
         MANIFEST,
-        SimpleFileOptions::default().unix_permissions(0o600),
+        SimpleFileOptions::default()
+            .compression_method(compress)
+            .unix_permissions(0o600),
     )?;
     zip.write_all(&encoded)?;
     zip.finish()?.sync_all()?;
-    let result = inspect(tmp.path())?;
-    tmp.persist_noclobber(dest).map_err(|e| e.error)?;
-    files::sync_directory(parent)?;
-    Ok(result)
+    stop(cancelled)?;
+    ensure(output.metadata()?.len() <= MAX_ZIP)?;
+    output.rewind()?;
+    let digest = full::transfer(
+        Cancellable(&mut *output, cancelled),
+        std::io::sink(),
+        MAX_ZIP,
+    )?;
+    output.rewind()?;
+    let summary = read_verified(
+        full::archive_file(output.try_clone()?)?,
+        &digest,
+        None,
+        cancelled,
+    )?
+    .summary;
+    output.rewind()?;
+    stop(cancelled)?;
+    Ok(summary)
+}
+
+#[cfg(test)]
+mod synchronous_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn cancelled_generation_keeps_no_named_share_file_or_delivery() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project =
+            mathbank_storage::native_library::create(&tmp.path().join("synthetic")).unwrap();
+        let writer = mathbank_storage::writer::Writer::open_native(&project).unwrap();
+        writer.write::<_,mathbank_storage::writer::Failure>(|c|{
+            for i in 1..=350{
+                c.execute("INSERT INTO questions(id,content,question_type,difficulty,created_at,source,answer_markdown,review,association_group_id,tikz_code,tags) VALUES(?1,'合成测试','detailed_answer','normal','2025-01-01 00:00:00','','','','','','')",[i])?;
+            }
+            Ok(())
+        }).unwrap();
+        drop(writer);
+        let db = ReadOnlyDatabase::open(project.database()).unwrap();
+        let ids = (1..=350).collect::<Vec<_>>();
+        let scratch = project.state().join("scratch");
+        files::descend(project.root(), &scratch, true).unwrap();
+        let checks = Cell::new(0usize);
+        let cancelled = || {
+            let next = checks.get() + 1;
+            checks.set(next);
+            next > 7
+        };
+        assert!(export_anonymous(&project, &scratch, &db, "A", &ids, &cancelled).is_err());
+        assert!(checks.get() > 7);
+        assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
+        let (mut file, result) =
+            export_anonymous(&project, &scratch, &db, "A", &ids, &|| false).unwrap();
+        assert_eq!(result["question_count"], 350);
+        let mut signature = [0; 4];
+        file.read_exact(&mut signature).unwrap();
+        assert_eq!(&signature, b"PK\x03\x04");
+        drop(file);
+        assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
+    }
 }

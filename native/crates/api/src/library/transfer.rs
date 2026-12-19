@@ -10,6 +10,8 @@ use std::{
 };
 use uuid::Uuid;
 mod selector;
+mod sync_export;
+mod task_contract;
 mod tasks;
 
 type Names = HashMap<String, String>;

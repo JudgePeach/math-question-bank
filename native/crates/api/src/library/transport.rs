@@ -2,6 +2,7 @@
 use super::*;
 #[path = "../document_projects_read.rs"]
 mod doc_projects_read;
+mod old_forms;
 #[path = "../p8.rs"]
 mod p8;
 pub(crate) fn historic_doc_read_enabled(library: &Library) -> bool {
@@ -156,6 +157,20 @@ impl Library {
                 body: if method == "HEAD" { vec![] } else { bytes },
             });
         }
+        if method == "POST" {
+            match path.trim_end_matches('/') {
+                "/api/upload" => {
+                    return old_forms::images(self, &assets, false, content_type, body)
+                }
+                "/api/upload/batch" => {
+                    return old_forms::images(self, &assets, true, content_type, body)
+                }
+                "/api/knowledge-points" => {
+                    return old_forms::knowledge(self, url, content_type, body, revision)
+                }
+                _ => (),
+            }
+        }
         let form = Form::parse(content_type, body)?;
         if method == "POST" && path.trim_end_matches('/') == "/api/ai/solve" {
             return self.p7_solve_compat(form.data, form.files);
@@ -226,39 +241,6 @@ impl Library {
             .strip_prefix("/api/library-transfer/")
         {
             return self.share_request(method, route, form.data, form.files);
-        }
-        if matches!(
-            path.trim_end_matches('/'),
-            "/api/upload" | "/api/upload/batch"
-        ) {
-            let batch = path.trim_end_matches('/').ends_with("/batch");
-            let field = if batch { "files" } else { "file" };
-            if form.files.is_empty()
-                || (!batch && form.files.len() != 1)
-                || form.files.iter().any(|f| f.0 != field)
-            {
-                return Err(error(422, "图片字段无效"));
-            }
-            let mut images = Vec::new();
-            for (_, name, bytes) in form.files {
-                images.push((name, bytes))
-            }
-            let _gate = self.lifecycle.lock().map_err(|_| error(503, "题库忙"))?;
-            let stored = upload::save(&assets, &self.policy, &images, false).map_err(|e| {
-                let code = match e {
-                    upload::Failure::TooLarge if !batch => 413,
-                    upload::Failure::Storage(_) => 500,
-                    _ => 400,
-                };
-                error(code, &e.to_string())
-            })?;
-            let result = if batch {
-                let map: std::collections::BTreeMap<_, _> = stored.into_iter().collect();
-                json!({"status":"success","mapping":map})
-            } else {
-                json!({"status":"success","file_path":stored[0].1,"filename":images[0].0})
-            };
-            return Ok(Response::json(200, result));
         }
         if !form.files.is_empty() {
             return Err(invalid());

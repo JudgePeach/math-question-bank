@@ -133,33 +133,98 @@ pub(super) fn export_ids(c: &Connection, v: &Value) -> Result<Vec<i64>> {
     Ok(result)
 }
 
+fn selection_error(detail: &str) -> Problem {
+    Problem(400, Box::new(json!({"detail":detail})))
+}
+
+fn validate_filters(filters: &Value) -> Result<()> {
+    if filters.is_null() {
+        return Ok(());
+    }
+    only(filters, "search source_keywords compulsory chapter knowledge knowledge_point_codes knowledge_point_mode")
+        .map_err(|_| selection_error("分享题目筛选字段无效"))?;
+    if let Some(search) = filters.get("search") {
+        bounded(search, 200).map_err(|_| selection_error("分享包 搜索文字 格式无效"))?;
+    }
+    if let Some(words) = filters.get("source_keywords") {
+        let words = words
+            .as_array()
+            .filter(|items| items.len() <= 50)
+            .ok_or_else(|| selection_error("来源筛选最多支持 50 个关键词"))?;
+        for word in words {
+            let message = "分享包 来源关键词 格式无效";
+            if bounded(word, 200)
+                .map_err(|_| selection_error(message))?
+                .trim()
+                .is_empty()
+            {
+                return Err(selection_error(message));
+            }
+        }
+    }
+    for field in ["compulsory", "chapter", "knowledge"] {
+        if let Some(value) = filters.get(field) {
+            bounded(value, 100)
+                .map_err(|_| selection_error(&format!("分享包 {field} 格式无效")))?;
+        }
+    }
+    if let Some(codes) = filters.get("knowledge_point_codes") {
+        let codes = codes
+            .as_array()
+            .filter(|items| items.len() <= 64)
+            .ok_or_else(|| selection_error("知识点筛选必须是最多64项编码的列表"))?;
+        for code in codes {
+            let code = code
+                .as_str()
+                .ok_or_else(|| selection_error("知识点编码 必须是文本"))?;
+            if code.trim().is_empty() || code.chars().count() > 100 || code.contains('\0') {
+                return Err(selection_error("知识点编码 为空或超过允许长度"));
+            }
+        }
+    }
+    if filters
+        .get("knowledge_point_mode")
+        .is_some_and(|mode| mode != "any" && mode != "all")
+    {
+        return Err(selection_error("知识点筛选模式无效"));
+    }
+    Ok(())
+}
+
 pub(super) fn select(service: &Library, v: &Value, all: bool) -> Result<Value> {
     let db = ReadOnlyDatabase::open(service.project.database()).map_err(|_| invalid())?;
     let c = db.connection();
     if all {
-        only(v, "filters")?;
+        only(v, "filters").map_err(|_| selection_error("全选筛选结果参数无效"))?;
+        validate_filters(&v["filters"])?;
         let ids = filtered(c, &v["filters"], true)?;
         return Ok(json!({"ids":ids,"total":ids.len()}));
     }
-    only(v, "filters question_ids page page_size")?;
+    only(v, "filters question_ids page page_size")
+        .map_err(|_| selection_error("题目预览参数无效"))?;
+    if v.get("question_ids").is_some_and(|ids| !ids.is_array()) {
+        return Err(selection_error("勾选题目须为 ID 列表"));
+    }
+    let bad_page = || selection_error("预览页码须为正整数，每页最多 20 道题");
     let number = |k: &str, n: usize| {
         v.get(k)
             .map_or(Some(n), |v| usize::try_from(v.as_u64()?).ok())
             .filter(|x| *x > 0)
-            .ok_or_else(invalid)
+            .ok_or_else(bad_page)
     };
     let page = number("page", 1)?;
     let size = number("page_size", 10)?;
     if size > 20 {
-        return Err(invalid());
+        return Err(bad_page());
     }
     let seq = details::sequence_map(c)?;
     let mut missing = Vec::new();
     let ordered = if let Some(requested) = v.get("question_ids") {
         if !v["filters"].is_null() {
-            return Err(invalid());
+            return Err(selection_error("勾选题目预览不能同时使用筛选条件"));
         }
-        let mut ordered = ids(requested, true)?;
+        let mut ordered = ids(requested, true)
+            .map_err(|_| selection_error("勾选题目须为不重复的正整数 ID 列表，最多 50000 道"))?;
         ordered.retain(|id| {
             if seq.contains_key(id) {
                 true
@@ -170,6 +235,7 @@ pub(super) fn select(service: &Library, v: &Value, all: bool) -> Result<Value> {
         });
         ordered
     } else {
+        validate_filters(&v["filters"])?;
         filtered(c, &v["filters"], false)?
     };
     let start = page

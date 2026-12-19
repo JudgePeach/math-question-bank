@@ -19,7 +19,7 @@ pub const PAPER_CSS: &str = ".a4-paper-sheet{--paper-title-size:24.0000px;--pape
 pub struct Runtime {
     library: Library,
     project_id: Arc<str>,
-    pub instance_id: Uuid,
+    instance_id: Uuid,
     pending: Arc<AtomicUsize>,
     writes: Arc<AtomicUsize>,
 }
@@ -101,6 +101,10 @@ impl Runtime {
         })
     }
 
+    pub(crate) fn server_instance_id(&self) -> String {
+        self.instance_id.simple().to_string()
+    }
+
     pub fn library(&self) -> &Library {
         &self.library
     }
@@ -114,7 +118,7 @@ impl Runtime {
             "__mathbankDesktop":desktop,
             "__mathbankWriter":"rust",
             "__mathbankNativeOnly":true,
-            "__serverInstanceId":self.instance_id.to_string(),
+            "__serverInstanceId":self.server_instance_id(),
             "__qaEnabled":self.library.policy_snapshot().qa_enabled,
             "__pdfCloudOnly":true,
             "__processingLimits":self.library.policy_snapshot(),
@@ -131,7 +135,7 @@ impl Runtime {
         json!({
             "current_version":VERSION,"repo":REPO,
             "is_git_repo":self.library.project().root().join(".git").exists(),
-            "server_instance_id":self.instance_id.to_string(),
+            "server_instance_id":self.server_instance_id(),
             "project_instance_id":&*self.project_id,
         })
     }
@@ -170,7 +174,7 @@ impl Runtime {
         json!({
             "status":if ready {"ready"} else {"not_ready"},"ready":ready,"checks":checks,
             "errors":if ready {json!([])} else {json!(["database or directories unavailable"])},
-            "server_instance_id":self.instance_id.to_string(),"project_instance_id":&*self.project_id,
+            "server_instance_id":self.server_instance_id(),"project_instance_id":&*self.project_id,
             "pdf_inspector_version":null,
         })
     }

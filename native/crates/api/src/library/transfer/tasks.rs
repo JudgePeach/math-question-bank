@@ -1,4 +1,5 @@
 //! A UUID denotes a single immutable operation. Reconnect never submits work.
+use super::task_contract::{self as wire, Confirmation};
 use super::*;
 use crate::library::transport::Response;
 use std::sync::OnceLock;
@@ -28,6 +29,9 @@ fn identifier(s: &str) -> Result<String> {
 }
 const UPLOAD_TTL: u64 = 600;
 const DOWNLOAD_TTL: u64 = 7 * 24 * 3600;
+const RECEIVE_PREFIX: &str = "receive-v1-";
+const RECEIVE_SUFFIX: &str = ".zip.tmp";
+const RECEIVE_RANDOM: usize = 16;
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -59,12 +63,13 @@ fn expire(dir: &Path, state: &mut Value, startup: bool) -> Result<()> {
     }
     Ok(())
 }
-fn public(mut state: Value) -> Value {
-    if let Some(m) = state.as_object_mut() {
-        m.remove("request_hash");
-        m.remove("digest");
+fn no_content() -> Response {
+    Response {
+        headers: vec![],
+        status: 204,
+        body: vec![],
+        content_type: "application/json",
     }
-    state
 }
 fn read(dir: &Path, id: &str, running: bool) -> Result<Value> {
     let data =
@@ -101,12 +106,9 @@ fn download(path: &Path) -> Result<Response> {
         body: bytes,
     })
 }
-fn upload(mut files: Vec<(String, String, Vec<u8>)>) -> Result<Vec<u8>> {
-    let (key, _, bytes) = files.pop().ok_or_else(invalid)?;
-    if !files.is_empty() || key != "file" || bytes.is_empty() || bytes.len() > 512 << 20 {
-        return Err(invalid());
-    }
-    Ok(bytes)
+struct StagedImport {
+    file: tempfile::NamedTempFile,
+    digest: String,
 }
 struct Active {
     registered: bool,
@@ -197,6 +199,29 @@ impl Library {
     pub(in crate::library) fn clean_tasks(&self) -> Result<()> {
         let root = self.task_root()?;
         let _guard = self.transfers.lock().map_err(|_| invalid())?;
+        // The native writer lease guarantees that no receiver from the old
+        // process still owns these files. Never traverse or clear other dirs.
+        let receiving = self.receiving_path();
+        if files::descend(self.project.root(), &receiving, false).is_ok() {
+            for entry in fs::read_dir(&receiving).map_err(disk)?.take(4096).flatten() {
+                let name = entry.file_name();
+                let ours = name
+                    .to_str()
+                    .and_then(|s| s.strip_prefix(RECEIVE_PREFIX))
+                    .and_then(|s| s.strip_suffix(RECEIVE_SUFFIX))
+                    .is_some_and(|s| {
+                        s.len() == RECEIVE_RANDOM && s.bytes().all(|b| b.is_ascii_alphanumeric())
+                    });
+                if ours
+                    && entry
+                        .path()
+                        .symlink_metadata()
+                        .is_ok_and(|meta| meta.is_file() && !files::linked(&meta))
+                {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
         for entry in fs::read_dir(&root).map_err(disk)?.flatten() {
             let path = entry.path();
             let Some(id) = path.file_name().and_then(|s| s.to_str()) else {
@@ -220,6 +245,86 @@ impl Library {
         let dir = self.project.state().join("native-transfer");
         files::descend(self.project.root(), &dir, true).map_err(disk)?;
         Ok(dir)
+    }
+    fn receiving_path(&self) -> PathBuf {
+        self.project.state().join("native-transfer-receiving")
+    }
+    fn new_share_spool(&self) -> std::io::Result<tempfile::NamedTempFile> {
+        let dir = self.receiving_path();
+        files::descend(self.project.root(), &dir, true)?;
+        tempfile::Builder::new()
+            .prefix(RECEIVE_PREFIX)
+            .suffix(RECEIVE_SUFFIX)
+            .rand_bytes(RECEIVE_RANDOM)
+            .tempfile_in(dir)
+    }
+    pub(crate) fn web_share_spool(&self) -> std::io::Result<tempfile::NamedTempFile> {
+        if mathbank_storage::native_library::verify(&self.project).is_err() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        self.new_share_spool()
+    }
+    fn stage_ipc_share(&self, mut files: Vec<(String, String, Vec<u8>)>) -> Result<StagedImport> {
+        let (key, filename, bytes) = files.pop().ok_or_else(invalid)?;
+        if !files.is_empty()
+            || key != "file"
+            || bytes.is_empty()
+            || bytes.len() > 512 << 20
+            || !filename.to_ascii_lowercase().ends_with(".zip")
+        {
+            return Err(invalid());
+        }
+        let mut file = self.new_share_spool().map_err(disk)?;
+        file.write_all(&bytes).map_err(disk)?;
+        file.as_file().sync_all().map_err(disk)?;
+        Ok(StagedImport {
+            file,
+            digest: hash(&bytes),
+        })
+    }
+    pub(crate) fn accept_web_share_import(
+        &self,
+        background: bool,
+        data: Value,
+        file: tempfile::NamedTempFile,
+        digest: String,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<Response> {
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(error(409, "分享包尚未交接，未开始导入。"));
+        }
+        // Body framing, field uniqueness, final digest and fsync were already
+        // verified before this handoff. Later disconnects cannot undo it.
+        self.accept_staged_share(background, data, StagedImport { file, digest })
+    }
+    fn accept_staged_share(
+        &self,
+        background: bool,
+        data: Value,
+        upload: StagedImport,
+    ) -> Result<Response> {
+        selector::only(
+            &data,
+            if background {
+                "client_request_id confirm_repeat_sha256"
+            } else {
+                "confirm_repeat_sha256"
+            },
+        )?;
+        let confirm = data["confirm_repeat_sha256"].as_str();
+        if confirm.is_some_and(|s| s != upload.digest) {
+            return Err(bad(
+                "确认的摘要与本次上传的 ZIP 不一致，请重新选择并核对文件。",
+            ));
+        }
+        if background {
+            return self.submit("import", data, Some(upload), None);
+        }
+        let mut result = self.checked_import(upload.file.path(), confirm, Some(&upload.digest))?;
+        if self.derive_files().is_err() {
+            result["backup_warnings"] = json!([{"message":"派生文件未更新"}]);
+        }
+        Ok(Response::json(200, result))
     }
     fn task_snapshot(&self, id: &str) -> Result<(PathBuf, Value)> {
         let id = identifier(id)?;
@@ -264,67 +369,106 @@ impl Library {
         &self,
         op: &str,
         data: Value,
-        bytes: Option<Vec<u8>>,
+        upload: Option<StagedImport>,
         action: Option<(&str, bool)>,
     ) -> Result<Response> {
-        let id = identifier(action.map_or_else(|| text(&data, "client_request_id"), |a| a.0))?;
+        let id = identifier(action.map_or_else(|| text(&data, "client_request_id"), |a| a.0))
+            .map_err(|_| wire::wire_error(400, wire::REQUEST_ID))?;
         let pool = pool()?;
         let root = self.task_root()?;
         let dir = root.join(&id);
         let mut active = self.transfers.lock().map_err(|_| invalid())?;
-        let digest = bytes.as_ref().map(hash);
-        let request = hash(json!([op, digest, data]).to_string());
+        let digest = upload.as_ref().map(|upload| upload.digest.as_str());
+        let hashes = wire::request_hashes(op, digest, &data);
         let mut confirm = data["confirm_repeat_sha256"].as_str().map(str::to_owned);
-        let mut state = json!({"task_id":id,"operation":op,"request_hash":request,"digest":digest,"created_at":now()});
+        let created = now();
+        let mut state = json!({"task_id":id,"operation":op,"request_hash":hashes.stable,
+            "digest":digest,"created_at":created,"updated_at":created,
+            "current":0,"total":0,"stage_timings":{}});
         if dir.try_exists().map_err(disk)? {
             files::directory(&dir).map_err(disk)?;
-            state = read(&dir, &id, active.contains_key(&id))?;
-            if state["operation"] != op || (action.is_none() && state["request_hash"] != request) {
-                return Err(error(409, "该任务编号已用于不同请求"));
+            let in_flight = active.contains_key(&id);
+            state = read(&dir, &id, in_flight)?;
+            if let Some((_, delete)) = action {
+                match wire::confirmation_plan(Some(&state), delete, in_flight) {
+                    Confirmation::Confirm => {
+                        files::open(&archive(&dir))
+                            .map_err(|_| wire::wire_error(410, wire::EXPIRED))?;
+                        confirm = Some(state["digest"].as_str().ok_or_else(invalid)?.to_owned());
+                        state["confirmed_staged_import"] = true.into();
+                        state["error"] = Value::Null;
+                    }
+                    Confirmation::Cancel => {
+                        state["status"] = "failed".into();
+                        state["confirmation_cancelled"] = true.into();
+                        state["error"] = json!({"message":"已取消重复导入"});
+                        write(&dir, &state)?;
+                        let _ = fs::remove_file(archive(&dir));
+                        return Ok(no_content());
+                    }
+                    Confirmation::Replay => {
+                        return Ok(Response::json(200, wire::public_task(&state)));
+                    }
+                    Confirmation::NoContent => return Ok(no_content()),
+                    Confirmation::Gone => return Err(wire::wire_error(410, wire::EXPIRED)),
+                    Confirmation::Conflict => return Err(wire::wire_error(409, wire::ACCEPTED)),
+                }
+            } else {
+                if state["operation"] != op
+                    || !state["request_hash"]
+                        .as_str()
+                        .is_some_and(|saved| hashes.matches(saved))
+                    || wire::cancelled_tombstone(&state)
+                {
+                    return Err(wire::wire_error(409, wire::INTENT_CONFLICT));
+                }
+                return Ok(Response::json(200, wire::public_task(&state)));
             }
-            if action.is_some() && state["error"]["code"] == "expired" {
-                return Err(error(410, "分享包暂存已失效"));
+        } else if let Some((_, delete)) = action {
+            if delete {
+                return Ok(no_content());
             }
-            if action.is_none()
-                || state["status"] != "awaiting_confirmation"
-                || active.contains_key(&id)
-            {
-                return Ok(Response::json(200, public(state)));
-            }
-            if action.is_some_and(|a| a.1) {
-                state["status"] = "failed".into();
-                state["error"] = json!({"message":"已取消重复导入"});
-                write(&dir, &state)?;
-                let _ = fs::remove_file(archive(&dir));
-                return Ok(Response {
-                    headers: Vec::new(),
-                    status: 204,
-                    body: vec![],
-                    content_type: "application/json",
-                });
-            }
-            files::open(&archive(&dir)).map_err(|_| error(410, "分享包暂存已失效"))?;
-            confirm = Some(state["digest"].as_str().ok_or_else(invalid)?.to_owned());
-            state["error"] = Value::Null;
-        } else if action.is_some() {
-            return Err(error(410, "分享包暂存已失效"));
+            return Err(wire::wire_error(410, wire::EXPIRED));
         }
         if let Some((other, _)) = active.iter().find(|(_, kind)| kind.as_str() == op) {
             let mut conflict = error(409, "已有同类分享任务正在执行");
             if op == "import" {
                 conflict.1["active_task_id"] = other.as_str().into();
+                conflict.1["code"] = "active_import".into();
             }
             return Err(conflict);
         }
-        files::descend(self.project.root(), &dir, true).map_err(disk)?;
-        if let Some(bytes) = bytes {
-            files::atomic(&archive(&dir), &bytes, false).map_err(disk)?;
+        let just_installed = upload.is_some();
+        if let Some(upload) = upload {
+            fs::create_dir(&dir).map_err(disk)?;
+            // The spool is on the same validated project volume. A ZIP only
+            // becomes a task input after fsync and a no-clobber rename.
+            if let Err(e) = upload.file.persist_noclobber(archive(&dir)) {
+                let _ = fs::remove_dir(&dir);
+                return Err(disk(e.error));
+            }
+        } else {
+            files::descend(self.project.root(), &dir, true).map_err(disk)?;
         }
         state["status"] = "queued".into();
         state["stage"] = "queued".into();
-        write(&dir, &state)?;
+        state["updated_at"] = now().into();
+        if let Err(problem) = write(&dir, &state) {
+            // If a receipt may already exist, preserve it and the archive for
+            // normal restart/unknown reconciliation. Otherwise remove only
+            // the single input and empty directory just created by this call.
+            if just_installed
+                && matches!(dir.join("state.json").symlink_metadata(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+                && files::directory(&dir).is_ok()
+            {
+                let _ = fs::remove_file(archive(&dir));
+                let _ = fs::remove_dir(&dir);
+            }
+            return Err(problem);
+        }
         active.insert(id.clone(), op.to_owned());
-        let reply = public(state.clone());
+        let reply = wire::public_task(&state);
         let job = Active {
             registered: true,
             service: self.clone(),
@@ -358,28 +502,35 @@ impl Library {
                 self.export_share(&file, &data)?;
                 download(&file)
             }
-            ("POST", ["import"]) => {
-                let tmp = tempfile::tempdir_in(self.task_root()?).map_err(disk)?;
-                let path = archive(tmp.path());
-                files::atomic(&path, &upload(files)?, false).map_err(disk)?;
-                let mut v = self.import_share(&path, data["confirm_repeat_sha256"].as_str())?;
-                if self.derive_files().is_err() {
-                    v["backup_warnings"] = json!([{"message":"派生文件未更新"}]);
-                }
-                Ok(Response::json(200, v))
-            }
-            ("POST", ["tasks", "import"]) => {
-                selector::only(&data, "client_request_id confirm_repeat_sha256")?;
-                self.submit("import", data, Some(upload(files)?), None)
-            }
+            ("POST", ["import"] | ["tasks", "import"]) => self.accept_staged_share(
+                route == "tasks/import",
+                data,
+                self.stage_ipc_share(files)?,
+            ),
             ("POST", ["tasks", "export"]) => {
-                selector::only(&data, "client_request_id question_ids source_keywords")?;
+                wire::validate_export(&data)?;
                 self.submit("export", data, None, None)
             }
             ("POST" | "DELETE", ["tasks", id, "confirm-import"]) => {
                 self.submit("import", Value::Null, None, Some((id, method == "DELETE")))
             }
-            ("GET", ["tasks", id]) => Ok(Response::json(200, public(self.task_snapshot(id)?.1))),
+            ("GET", ["tasks", id]) => {
+                identifier(id).map_err(|_| wire::wire_error(400, wire::REQUEST_ID))?;
+                let state = self
+                    .task_snapshot(id)
+                    .map_err(|e| {
+                        if e.0 == 404 {
+                            wire::wire_error(404, wire::NOT_FOUND)
+                        } else {
+                            e
+                        }
+                    })?
+                    .1;
+                if wire::cancelled_tombstone(&state) {
+                    return Err(wire::wire_error(404, wire::NOT_FOUND));
+                }
+                Ok(Response::json(200, wire::public_task(&state)))
+            }
             ("GET", ["tasks", id, "download"]) => {
                 let mut file = self.open_share_download(id)?;
                 if file.metadata().map_err(disk)?.len() > 64 << 20 {

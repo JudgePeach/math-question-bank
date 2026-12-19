@@ -18,7 +18,12 @@ use tokio::sync::{watch, Semaphore};
 use uuid::Uuid;
 #[path = "web_download.rs"]
 mod download;
+#[path = "web_share_upload.rs"]
+mod share_upload;
+#[path = "web_sync_export.rs"]
+mod sync_export;
 
+const SHARE_UPLOAD_SLOTS: usize = 3;
 const ASSETS: &[(&str, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
 
 #[derive(Clone)]
@@ -29,6 +34,7 @@ struct Server {
     loopback_name: Option<String>,
     stop: watch::Sender<bool>,
     permits: std::sync::Arc<Semaphore>,
+    share_upload_slots: std::sync::Arc<Semaphore>,
 }
 
 fn authority(addr: SocketAddr, requested: &str) -> (String, Option<String>) {
@@ -185,11 +191,11 @@ async fn request(State(s): State<Server>, req: Request) -> Response {
     }
     if path == "/api/shutdown" && method == "POST" {
         if header_value(&parts.headers, "x-mathbank-launch-id")
-            != Some(&s.runtime.instance_id.to_string())
+            != Some(&s.runtime.server_instance_id())
         {
             return error(409, "Server instance changed");
         }
-        if s.runtime.busy() {
+        if s.runtime.busy() || s.share_upload_slots.available_permits() != SHARE_UPLOAD_SLOTS {
             return error(409, "处理未结束，请查询任务后再关闭。");
         }
         let _ = s.stop.send(true);
@@ -232,6 +238,22 @@ async fn request(State(s): State<Server>, req: Request) -> Response {
         }
         return error(404, "Not Found");
     }
+    // FastAPI's explicitly registered FILE GET did not auto-register HEAD.
+    if method != "GET"
+        && path
+            .strip_prefix("/api/library-transfer/tasks/")
+            .and_then(|tail| tail.strip_suffix("/download"))
+            .is_some_and(|tail| !tail.is_empty() && !tail.contains('/'))
+    {
+        let mut reply = error(405, "Method Not Allowed");
+        reply
+            .headers_mut()
+            .insert(header::ALLOW, HeaderValue::from_static("GET"));
+        if method == "HEAD" {
+            *reply.body_mut() = Body::empty();
+        }
+        return reply;
+    }
     let Ok(permit) = s.permits.clone().try_acquire_owned() else {
         return error(503, "本地任务繁忙，请稍后重试");
     };
@@ -246,6 +268,23 @@ async fn request(State(s): State<Server>, req: Request) -> Response {
             .await;
         }
     }
+    if let Some(kind) = share_upload::route(method, path) {
+        let Ok(upload_permit) = s.share_upload_slots.clone().try_acquire_owned() else {
+            let mut reply = error(503, "题库分享上传队列已满，请稍后重试。");
+            reply
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
+            return reply;
+        };
+        return share_upload::receive(
+            s.runtime.clone(),
+            kind,
+            &parts.headers,
+            body,
+            (permit, upload_permit),
+        )
+        .await;
+    }
     let Ok(Ok(body)) = tokio::time::timeout(
         std::time::Duration::from_secs(30),
         to_bytes(body, BODY_LIMIT),
@@ -254,6 +293,10 @@ async fn request(State(s): State<Server>, req: Request) -> Response {
     else {
         return error(413, "请求读取失败或超过本地传输上限");
     };
+    if method == "POST" && path.trim_end_matches('/') == "/api/library-transfer/export" {
+        return sync_export::respond(s.runtime.library().clone(), &parts.headers, body, permit)
+            .await;
+    }
     if method == "POST" && path.trim_end_matches('/') == "/api/ai/solve" {
         let (out, received) = tokio::sync::mpsc::channel(64);
         let (ready, started) = tokio::sync::oneshot::channel();
@@ -361,6 +404,7 @@ pub fn run(project: Project, port: Option<u16>) -> Result<(), Error> {
                 loopback_name,
                 stop,
                 permits: std::sync::Arc::new(Semaphore::new(12)),
+                share_upload_slots: std::sync::Arc::new(Semaphore::new(SHARE_UPLOAD_SLOTS)),
             };
             axum::serve(listener, Router::new().fallback(request).with_state(state))
                 .with_graceful_shutdown(async move {

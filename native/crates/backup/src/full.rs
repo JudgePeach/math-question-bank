@@ -292,7 +292,9 @@ pub fn create(project: &Project, destination: &Path, allow_missing: bool) -> Res
 /// The ZIP crate indexes names. Count the physical directory entries as well,
 /// so duplicates cannot disappear during the construction of the index.
 pub(crate) fn archive(path: &Path) -> Result<ZipArchive<File>> {
-    let file = files::open(path)?;
+    archive_file(files::open(path)?)
+}
+pub(crate) fn archive_file(file: File) -> Result<ZipArchive<File>> {
     let mut reader = file.try_clone()?;
     let zip = ZipArchive::new(file)?;
     ensure(zip.offset() == 0 && (1..=MAX_FILES).contains(&zip.len()))?;
