@@ -36,7 +36,10 @@ def test_native_pillow_job_runs_for_unprivileged_pull_requests():
 def test_native_pillow_job_does_not_replace_existing_platform_coverage():
     _, jobs = _workflow_jobs()
     assert {"test", "sharing-windows", "pandoc-native", "release-guards"} <= jobs.keys()
-    assert 'python-version: ["3.10", "3.14"]' in jobs["test"]
+    assert 'python-version: ["3.10", "3.14", "3.15"]' in jobs["test"]
+    assert 'os: [ubuntu-latest]' in jobs["test"]
+    assert re.search(r'- os: macos-15\s+python-version: "3\.15"', jobs["test"])
+    assert '--only-binary=:all: -r requirements-dev.txt' in jobs["test"]
     assert 'python-version: "3.10"' in jobs["sharing-windows"]
     assert 'python-version: "3.10"' in jobs["release-guards"]
     assert "b.validate_windows_runtime(b.BUILD_DIR)" in jobs["release-guards"]

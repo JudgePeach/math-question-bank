@@ -18,7 +18,7 @@ For a first installation, download the [V3.1.1 release](https://github.com/Judge
 | Download | Requirements | Launcher |
 | --- | --- | --- |
 | [Windows 10/11 x64](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-Windows-x64.zip) | Python and the VC++ runtime are included. | `启动题库系统.bat` |
-| [macOS](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-macOS.zip) | Install Python 3.10 or later. Stay online for initial setup and environment repairs. | `启动题库系统.command` |
+| [macOS](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-macOS.zip) | For V3.1.1, use [Python 3.14](https://www.python.org/downloads/macos/) or keep an existing 3.10–3.14 installation. Stay online for initial setup and repairs. | `启动题库系统.command` |
 
 > **Mac can’t verify the developer on first launch?** If the launcher came from the official download above and hasn’t been modified, go to **System Settings → Privacy & Security**. Scroll down to the message about `启动题库系统.command`, click **Open Anyway**, then click **Open** to confirm. [Apple’s instructions](https://support.apple.com/en-us/102445)
 
@@ -165,6 +165,10 @@ Relaunch from the original folder. In the same browser at the same address and p
 <details>
 <summary>Python and Pillow versions and optional migration on macOS</summary>
 
+**Mac users running the source version** can double-click `启动题库系统.command` without installing Python or uv. The launcher reuses a working `venv`. If it needs to create one, it first looks for a cached interpreter under `.system_generated/runtime/`. Otherwise it downloads [standalone CPython 3.15.3](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) for Apple silicon or Intel (about 25 MB) and verifies the download before extracting it. The system Python stays unchanged. Keep both folders when updating. New or changed dependencies may require internet access.
+
+**The V3.1.1 ZIP** still requires Python. If you already use [uv](https://docs.astral.sh/uv/concepts/python-versions/) and the newly extracted folder has no `venv`, run `uv venv --python 3.14 --seed venv` there, then double-click the launcher.
+
 The Windows package includes Python 3.10. The [dependency list](requirements.txt) pins Pillow 12.3.0 on Python 3.10. That version has known image decoding vulnerabilities. Python 3.11 and later use Pillow 13.0.0.
 
 The macOS launcher reuses an existing `venv`. To switch interpreters, confirm that the newer Python supports your Mac, save changes, create a full backup and stop the service. Keep the original folder, settings, images and `.system_generated/` in place.
@@ -194,7 +198,7 @@ The current source defaults to Deep Sea Blue on first use and keeps existing col
 
 Click **编辑知识点** in question details or **选择知识点** on an import card to check the stem, change primary and supporting roles, inspect evidence, or undo a removal. On small screens, open **已选**. Click **完成**, then save the question or import the card.
 
-Install Git and Python 3.10 or later. Run the following commands, then double-click the launcher for your system. Stay online while dependencies install.
+Install Git, run the following commands, then double-click the launcher for your system. Stay online for initial setup. On macOS the launcher sets up Python automatically. Windows source installations and manual setup require standard CPython 3.10–3.15.
 
 ```bash
 git clone https://github.com/JudgePeach/math-question-bank.git
@@ -207,7 +211,7 @@ cd math-question-bank
 In the project root, create a virtual environment and activate it. If you already have one, just activate it.
 
 - In Windows Command Prompt, run `python -m venv venv`, then `venv\Scripts\activate.bat`.
-- In macOS Terminal, run `python3 -m venv venv`, then `source venv/bin/activate`.
+- On macOS, run `source venv/bin/activate` to use the environment created by the launcher. To create one manually, run `python3 -m venv venv` first with a supported Python.
 
 Install dependencies and start the server with the commands below. Open the default address <http://127.0.0.1:8000> in your browser.
 

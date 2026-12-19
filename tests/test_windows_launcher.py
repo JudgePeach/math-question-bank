@@ -216,7 +216,7 @@ def test_dependencies_install_only_when_needed(tmp_path, monkeypatch, changed, i
     state.mkdir()
     stamp = state / "requirements.sha256"
     stamp.write_text("old" if changed else hashlib.sha256(requirements).hexdigest())
-    monkeypatch.setattr(launcher, "environment_works", lambda *_: imports_ok)
+    monkeypatch.setattr(launcher, "environment_works", lambda _python, code, _root: code == "import pip" or imports_ok)
     commands = []
     monkeypatch.setattr(launcher, "run_checked", lambda command, *_: commands.append(command))
     launcher.ensure_dependencies(tmp_path, Path(sys.executable))

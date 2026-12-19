@@ -32,7 +32,7 @@ REPOSITORY = "JudgePeach/math-question-bank"
 IMPORT_CHECK = (
     "import fastapi,uvicorn,sqlalchemy,greenlet,colorama,multipart,dotenv,"
     "requests,PIL,docx,lxml,defusedxml,olefile,exceptiongroup,sniffio;"
-    "import pymupdf as fitz;import pdf_inspector"
+    "import pymupdf as fitz;import pdf_inspector,lxml.etree,pydantic_core"
 )
 
 
@@ -305,27 +305,50 @@ def environment_works(python: Path, code: str, root: Path) -> bool:
         return False
 
 
+def mac_venv_usable() -> bool:
+    """Check the candidate interpreter, before downloading or moving anything."""
+    if sys.prefix == sys.base_prefix or sys.version_info < (3, 10):
+        return False
+    try:
+        import sqlite3
+        import ssl
+        import sysconfig
+    except ImportError:
+        return False
+    if sys.version_info < (3, 16) and not sysconfig.get_config_var("Py_GIL_DISABLED"):
+        return True  # Missing packages in a supported environment can be repaired.
+    # Keep an already working newer or free-threaded environment. Do not try
+    # building native dependencies for a fresh, unsupported interpreter.
+    return environment_works(Path(sys.executable), IMPORT_CHECK, PROJECT_ROOT)
+
+
+def _restore_mac_venv(root: Path, backup: Path | None) -> None:
+    venv = root / "venv"
+    if venv.exists() or venv.is_symlink():
+        venv.rename(root / ".system_generated" / f"venv-failed-{uuid.uuid4().hex[:8]}")
+    if backup:
+        backup.rename(venv)
+
+
 def prepare_python(root: Path) -> tuple[Path, Path | None]:
     if sys.platform != "darwin":
         # Windows BAT already selects the embedded interpreter or source venv.
         return Path(sys.executable), None
     python = root / "venv" / "bin" / "python"
-    supported = "import sys;raise SystemExit(0 if sys.version_info >= (3,10) else 1)"
+    # A second launch may have finished creating the environment while we waited.
+    supported = "from scripts.local_launcher import mac_venv_usable; raise SystemExit(not mac_venv_usable())"
     if python.is_file() and environment_works(python, supported, root):
         return python, None
     backup = None
     venv = root / "venv"
-    if venv.exists():
+    if venv.exists() or venv.is_symlink():
         backup = root / ".system_generated" / f"venv-python-legacy-{uuid.uuid4().hex[:8]}"
         venv.rename(backup)
     print("正在创建项目 Python 环境...")
     try:
         run_checked([sys.executable, "-m", "venv", str(venv)], root, "创建 Python 环境失败")
-    except Exception:
-        if venv.exists():
-            venv.rename(root / ".system_generated" / f"venv-failed-{uuid.uuid4().hex[:8]}")
-        if backup:
-            backup.rename(venv)
+    except (Exception, KeyboardInterrupt):
+        _restore_mac_venv(root, backup)
         raise
     return python, backup
 
@@ -350,8 +373,12 @@ def ensure_dependencies(root: Path, python: Path) -> None:
     if installed == digest and environment_works(python, IMPORT_CHECK, root):
         return
     print("正在安装或更新项目需要的依赖包（需要联网）...")
-    run_checked([str(python), "-m", "pip", "install", "--disable-pip-version-check",
-                 "-r", str(requirements)], root, "依赖安装失败，请检查网络后重试")
+    command = [str(python), "-m", "pip", "install", "--disable-pip-version-check"]
+    if sys.platform == "darwin":
+        if not environment_works(python, "import pip", root):
+            run_checked([str(python), "-m", "ensurepip", "--upgrade"], root, "恢复项目 pip 失败")
+        command.append("--only-binary=:all:")
+    run_checked([*command, "-r", str(requirements)], root, "依赖安装失败，请检查网络和软件包下载源后重试")
     run_checked([str(python), "-c", IMPORT_CHECK], root, "依赖包仍无法正常导入")
     # This cache is a convenience, not a prerequisite for running the app.
     with contextlib.suppress(OSError):
@@ -470,7 +497,12 @@ def run_launcher(root: Path = PROJECT_ROOT) -> None:
             unavailable.add(preferred)
             _choose_another_port(ports, unavailable, preferred)
         python, backup = prepare_python(root)
-        ensure_dependencies(root, python)
+        try:
+            ensure_dependencies(root, python)
+        except (Exception, KeyboardInterrupt):
+            if backup:
+                _restore_mac_venv(root, backup)
+            raise
         while True:
             if runtime_is_busy(root):
                 raise LauncherError("本目录已有题库服务正在运行或启动，未启动第二份服务。请从原网页继续操作。")
@@ -516,6 +548,8 @@ def main(argv: list[str] | None = None) -> int:
     print("本地数学题库（MathBank）启动器")
     try:
         arguments = sys.argv[1:] if argv is None else argv
+        if arguments == ["--check-mac-venv"]:
+            return 0 if mac_venv_usable() else 1
         if arguments == ["--check-write-access"]:
             _check_startup_storage(PROJECT_ROOT)
             return 0

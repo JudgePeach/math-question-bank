@@ -20,11 +20,11 @@ MathBank 便携包覆盖升级
 - .system_generated/
 - venv/
 
-Windows 10/11 x64 便携包内置完整 Python 与应用本地 VC++ 运行时，无需另行安装。macOS 包不内置 Python，运行前请确认本机已安装 Python 3.10 或更高版本；启动器会自动检测可用 Python 并创建或修复 venv，如未检测到合格版本则提示安装并停止启动。首次创建 venv 或修复环境/依赖变化时需要联网。
+Windows 10/11 x64 便携包内置完整 Python 与应用本地 VC++ 运行时。Mac 新版启动器优先复用题库里的可用 venv。全新安装或环境损坏时，先复用 .system_generated/runtime/ 中的专用 Python，缺失或损坏时自动从 GitHub 下载适合 Apple 芯片或 Intel 的 Python 3.15.3（约 25 MB），校验通过后解压并创建 venv。无需手动安装 Python 或 uv，系统 Python 不受影响。首次安装和依赖更新需要联网。
 
 Pillow 依赖与可选的 macOS Python 迁移：
 - 本次不强制更换解释器。Windows 便携包继续使用 Python 3.10；源码/macOS 项目环境使用 Python 3.11 及以上时安装 Pillow 13.0.0，Python 3.10 继续使用 12.3.0，后者的已知图片解码安全问题仍然存在。
-- macOS 启动器保留可用的旧 venv；仅安装新 Python 不会替换它。没有 venv 时，python3 也可能仍指向旧解释器，不能据此认定已完成迁移。
+- 更新时保留 venv 与 .system_generated/。仅安装新版系统 Python 不会替换原来的题库环境。下载失败时请检查网络、磁盘空间与目录写入权限，修复后重新双击启动器。
 - 若自行选择迁移，先确认新 Python 支持本机 macOS，保存编辑、完整备份并网页关闭服务；保留原项目目录、配置、图片与 .system_generated/，继续使用原浏览器、原网址和端口。完整备份不包含 .env 或浏览器草稿。
 - 把旧 venv 改为未占用的备份名（例如 venv-before-python-upgrade），在终端进入原项目目录，以新解释器的明确路径重建 venv。示例：
   "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13" -m venv venv

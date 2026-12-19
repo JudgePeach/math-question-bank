@@ -18,7 +18,7 @@ MathBank 帮助中学数学教师把历年试卷整理成自己的题库。你�
 | 系统与下载 | 启动前准备 | 双击运行 |
 | --- | --- | --- |
 | [Windows 10/11 x64](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-Windows-x64.zip) | 已内置 Python 和 VC++ 运行库 | `启动题库系统.bat` |
-| [macOS](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-macOS.zip) | 先安装 Python 3.10 或更高版本，首次启动或修复环境时需联网 | `启动题库系统.command` |
+| [macOS](https://github.com/JudgePeach/math-question-bank/releases/download/V3.1.1/MathBank-macOS.zip) | V3.1.1 推荐 [Python 3.14](https://www.python.org/downloads/macos/)，已有 3.10–3.14 可继续用。首次启动或修复环境时需联网 | `启动题库系统.command` |
 
 > **Mac 首次打开时提示无法验证开发者？** 确认启动器来自上方的官方安装包且未经修改后，进入「系统设置 → 隐私与安全」（部分版本叫「隐私与安全性」）。向下找到 `启动题库系统.command`，点「仍要打开」，按提示确认打开。[查看 Apple 说明](https://support.apple.com/zh-cn/102445)
 
@@ -165,6 +165,10 @@ python -m scripts.restore "data_backup/snapshots/mathbank-backup-时间戳.zip"
 <details>
 <summary>Python 与 Pillow 版本，以及 macOS 可选迁移</summary>
 
+**从源码启动 Mac 版**，双击 `启动题库系统.command` 即可，无需先安装 Python 或 uv。启动器优先复用可用的 `venv`。需要新建时，先查找 `.system_generated/runtime/` 内的专用解释器。若本地没有可用副本，再根据 Apple 芯片或 Intel 下载约 25 MB 的[独立 Python 3.15.3](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215)，校验通过后解压。系统 Python 保持原样。更新时请保留这两个目录。首次安装或依赖变化时可能需要联网。
+
+**V3.1.1 下载包**仍需准备 Python。如果已安装 [uv](https://docs.astral.sh/uv/concepts/python-versions/)，且新解压的题库目录没有 `venv`，可在该目录执行 `uv venv --python 3.14 --seed venv`，再双击启动器。
+
 Windows 便携包内置 Python 3.10。按[依赖清单](requirements.txt)，Python 3.10 使用 Pillow 12.3.0，仍有已知的图片解码安全问题。Python 3.11 及以上使用 Pillow 13.0.0。
 
 macOS 启动器优先复用现有 `venv`。如需切换 Python，先确认新版支持当前系统，保存编辑、完成备份并正常关闭题库。保留原目录、配置、图片和 `.system_generated/`。
@@ -194,7 +198,7 @@ macOS 启动器优先复用现有 `venv`。如需切换 Python，先确认新版
 
 在题目详情点「编辑知识点」，或在导入题卡点「选择知识点」，可以对照题干修改主辅、查看依据和撤销移除。窄屏点「已选」切换到标注清单。点「完成」收起面板后，再保存题目或导入题卡。
 
-准备 Git 和 Python 3.10 或更高版本，运行以下命令，然后双击对应系统的启动器。首次安装依赖需要联网。
+准备 Git，运行以下命令后双击对应系统的启动器。首次安装请保持联网。Mac 启动器自动准备 Python。Windows 源码安装或手动创建环境时，请使用标准版 Python 3.10–3.15。
 
 ```bash
 git clone https://github.com/JudgePeach/math-question-bank.git
@@ -207,7 +211,7 @@ cd math-question-bank
 在项目根目录创建并激活虚拟环境。已有环境只需激活。
 
 - Windows 命令提示符中先运行 `python -m venv venv`，再运行 `venv\Scripts\activate.bat`。
-- macOS 终端中先运行 `python3 -m venv venv`，再运行 `source venv/bin/activate`。
+- macOS 用启动器创建过环境后，执行 `source venv/bin/activate` 即可。手动创建时，先用兼容的 Python 执行 `python3 -m venv venv`。
 
 安装依赖并启动服务后，在浏览器打开默认地址 <http://127.0.0.1:8000>。
 
