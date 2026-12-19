@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ORIGINAL_CLOUD_REVISION = "1a6e50a4"
 # Portable AST digests generated once from the fixed upstream source at
 # 1a6e50a4fcd9ce27c39088ba2d08dc231d23f448 using _ast_key below; confirmed
-# identical with Python 3.10 and 3.14. Runtime tests never read a Git revision.
+# identical with Python 3.10, 3.14 and 3.15. Runtime tests never read a Git revision.
 FUNCTION_HASHES = {
     "run_pdf_parsing_task": (
         "835ed56f7377c68dab29e906a05bee4456dadab5905d984e9a01f23c0cc6f5a6",
@@ -45,11 +45,11 @@ PDF_WORKFLOW_AST = "eac2053aa39419305dd9f1e42e738dad102d8e07c2a44364a7989b689710
 
 
 def _ast_key(node):
-    """Serialize semantic fields consistently on Python 3.10 through 3.14.
+    """Serialize semantic fields consistently on Python 3.10 through 3.15.
 
     ast.dump changed its default handling of empty lists/optional fields.
-    Render all those fields ourselves; omit only the empty type_params field
-    added to these node types in Python 3.12.  Nonempty parameters stay hashed.
+    Ignore the new defaults for type parameters (3.12) and lazy imports (3.15).
+    Nonempty type parameters and explicit lazy imports stay hashed.
     """
     if isinstance(node, ast.AST):
         fields = list(ast.iter_fields(node))
@@ -60,6 +60,9 @@ def _ast_key(node):
                 fields.append(("type_params", node.type_params))
             fields = [(name, value) for name, value in fields
                       if not (name == "type_params" and value == [])]
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            fields = [(name, value) for name, value in fields
+                      if not (name == "is_lazy" and value == 0)]
         return type(node).__name__ + "(" + ", ".join(
             name + "=" + _ast_key(value) for name, value in fields) + ")"
     if isinstance(node, list):
@@ -78,6 +81,16 @@ def test_portable_ast_omits_only_empty_version_added_type_parameters():
     assert "type_params=[Name(id='T'" in _ast_key(generic)
     changed = ast.parse("def f(x):\n    return y\n").body[0]
     assert _ast_key(changed) != _ast_key(ordinary)
+
+
+@pytest.mark.parametrize("source", ["import demo", "from demo import item"])
+def test_portable_ast_preserves_explicit_lazy_imports(source):
+    ordinary = _ast_key(ast.parse(source))
+    assert "is_lazy" not in ordinary
+    if "is_lazy" in ast.Import._fields:
+        lazy = _ast_key(ast.parse("lazy " + source))
+        assert "is_lazy=1" in lazy
+        assert lazy != ordinary
 
 
 def _replace_statement_block(node, current, original, *, count=1):

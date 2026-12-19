@@ -1242,7 +1242,9 @@ def test_launchers_use_shared_environment_and_startup_flow():
     shared = (PROJECT_ROOT / "scripts/local_launcher.py").read_text(encoding="utf-8")
     assert "scripts.local_launcher" in mac
     assert "scripts.windows_launcher" in windows
-    assert "sys.version_info >= (3, 10)" in mac
+    assert "sys.version_info < (3, 10)" in shared
+    assert "--check-mac-venv" in mac and "--check-mac-venv" in shared
+    assert "python-build-standalone/releases/download" in mac
     assert "find_supported_python" in mac
     assert "MATHBANK_NO_PAUSE" in windows
     assert "MATHBANK_NO_PAUSE" in mac
