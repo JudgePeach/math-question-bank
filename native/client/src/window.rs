@@ -316,7 +316,7 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
             let resources = app_service.clone();
             let builder =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .title("MathBank · 原生候选版")
+                    .title("MathBank")
                     .visible(false)
                     .inner_size(w.clamp(840, 3840) as f64, h.clamp(580, 2160) as f64)
                     .min_inner_size(840., 580.)

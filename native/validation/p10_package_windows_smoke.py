@@ -90,7 +90,7 @@ def find_window(pid: int) -> tuple[int, str] | None:
         if owner.value!=pid or not user.IsWindowVisible(hwnd):
             return True
         label=ctypes.create_unicode_buffer(256)
-        if user.GetWindowTextW(hwnd,label,len(label)) and label.value.startswith("MathBank") and "候选版" in label.value:
+        if user.GetWindowTextW(hwnd,label,len(label)) and label.value in {"MathBank", "MathBank · 原生候选版"}:
             found.append((hwnd,label.value))
         return True
     if not user.EnumWindows(each,0):

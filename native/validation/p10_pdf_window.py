@@ -125,6 +125,14 @@ def run(binary, baseline, evidence):
                 if page["type"]=="page" and page.get("url","").startswith(("http://tauri.localhost","https://tauri.localhost"))
                 and "/paper-preview/" not in page["url"]),None))
             wait(lambda:evaluate(main,"Boolean(window.MathBankClient?.desktop && window.PaperStore)"))
+            if not baseline:
+                wait(lambda:any(title=="MathBank" for _,title in windows(proc.pid)))
+                assert evaluate(main,"""
+                  !document.body.innerText.includes('原生候选版') &&
+                  [...document.querySelectorAll('[role=status]')].some(el =>
+                    el.textContent.includes('部分 OCR 流程尚未兼容') &&
+                    el.textContent.includes('不会覆盖旧库或自动重发'))
+                """), "remove the label without hiding compatibility and data safeguards"
             assert evaluate(main,PREPARE)
             def click_and_wait(kind="sheet"):
                 selector = ".paper-answer-sheet-action" if kind=="sheet" else "button[onclick=\"exportPaperPdf('paper')\"]"
