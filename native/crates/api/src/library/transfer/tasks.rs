@@ -126,6 +126,17 @@ impl Drop for Active {
     }
 }
 impl Active {
+    fn mark_running(&self, dir: &Path, state: &mut Value, import: bool) -> Result<()> {
+        // Match the receipt registration, duplicate lookup, status poll, and
+        // final publication. Windows can reject atomic replacement while the
+        // reader still has state.json open; do not drop the active job with a
+        // queued receipt just because a same-process client looked it up.
+        let _active = self.service.transfers.lock().map_err(|_| invalid())?;
+        state["status"] = "running".into();
+        state["stage"] = if import { "validating" } else { "reading" }.into();
+        write(dir, state)
+    }
+
     fn run(
         mut self,
         dir: PathBuf,
@@ -135,9 +146,7 @@ impl Active {
     ) -> Result<()> {
         let path = archive(&dir);
         let import = state["operation"] == "import";
-        state["status"] = "running".into();
-        state["stage"] = if import { "validating" } else { "reading" }.into();
-        write(&dir, &state)?;
+        self.mark_running(&dir, &mut state, import)?;
         let result = if import {
             self.service
                 .checked_import(&path, confirm.as_deref(), state["digest"].as_str())
@@ -195,6 +204,7 @@ impl Active {
         Ok(())
     }
 }
+
 impl Library {
     pub(in crate::library) fn clean_tasks(&self) -> Result<()> {
         let root = self.task_root()?;
@@ -547,5 +557,71 @@ impl Library {
             }
             _ => Err(error(404, "未找到分享任务")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publishing_running_waits_for_a_live_receipt_reader() {
+        let lab = tempfile::tempdir().unwrap();
+        let project =
+            mathbank_storage::native_library::create(&lab.path().join("synthetic")).unwrap();
+        let service = Library::open_native(project).unwrap();
+        let id = Uuid::new_v4().to_string();
+        let dir = service.task_root().unwrap().join(&id);
+        fs::create_dir(&dir).unwrap();
+        let state = json!({"task_id":id,"operation":"import","status":"queued","stage":"queued"});
+        write(&dir, &state).unwrap();
+
+        let mut reader_guard = service.transfers.lock().unwrap();
+        reader_guard.insert(id.clone(), "import".into());
+        let job = Active {
+            registered: false,
+            service: service.clone(),
+            id: id.clone(),
+        };
+        #[cfg(windows)]
+        let held_file = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1) // FILE_SHARE_READ: no replacement while this reader is open.
+                .open(dir.join("state.json"))
+                .unwrap();
+            assert!(write(&dir, &json!({"status":"running"})).is_err());
+            file
+        };
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (finished_tx, finished_rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let workdir = dir.clone();
+            scope.spawn(move || {
+                let mut state = state;
+                started_tx.send(()).unwrap();
+                finished_tx
+                    .send(job.mark_running(&workdir, &mut state, true))
+                    .unwrap();
+            });
+            let started = started_rx.recv_timeout(Duration::from_secs(5));
+            let while_reading = finished_rx.recv_timeout(Duration::from_millis(150));
+            let snapshot = read(&dir, &id, true);
+            #[cfg(windows)]
+            drop(held_file);
+            drop(reader_guard);
+            started.unwrap();
+            assert!(matches!(
+                while_reading,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ));
+            assert_eq!(snapshot.unwrap()["status"], "queued");
+            finished_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+        });
+        assert_eq!(service.task_snapshot(&id).unwrap().1["status"], "running");
     }
 }
