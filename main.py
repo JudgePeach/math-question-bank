@@ -923,7 +923,7 @@ def read_index():
         
         # Inject dynamic cache-busting version parameter based on file mtime
         js_files = [
-            "client.js", "api.js", "editor.js", "ocr.js", "import.js", "document-import-session.js", "document-import-queue.js",
+            "client.js", "api.js", "knowledge-points.js", "editor.js", "ocr.js", "import.js", "document-import-session.js", "document-import-queue.js",
             "paper.js", "dashboard.js", "workspace.js", "qa-data.js", "qa.js",
         ]
         for js in js_files:
@@ -934,10 +934,12 @@ def read_index():
             # Also handle plain scripts references if they exist
             html_content = html_content.replace(f'src="/static/js/{js}"', f'src="/static/js/{js}?v={mtime}"')
             
-        # Inject dynamic cache-busting version parameter for app.css and favicon assets
-        css_path = str(STATIC_CSS_DIR / "app.css")
-        css_mtime = int(os.path.getmtime(css_path)) if os.path.exists(css_path) else 0
-        html_content = html_content.replace('/static/css/app.css', f'/static/css/app.css?v={css_mtime}')
+        # Inject dynamic cache-busting for the source-only web stylesheets.
+        for css in ("app.css", "knowledge-points.css"):
+            css_path = STATIC_CSS_DIR / css
+            css_mtime = int(css_path.stat().st_mtime) if css_path.is_file() else 0
+            href = f"/static/css/{css}"
+            html_content = html_content.replace(f'href="{href}"', f'href="{href}?v={css_mtime}"')
 
         fav_path = str(STATIC_DIR / "favicon.png")
         fav_mtime = int(os.path.getmtime(fav_path)) if os.path.exists(fav_path) else 0

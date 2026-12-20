@@ -28,11 +28,11 @@ pub fn request(c: &Connection, path: &str, active: &str) -> Result<Option<Json>>
         ..Default::default()
     };
     let mut paginated = false;
+    let mut fallback_search = String::new();
     let mut seen = std::collections::HashSet::new();
     for (key, v) in form_urlencoded::parse(params.as_bytes()) {
         let v = v.into_owned();
         let k = match key.as_ref() {
-            "search" => "q",
             "category_compulsory" => "compulsory",
             "category_chapter" => "chapter",
             "category_knowledge" => "knowledge",
@@ -44,6 +44,7 @@ pub fn request(c: &Connection, path: &str, active: &str) -> Result<Option<Json>>
         }
         match k {
             "q" => q.query = v,
+            "search" => fallback_search = v,
             "source" => q.source = v,
             "qtype" => q.question_type = v,
             "difficulty" => q.difficulty = v,
@@ -88,16 +89,17 @@ pub fn request(c: &Connection, path: &str, active: &str) -> Result<Option<Json>>
             _ => return Ok(None),
         }
     }
+    // Keep the Python route's q-or-search precedence. A nonempty q wins even
+    // when it consists only of whitespace; interpretation happens downstream.
+    if q.query.is_empty() {
+        q.query = fallback_search;
+    }
     list(c, &q, paginated).map(Some)
 }
 
 pub fn list(c: &Connection, query: &Query, paginated: bool) -> Result<Json> {
     if !matches!(query.knowledge_point_role.as_str(), "main" | "all")
         || !matches!(query.knowledge_point_status.as_str(), "confirmed" | "all")
-        || query
-            .knowledge_point_codes
-            .iter()
-            .any(|s| s.trim().is_empty() || s.chars().count() > 100)
     {
         return Err(rusqlite::Error::InvalidQuery);
     }

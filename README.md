@@ -2,7 +2,9 @@
 
 [中文](README.md) | [English](README_EN.md)
 
-> **Windows 桌面试用版（仅此源码分支）**：安装原版 Python 依赖、Rust 工具链、Visual Studio C++ 构建工具和 WebView2 后，从仓库根目录运行 `cargo build --locked --manifest-path native/Cargo.toml -p mathbank-desktop`，再运行 `python -B -m native.validation.desktop`。每次默认创建一个空白试用库；记下终端显示的 `p4-…` 名称，下次用 `python -B -m native.validation.desktop --reuse <试用库名>` 继续。运行时需要能读取原版基线提交的 Git 仓库。
+> **本分支的原生 Windows x64 试用**：桌面 EXE 使用 Rust 与系统 WebView2，运行时不启动 Python 服务。独立新目录双击会建立自己的空试用库；已有已登记的试用库可用 `--library <绝对路径>` 重开。旧正式库不会自动认领或迁移。见 [原生便携包构建与验收](native/packaging/README.md)、[当前功能边界](native/validation/p10_status.md) 和 [平台门槛](native/validation/p11_platform_gate.md)。P11 仅做过合成预演，不是正式切换。
+>
+> **历史 P4/P5 桌面试用（仅供回顾）**：以下为阶段记录，不是当前原生 Windows EXE 的启动说明。P4 验证通过 `python -B -m native.validation.desktop` 组织隔离试用库，使用原版冻结提交作对照。
 >
 > 试用版可录题、检索、编辑、组卷、导入 Markdown 和导出 LaTeX。桌面窗口通过进程管道调用隔离的 Python 写入服务，单次请求和响应各限 64 MiB，不启动网页监听。试用数据保存在 `.system_generated/native-validation/`，不会自动并入正式题库；日常使用仍按下文启动 3.1.1。macOS 实机验收尚未完成，暂无原生发行包。
 >
@@ -26,7 +28,7 @@
 
 https://github.com/user-attachments/assets/46834cbd-3499-4c06-9d8e-c81bdc10a0a7
 
-以下截图来自 GitHub 主分支源码的演示题库。源码首次打开默认采用朱砂红，浏览器会记住所选配色。V3.1.1 便携包使用发布时的界面。
+以下朱砂红截图是旧界面示意，不是新版原生工作台截图。本分支新配置默认深海蓝，保留先前有效的配色选择。正式 V3.1.1 便携包仍使用发布时的界面。
 
 ![MathBank 首页工作台（朱砂红主题）](docs/images/screenshot1.png)
 

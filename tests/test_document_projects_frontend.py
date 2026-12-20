@@ -391,7 +391,7 @@ def test_imported_knowledge_points_are_editable_saved_and_match_the_project_rece
  const q={...question(),knowledge_points:[point]};
  const card=await open(details('project-a',4,{questions:[q],baselineQuestions:[q]}));
  const host=card.querySelector('.card-knowledge-points');assert.equal(host.hidden,false);
- assert.deepEqual(host.querySelectorAll('button').map(button=>button.textContent),['移除'],'no extra knowledge confirmation');
+ assert.deepEqual(host.querySelectorAll('button').map(button=>button.textContent),['选择知识点','移除'],'no extra knowledge confirmation');
  const role=host.querySelector('select');role.value='auxiliary';role.dispatchEvent(new Event('change'));
  assert.equal(parsedQuestionsData[0].knowledge_points[0].role,'auxiliary');
  const saving=saveParsedQuestion(0);await flush();
@@ -404,7 +404,7 @@ def test_imported_knowledge_points_are_editable_saved_and_match_the_project_rece
  assert.equal(submitted[0].status,'confirmed');assert.equal(submitted[0].role,'auxiliary');
  next('/api/questions',{status:'success',question:{id:51}});await saving;
  assert.deepEqual(parsedQuestionsData[0].savedSnapshot.knowledge_points,submitted);
- host.querySelector('button').dispatchEvent(new Event('click'));
+ host.querySelector('.mb-kp-card-rows').querySelector('button').dispatchEvent(new Event('click'));
  assert.deepEqual(parsedQuestionsData[0].knowledge_points,[]);assert.equal(parsedQuestionsData[0].saved,false);
  session.clear();
 })().catch(error=>{console.error(error);process.exitCode=1});

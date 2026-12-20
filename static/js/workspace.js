@@ -55,6 +55,8 @@
         });
         const title = document.getElementById('currentWorkspaceName');
         if (title) title.textContent = workspaceName;
+        const location = document.getElementById('appLocationName');
+        if (location) location.textContent = workspaceName;
 
         for (const id of workspaceIds) {
             document.getElementById(`ws-check-${id}`)?.classList.toggle('hidden', id !== workspaceId);
@@ -97,6 +99,16 @@
         }
         if (target === 'dashboard') window.loadDashboardData?.();
         if (target === 'paper') window.renderPaperWorkspace?.();
+    };
+
+    // Use the shared editor guard rather than leaving an unsaved edit behind.
+    window.openBankLibrary = function () {
+        if (typeof checkAndSwitch !== 'function') return;
+        return checkAndSwitch(() => {
+            window.selectWorkspace('bank', '题库管理');
+            if (activeSidebarTab !== 'bank') switchSidebarTab('bank');
+            document.querySelector('.bank-filter-toggle')?.focus({preventScroll: true});
+        });
     };
 
     // Place the import center beside the other workspaces in the shared shell.

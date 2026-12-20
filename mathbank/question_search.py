@@ -8,7 +8,7 @@ search never materializes the library's question/knowledge ORM graphs.
 import json
 import re
 
-from sqlalchemy import case, false, func, or_
+from sqlalchemy import case, false, func, or_, select
 
 from mathbank.question_assets import image_search_spans
 
@@ -108,7 +108,11 @@ def apply_question_search_rules(query, rules):
 
 
 def apply_question_search(query, keyword: str | None, *, order_plan=None):
-    """Keep plain-number compatibility and make #number a strict display lookup."""
+    """Require every quick-search term, allowing hits in different fields.
+
+    Only a whole numeric query has display-number semantics. A number in a
+    longer query is literal text, just like a field-specific rule.
+    """
     from mathbank.database import Question
     from mathbank.question_ordering import sequence_order
 
@@ -128,7 +132,23 @@ def apply_question_search(query, keyword: str | None, *, order_plan=None):
                 target_id = target[0]
         if sequence["exact"]:
             return query.filter(Question.id == target_id if target_id is not None else false())
-    conditions = _text_conditions(keyword)
-    if target_id is not None:
-        conditions.append(Question.id == target_id)
-    return query.filter(or_(*conditions))
+        conditions = _text_conditions(keyword)
+        if target_id is not None:
+            conditions.append(Question.id == target_id)
+        return query.filter(or_(*conditions))
+
+    terms = list(dict.fromkeys(keyword.split()))
+    for term in terms[:MAX_SEARCH_RULES]:
+        query = query.filter(or_(*_text_conditions(term)))
+    if len(terms) > MAX_SEARCH_RULES:
+        # Pasted text may contain hundreds of terms. Keep the SQL expression
+        # and bind count bounded, testing the tail only on surviving records.
+        tail = func.json_each(json.dumps(terms[MAX_SEARCH_RULES:], ensure_ascii=False)).table_valued("value")
+        missing = select(1).select_from(tail).correlate(Question)
+        for field in _TEXT_FIELDS:
+            column = getattr(Question, field)
+            if field in IMAGE_SEARCH_FIELDS:
+                column = getattr(func, SQLITE_SEARCH_FUNCTION)(column)
+            missing = missing.where(func.instr(func.lower(func.coalesce(column, "")), func.lower(tail.c.value)) == 0)
+        query = query.filter(~missing.exists())
+    return query

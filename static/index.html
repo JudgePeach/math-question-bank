@@ -4,6 +4,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>判桃MATH</title>
+    <meta name="theme-color" content="#f5f7fb">
+    <script>
+        window.MathBankDefaultTheme = 'ocean';
+        window.MathBankThemes = Object.freeze({
+            obsidian: ['曜石黑', '#0f172a'], violet: ['罗兰紫', '#8b5cf6'],
+            ocean: ['深海蓝', '#0ea5e9'], emerald: ['翡翠绿', '#10b981'],
+            amber: ['琥珀橙', '#f59e0b'], crimson: ['朱砂红', '#ac3b30']
+        });
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="icon" type="image/png" sizes="256x256" href="/static/favicon.png">
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
@@ -16,9 +25,12 @@
     <script>
         // Prevent theme and workspace flash
         (function() {
-            const savedTheme = localStorage.getItem('theme-color') || 'crimson';
-            const savedDarkMode = localStorage.getItem('dark-mode') === 'true';
-            document.documentElement.classList.add(`theme-${savedTheme}`);
+            let savedTheme = window.MathBankDefaultTheme, savedDarkMode = false;
+            try {
+                savedTheme = localStorage.getItem('theme-color') || savedTheme;
+                savedDarkMode = localStorage.getItem('dark-mode') === 'true';
+            } catch {}
+            document.documentElement.classList.add('theme-' + (Object.prototype.hasOwnProperty.call(window.MathBankThemes, savedTheme) ? savedTheme : window.MathBankDefaultTheme));
             if (savedDarkMode) {
                 document.documentElement.classList.add('dark');
             }
@@ -67,6 +79,7 @@
     <script src="/static/lib/dompurify/purify.min.js"></script>
 
     <link rel="stylesheet" href="/static/css/app.css">
+    <link rel="stylesheet" href="/static/css/knowledge-points.css">
 </head>
 <body class="h-screen overflow-hidden text-slate-800 font-sans antialiased flex">
 
@@ -139,7 +152,7 @@
     <div id="appContentShell" class="app-content-shell">
 
     <!-- Header / Navbar - Apple Glass Style -->
-    <header class="glass-panel sticky top-0 z-40 w-full h-12 flex items-center justify-between px-6">
+    <header class="glass-panel app-topbar sticky top-0 z-40 w-full h-12 flex items-center justify-between px-6">
         <div class="flex items-center space-x-3">
             <!-- 1. Absolute Top-Left Anchor: Logo & Title -->
             <div id="appLogoMark" class="h-10 w-10 rounded-xl overflow-hidden shadow-sm shrink-0 flex items-center justify-center">
@@ -176,6 +189,7 @@
                     <!-- QA_END -->
                 </div>
             </div>
+            <div class="app-location" aria-label="当前位置"><span>MathBank</span><i aria-hidden="true">/</i><strong id="appLocationName">工作台</strong></div>
 
         </div>
 
@@ -191,8 +205,8 @@
                 <!-- Dropdown Trigger -->
                 <div class="relative" id="themeDropdownContainer">
                     <button type="button" id="themeDropdownBtn" aria-labelledby="currentThemeName themeDropdownLabel" aria-controls="themeDropdownMenu" aria-expanded="false" class="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 hover:bg-white/60 active:scale-95 transition-all dark:text-slate-200 dark:hover:bg-slate-700/40" title="切换主题配色">
-                        <span id="currentThemeDot" class="w-3.5 h-3.5 rounded-full bg-[#ac3b30] border border-white"></span>
-                        <span id="currentThemeName">朱砂红</span>
+                        <span id="currentThemeDot" class="w-3.5 h-3.5 rounded-full bg-[#0ea5e9] border border-white"></span>
+                        <span id="currentThemeName">深海蓝</span>
                         <span id="themeDropdownLabel" class="sr-only">切换主题配色</span>
                         <i class="fa-solid fa-chevron-down text-[9px] text-slate-400 transition-transform duration-200" id="themeDropdownArrow"></i>
                     </button>
@@ -211,7 +225,7 @@
                         <button onclick="selectTheme('ocean')" class="glass-dropdown-item w-full px-3.5 py-2 text-xs text-left flex items-center space-x-2 rounded-xl">
                             <span class="w-2.5 h-2.5 rounded-full bg-[#0ea5e9] shrink-0"></span>
                             <span>深海蓝</span>
-                            <i class="fa-solid fa-check text-[9px] text-brand-600 dark:text-brand-500 ml-auto hidden" id="check-ocean"></i>
+                            <i class="fa-solid fa-check text-[9px] text-brand-600 dark:text-brand-500 ml-auto" id="check-ocean"></i>
                         </button>
                         <button onclick="selectTheme('emerald')" class="glass-dropdown-item w-full px-3.5 py-2 text-xs text-left flex items-center space-x-2 rounded-xl">
                             <span class="w-2.5 h-2.5 rounded-full bg-[#10b981] shrink-0"></span>
@@ -273,8 +287,13 @@
                         <div>
                             <h1 id="dashboardTitle">积累好题，轻松备课</h1>
                             <p>管理题目、编排试卷，让日常教学准备更有条理。</p>
+                            <button type="button" id="dashboardOpenBank" class="dashboard-open-bank" onclick="openBankLibrary()">进入题库管理 <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
                         </div>
                     </div>
+                    <section class="dashboard-week" aria-labelledby="dashboardWeekTitle">
+                        <div class="dashboard-week-heading"><h2 id="dashboardWeekTitle">近七日入库</h2><span id="dashboardWeekRange"></span></div>
+                        <div id="dashboardWeekBars" class="dashboard-week-bars" aria-label="每日入库题量"><span class="dashboard-week-loading">正在读取入库记录…</span></div>
+                    </section>
                 </header>
 
                 <section class="dashboard-stat-grid" aria-label="题库概览">
@@ -378,7 +397,7 @@
                         <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                             <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs"></i>
                         </span>
-                        <input type="text" id="searchInput" aria-label="搜索题库" placeholder="搜索题干、解析、来源或标签（#题号）…"
+                        <input type="text" id="searchInput" aria-label="搜索题库" placeholder="空格组合关键词，或输入 #题号" data-tooltip="多个词需全部命中，可分布在题干、解析、评析、来源或标签中。例：等比 通项"
                                class="glass-input w-full pl-8 pr-4 py-1.5 text-xs rounded-xl">
                     </div>
                     <div class="bank-management-actions"><button type="button" onclick="openNewQuestionEditor()" class="glass-btn-primary bank-create-btn flex items-center justify-center space-x-1.5 rounded-xl font-medium text-xs">
@@ -1092,6 +1111,13 @@
                         <div class="flex flex-wrap gap-1.5" id="paperBadges">
                             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">题型：未定</span>
                             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">难度：未定</span>
+                        </div>
+
+                        <div id="paperPointSummary" class="mb-kp-meta" hidden>
+                            <div id="paperPointBadges"></div>
+                            <button type="button" id="editPointsFromPreview" class="mb-kp-shortcut" disabled>
+                                <i class="fa-solid fa-pen" aria-hidden="true"></i> 编辑知识点
+                            </button>
                         </div>
 
                         <!-- Content Render Box Container -->
@@ -2542,6 +2568,7 @@
     <!-- MAIN APP JAVASCRIPT -->
     <script src="/static/js/client.js"></script>
     <script src="/static/js/api.js"></script>
+    <script src="/static/js/knowledge-points.js"></script>
     <script src="/static/js/editor.js"></script>
     <script src="/static/js/ocr.js"></script>
     <script src="/static/js/import.js"></script>

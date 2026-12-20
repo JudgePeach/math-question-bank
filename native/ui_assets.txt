@@ -1,5 +1,6 @@
 text/html; charset=utf-8	index.html
 text/css; charset=utf-8	css/app.css
+text/css; charset=utf-8	css/knowledge-points.css
 image/png	favicon.png
 image/x-icon	favicon.ico
 image/svg+xml	favicon.svg
@@ -14,6 +15,7 @@ text/javascript; charset=utf-8	lib/tailwind/tailwind.min.js
 font/woff2	lib/fonts/inter-latin.woff2
 font/woff2	lib/fonts/outfit-latin.woff2
 text/javascript; charset=utf-8	js/api.js
+text/javascript; charset=utf-8	js/knowledge-points.js
 text/javascript; charset=utf-8	js/client.js
 text/javascript; charset=utf-8	js/native-lab.js
 text/javascript; charset=utf-8	js/dashboard.js

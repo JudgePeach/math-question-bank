@@ -24,6 +24,7 @@ const RULE_FIELDS: &[&str] = &[
     "tags",
 ];
 const IMAGE_FIELDS: &[&str] = &["content", "answer_markdown", "review"];
+const MAX_WEB_KEYWORD_BYTES: usize = 32_768; // same ceiling as the native request URL
 const MAX_SEARCH_RULES: usize = 8;
 const MAX_RULE_KEYWORD: usize = 64;
 const SQLITE_MAX_INTEGER: u64 = i64::MAX as u64;
@@ -122,6 +123,82 @@ fn escaped_like(value: &str) -> String {
             .replace('%', "\\%")
             .replace('_', "\\_")
     )
+}
+
+// Python str.split()/strip() also recognize these four information separators.
+// Use this only at web boundaries; Agent and its CLI retain Rust's old trim.
+pub(crate) fn browser_whitespace(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
+}
+
+fn literal_disjunction(
+    cols: &HashSet<String>,
+    fields: &[&str],
+    keyword: &str,
+    mask_images: bool,
+    params: &mut Vec<Value>,
+) -> Vec<String> {
+    let mut ors = Vec::new();
+    let pattern = escaped_like(keyword);
+    for field in fields {
+        if !cols.contains(*field) {
+            continue;
+        }
+        let raw = format!("q.{field} LIKE ? ESCAPE '\\'");
+        params.push(Value::Text(pattern.clone()));
+        if mask_images && IMAGE_FIELDS.contains(field) {
+            ors.push(format!(
+                "CASE WHEN {raw} THEN {SEARCH_FN}(q.{field}) LIKE ? ESCAPE '\\' ELSE 0 END"
+            ));
+            params.push(Value::Text(pattern.clone()));
+        } else {
+            ors.push(raw);
+        }
+    }
+    ors
+}
+
+fn quick_web_terms(
+    cols: &HashSet<String>,
+    keyword: &str,
+    clauses: &mut Vec<String>,
+    params: &mut Vec<Value>,
+) -> rusqlite::Result<()> {
+    let fields = &RULE_FIELDS[1..];
+    let mut seen = HashSet::new();
+    let terms: Vec<_> = keyword
+        .split(browser_whitespace)
+        .filter(|term| !term.is_empty() && seen.insert(*term))
+        .collect();
+    for term in terms.iter().take(MAX_SEARCH_RULES) {
+        let alternatives = literal_disjunction(cols, fields, term, true, params);
+        clauses.push(if alternatives.is_empty() {
+            "0=1".to_owned()
+        } else {
+            format!("({})", alternatives.join(" OR "))
+        });
+    }
+    if terms.len() > MAX_SEARCH_RULES {
+        let tail = serde_json::to_string(&terms[MAX_SEARCH_RULES..])
+            .map_err(|_| invalid("invalid quick search terms"))?;
+        params.push(Value::Text(tail));
+        let mut missing = vec!["1=1".to_owned()];
+        for field in fields.iter().filter(|field| cols.contains(**field)) {
+            let col = if IMAGE_FIELDS.contains(field) {
+                format!("{SEARCH_FN}(q.{field})")
+            } else {
+                format!("q.{field}")
+            };
+            missing.push(format!(
+                "instr(lower(coalesce({col},'')), lower(tail.value)) = 0"
+            ));
+        }
+        clauses.push(format!(
+            "NOT EXISTS(SELECT 1 FROM json_each(?) AS tail WHERE {})",
+            missing.join(" AND ")
+        ));
+    }
+    Ok(())
 }
 
 fn escaped(value: &str, at: usize) -> bool {
@@ -447,14 +524,27 @@ fn build(
         || !["any", "all"].contains(&q.knowledge_point_mode.as_str())
         || !["main", "auxiliary", "all"].contains(&q.knowledge_point_role.as_str())
         || !["all", "confirmed", "suggested"].contains(&q.knowledge_point_status.as_str())
+        || (!agent
+            && q.knowledge_point_codes.iter().any(|code| {
+                code.trim_matches(browser_whitespace).is_empty()
+                    || code.chars().count() > 100
+                    || code.contains('\0')
+            }))
     {
         return Err(invalid("invalid knowledge point filter"));
     }
     let (_, cols) = schema(conn)?;
     let mut clauses = Vec::new();
     let mut params = Vec::<Value>::new();
-    if !q.query.trim().is_empty() {
-        let keyword = q.query.trim();
+    let keyword = if agent {
+        q.query.trim()
+    } else {
+        if q.query.len() > MAX_WEB_KEYWORD_BYTES {
+            return Err(invalid("quick search exceeds request ceiling"));
+        }
+        q.query.trim_matches(browser_whitespace)
+    };
+    if !keyword.is_empty() {
         let sequence = if agent { None } else { parse_sequence(keyword) };
         if let Some((number, true)) = sequence {
             if let Some(id) = sequence_target(conn, cols.contains("display_order"), number)? {
@@ -462,27 +552,20 @@ fn build(
             } else {
                 clauses.push("0=1".into());
             }
+        } else if !agent && sequence.is_none() {
+            quick_web_terms(&cols, keyword, &mut clauses, &mut params)?;
         } else {
-            let mut ors = Vec::new();
-            for field in if agent {
-                SEARCH_FIELDS
-            } else {
-                &RULE_FIELDS[1..]
-            } {
-                if cols.contains(*field) {
-                    let raw = format!("q.{field} LIKE ? ESCAPE '\\'");
-                    if !agent && IMAGE_FIELDS.contains(field) {
-                        ors.push(format!(
-                        "CASE WHEN {raw} THEN {SEARCH_FN}(q.{field}) LIKE ? ESCAPE '\\' ELSE 0 END"
-                    ));
-                        params.push(Value::Text(escaped_like(keyword)));
-                        params.push(Value::Text(escaped_like(keyword)));
-                    } else {
-                        ors.push(raw);
-                        params.push(Value::Text(escaped_like(keyword)));
-                    }
-                }
-            }
+            let mut ors = literal_disjunction(
+                &cols,
+                if agent {
+                    SEARCH_FIELDS
+                } else {
+                    &RULE_FIELDS[1..]
+                },
+                keyword,
+                !agent,
+                &mut params,
+            );
             if let Some((number, false)) = sequence {
                 if let Some(id) = sequence_target(conn, cols.contains("display_order"), number)? {
                     ors.push("q.id=?".into());
@@ -496,29 +579,15 @@ fn build(
     }
     let mut needs_search_function = false;
     for rule in &q.search_rules {
-        let fields: Vec<&str> = if rule.field == "all" {
-            ["content", "answer_markdown", "review", "source", "tags"].to_vec()
+        let fields = if rule.field == "all" {
+            &RULE_FIELDS[1..]
         } else {
-            vec![rule.field.as_str()]
+            &[rule.field.as_str()]
         };
-        let mut ors = Vec::new();
-        for field in fields {
-            if !cols.contains(field) {
-                continue;
-            }
-            let pattern = escaped_like(rule.keyword.trim());
-            let raw = format!("q.{field} LIKE ? ESCAPE '\\'");
-            params.push(Value::Text(pattern.clone()));
-            if IMAGE_FIELDS.contains(&field) {
-                needs_search_function = true;
-                ors.push(format!(
-                    "CASE WHEN {raw} THEN {SEARCH_FN}(q.{field}) LIKE ? ESCAPE '\\' ELSE 0 END"
-                ));
-                params.push(Value::Text(pattern));
-            } else {
-                ors.push(raw);
-            }
-        }
+        needs_search_function |= fields
+            .iter()
+            .any(|field| IMAGE_FIELDS.contains(field) && cols.contains(*field));
+        let ors = literal_disjunction(&cols, fields, rule.keyword.trim(), true, &mut params);
         let matched = if ors.is_empty() {
             "0".to_owned()
         } else {
@@ -531,8 +600,8 @@ fn build(
         });
     }
     if !agent
-        && !q.query.trim().is_empty()
-        && !parse_sequence(q.query.trim()).is_some_and(|(_, exact)| exact)
+        && !keyword.is_empty()
+        && !parse_sequence(keyword).is_some_and(|(_, exact)| exact)
         && IMAGE_FIELDS.iter().any(|field| cols.contains(*field))
     {
         needs_search_function = true;
@@ -646,15 +715,45 @@ fn build(
                 ""
             };
             clauses.push(format!("NOT EXISTS(SELECT 1 FROM question_knowledge_points r WHERE r.question_id=q.id{status})"));
+        } else if !agent {
+            // This matches the upstream indexed relation query: trim and
+            // deduplicate literal codes before counting DISTINCT hits in ALL.
+            let mut seen = HashSet::new();
+            let codes: Vec<_> = q
+                .knowledge_point_codes
+                .iter()
+                .map(|code| code.trim_matches(browser_whitespace))
+                .filter(|code| seen.insert(*code))
+                .collect();
+            let marks = std::iter::repeat_n("?", codes.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let mut restrictions = vec![format!("r.point_code IN ({marks})")];
+            params.extend(codes.iter().map(|code| Value::Text((*code).to_owned())));
+            for (column, scope) in [
+                ("role", &q.knowledge_point_role),
+                ("status", &q.knowledge_point_status),
+            ] {
+                if scope != "all" {
+                    restrictions.push(format!("r.{column}=?"));
+                    params.push(Value::Text(scope.clone()));
+                }
+            }
+            let group = if q.knowledge_point_mode == "all" {
+                params.push(Value::Integer(codes.len() as i64));
+                " GROUP BY r.question_id HAVING count(DISTINCT r.point_code)=?"
+            } else {
+                ""
+            };
+            clauses.push(format!(
+                "q.id IN (SELECT r.question_id FROM question_knowledge_points r WHERE {}{group})",
+                restrictions.join(" AND ")
+            ));
         } else {
             let mut restrictions = vec![];
             for code in &q.knowledge_point_codes {
                 let mut p = vec!["r.question_id=q.id".to_owned(), "r.point_code=?".into()];
-                params.push(Value::Text(if agent {
-                    crate::catalog::canonical_code(code.trim())
-                } else {
-                    code.trim().to_owned()
-                }));
+                params.push(Value::Text(crate::catalog::canonical_code(code.trim())));
                 if q.knowledge_point_role != "all" {
                     p.push("r.role=?".into());
                     params.push(Value::Text(q.knowledge_point_role.clone()));

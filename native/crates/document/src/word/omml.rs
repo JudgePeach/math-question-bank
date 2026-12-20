@@ -24,20 +24,35 @@ fn props<'a>(n: &'a Node, name: &str, keys: &[&str]) -> R<Option<&'a Node>> {
     let p = n.child(M, name);
     if let Some(p) = p {
         allowed(p, keys, &[])?;
-        if p.children.iter().any(|c| {
-            !c.children.is_empty()
-                || !c.text.trim().is_empty()
-                || c.attrs.iter().any(|(ns, k, _)| *ns != M || k != "val")
-        }) {
+        if !p.attrs.is_empty()
+            || p.children.iter().any(|c| {
+                !c.children.is_empty()
+                    || !c.text.trim().is_empty()
+                    || c.attrs.len() > 1
+                    || c.attrs
+                        .iter()
+                        .any(|(ns, k, _)| !matches!(ns, Ns::M | Ns::None) || k != "val")
+            })
+        {
             return Err("unsupported OMML property value");
         }
     }
     Ok(p)
 }
 fn prop<'a>(p: Option<&'a Node>, k: &str, d: &'a str) -> &'a str {
-    p.and_then(|p| p.child(M, k))
-        .and_then(|n| n.attr(M, "val"))
-        .unwrap_or(d)
+    prop_or(p, k, d, d)
+}
+fn prop_or<'a>(
+    p: Option<&'a Node>,
+    k: &str,
+    missing_element: &'a str,
+    missing_value: &'a str,
+) -> &'a str {
+    p.and_then(|p| p.child(M, k)).map_or(missing_element, |n| {
+        n.attr(M, "val")
+            .or_else(|| n.attr(Ns::None, "val"))
+            .unwrap_or(missing_value)
+    })
 }
 fn joined(n: &Node) -> R<String> {
     if !n.text.trim().is_empty() {
@@ -57,6 +72,38 @@ fn slot(n: &Node, k: &str) -> R<String> {
         Err("empty OMML slot")
     } else {
         Ok(s)
+    }
+}
+fn visible_optional_slot(n: &Node, k: &str, p: Option<&Node>, hide: &str) -> R<String> {
+    let value = if let Some(node) = n.child(M, k) {
+        if !node.attrs.is_empty() {
+            return Err("unsupported OMML optional slot attributes");
+        }
+        if node.text.trim().is_empty()
+            && node.children.iter().all(|c| {
+                c.is(M, "r")
+                    && c.attrs.is_empty()
+                    && c.text.trim().is_empty()
+                    && c.children.iter().all(|t| {
+                        t.is(M, "t")
+                            && t.attrs.is_empty()
+                            && t.children.is_empty()
+                            && t.text.trim().is_empty()
+                    })
+            })
+        {
+            String::new()
+        } else {
+            joined(node)?.trim().to_owned()
+        }
+    } else {
+        String::new()
+    };
+    match prop_or(p, hide, "0", "1") {
+        "0" | "false" | "off" => Ok(value),
+        "1" | "true" | "on" if value.is_empty() => Ok(value),
+        "1" | "true" | "on" => Err("hidden OMML slot contains source material"),
+        _ => Err("unverified OMML hide property"),
     }
 }
 fn mathtext(t: &str) -> R<String> {
@@ -183,16 +230,12 @@ pub(super) fn render(n: &Node) -> R<String> {
         "rad" => {
             allowed(n, &["radPr", "deg", "e"], &[])?;
             let p = props(n, "radPr", &["degHide"])?;
-            let d = n
-                .child(M, "deg")
-                .map(joined)
-                .transpose()?
-                .unwrap_or_default();
+            let d = visible_optional_slot(n, "deg", p, "degHide")?;
             let base = slot(n, "e")?;
-            match (prop(p, "degHide", "0"), d.trim()) {
-                ("0" | "false", "") | ("1" | "true", "") => format!(r"\sqrt{{{base}}}"),
-                ("0" | "false", v) => format!(r"\sqrt[{v}]{{{base}}}"),
-                _ => return Err("unverified radical degree"),
+            if d.is_empty() {
+                format!(r"\sqrt{{{base}}}")
+            } else {
+                format!(r"\sqrt[{d}]{{{base}}}")
             }
         }
         "acc" | "bar" => {
@@ -204,9 +247,10 @@ pub(super) fn render(n: &Node) -> R<String> {
             allowed(n, &[pk, "e"], &[])?;
             let p = props(n, pk, &[k])?;
             let cmd = if n.tag == "acc" {
-                symbols::accent(prop(p, k, "̂")).ok_or("unverified accent")?
+                symbols::accent(prop_or(p, k, "̂", "")).ok_or("unverified accent")?
             } else {
-                match prop(p, k, "top") {
+                // Word puts an unmarked bar below its base; the overbar specifies top.
+                match prop(p, k, "bot") {
                     "top" => "overline",
                     "bot" => "underline",
                     _ => return Err("unverified bar position"),
@@ -214,16 +258,43 @@ pub(super) fn render(n: &Node) -> R<String> {
             };
             format!(r"\{cmd}{{{}}}", slot(n, "e")?)
         }
+        "groupChr" => {
+            allowed(n, &["groupChrPr", "e"], &[])?;
+            let p = props(n, "groupChrPr", &["chr", "pos", "vertJc"])?;
+            if !matches!(prop(p, "vertJc", "bot"), "top" | "bot") {
+                return Err("unverified group character baseline");
+            }
+            let base = slot(n, "e")?;
+            match (prop_or(p, "chr", "⏟", ""), prop(p, "pos", "bot")) {
+                ("", "top" | "bot") => base,
+                ("⏟" | "︸", "bot") => format!(r"\underbrace{{{base}}}"),
+                ("⏞" | "︷", "top") => format!(r"\overbrace{{{base}}}"),
+                _ => return Err("unverified group character or position"),
+            }
+        }
         "d" => {
             allowed(n, &["dPr", "e"], &["e"])?;
             let p = props(n, "dPr", &["begChr", "endChr", "sepChr"])?;
-            let l = symbols::delimiter(prop(p, "begChr", "(")).ok_or("unverified fence")?;
-            let r = symbols::delimiter(prop(p, "endChr", ")")).ok_or("unverified fence")?;
-            let sep = match prop(p, "sepChr", "|") {
-                "|" => r"\middle|",
-                "," => ",",
-                ";" => ";",
-                _ => return Err("unverified separator"),
+            let l = symbols::delimiter(prop_or(p, "begChr", "(", "")).ok_or("unverified fence")?;
+            let r = symbols::delimiter(prop_or(p, "endChr", ")", "")).ok_or("unverified fence")?;
+            let args = repeated(n, "e")?;
+            let sep = if args.len() <= 1 {
+                ""
+            } else {
+                let mark = prop_or(p, "sepChr", "|", "");
+                match mark {
+                    "|" => r"\middle|",
+                    "‖" | "∥" => r"\middle\Vert ",
+                    "" | "," | ";" | ":" | "+" | "-" | "=" | "/" => mark,
+                    _ => {
+                        let mut chars = mark.chars();
+                        let char = chars
+                            .next()
+                            .filter(|_| chars.next().is_none())
+                            .ok_or("unverified separator")?;
+                        symbols::omml(char).ok_or("unverified separator")?
+                    }
+                }
             };
             let spacer = |s: &str| {
                 if s.ends_with(|c: char| c.is_ascii_alphabetic()) {
@@ -235,7 +306,7 @@ pub(super) fn render(n: &Node) -> R<String> {
             format!(
                 r"\left{l}{}{}\right{r}{}",
                 spacer(l),
-                repeated(n, "e")?.join(sep),
+                args.join(sep),
                 spacer(r)
             )
         }
@@ -278,25 +349,35 @@ pub(super) fn render(n: &Node) -> R<String> {
         }
         "nary" => {
             allowed(n, &["naryPr", "e", "sub", "sup"], &[])?;
-            let p = props(n, "naryPr", &["chr"])?;
-            let mut v = match prop(p, "chr", "∫") {
-                "∫" => r"\int",
-                "∑" => r"\sum",
-                "∏" => r"\prod",
+            let p = props(n, "naryPr", &["chr", "subHide", "supHide"])?;
+            let sub = visible_optional_slot(n, "sub", p, "subHide")?;
+            let sup = visible_optional_slot(n, "sup", p, "supHide")?;
+            let base = slot(n, "e")?;
+            let mut v = match prop_or(p, "chr", "∫", "") {
+                "" if sub.is_empty() && sup.is_empty() && base.len() <= 65536 => return Ok(base),
+                "" => return Err("n-ary limits have no verified operator"),
+                "∫" | "integral" => r"\int",
+                "∑" | "sum" => r"\sum",
+                "∏" | "prod" => r"\prod",
                 "⋃" => r"\bigcup",
                 "⋂" => r"\bigcap",
+                "∬" => r"\iint",
+                "∭" => r"\iiint",
+                "∮" => r"\oint",
+                "∐" => r"\coprod",
+                "⋀" => r"\bigwedge",
+                "⋁" => r"\bigvee",
+                "⨁" => r"\bigoplus",
+                "⨂" => r"\bigotimes",
                 _ => return Err("unverified n-ary operator"),
             }
             .to_owned();
-            for (k, op) in [("sub", "_"), ("sup", "^")] {
-                if let Some(c) = n.child(M, k) {
-                    let t = joined(c)?;
-                    if !t.trim().is_empty() {
-                        v.push_str(&format!("{op}{{{}}}", t.trim()))
-                    }
+            for (value, op) in [(sub, "_"), (sup, "^")] {
+                if !value.is_empty() {
+                    v.push_str(&format!("{op}{{{value}}}"))
                 }
             }
-            format!("{v} {}", slot(n, "e")?)
+            format!("{v} {base}")
         }
         _ => return Err("unsupported OMML construct"),
     };

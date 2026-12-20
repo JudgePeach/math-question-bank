@@ -45,6 +45,42 @@ fn never_certify_unknown_or_malformed_math() {
     }
 }
 #[test]
+fn word_defaults_and_explicit_empty_glyphs_do_not_create_or_move_marks() {
+    let run = "<m:r><m:t>x</m:t></m:r>";
+    let base = format!("<m:e>{run}</m:e>");
+    for (expr, expected) in [
+        (format!("<m:bar>{base}</m:bar>"), r"$\underline{x}$"),
+        (
+            format!("<m:groupChr>{base}</m:groupChr>"),
+            r"$\underbrace{x}$",
+        ),
+        (
+            format!("<m:groupChr><m:groupChrPr><m:chr/></m:groupChrPr>{base}</m:groupChr>"),
+            "$x$",
+        ),
+        (
+            format!("<m:d><m:dPr><m:begChr/><m:sepChr/></m:dPr>{base}{base}</m:d>"),
+            r"$\left.xx\right)$",
+        ),
+    ] {
+        let xml = doc(&format!("<d:p><m:oMath>{expr}</m:oMath></d:p>"));
+        let r = extract_docx(&pack(&[("word/document.xml", xml.as_bytes())])).unwrap();
+        assert_eq!(r.status, "ok", "{expr}");
+        assert_eq!(r.markdown, expected);
+    }
+    for expr in [
+        format!("<m:rad><m:radPr><m:degHide/></m:radPr><m:deg>{run}</m:deg>{base}</m:rad>"),
+        format!(r#"<m:bar><m:barPr><m:pos m:val="bot" val="top"/></m:barPr>{base}</m:bar>"#),
+    ] {
+        let xml = doc(&format!("<d:p><m:oMath>{expr}</m:oMath></d:p>"));
+        let r = extract_docx(&pack(&[("word/document.xml", xml.as_bytes())])).unwrap();
+        assert_eq!(r.status, "review_required", "{expr}");
+        assert!(!r.markdown.contains('$'));
+        let [a, b] = r.reviews[0].xml_range;
+        assert_eq!(&r.document_xml[a..b], format!("<m:oMath>{expr}</m:oMath>"));
+    }
+}
+#[test]
 fn reject_malformed_package_or_xml_and_do_not_fetch_links() {
     let body = doc("<d:p/>");
     let bad = [

@@ -211,6 +211,10 @@ def one_save(page):
         if(!select.value)select.value=[...select.options].find(option=>option.value).value;
         select.dispatchEvent(new Event('change',{bubbles:true}));
       }
+      const picker=card.querySelector('.mb-kp-card-heading > button');
+      if(!picker||picker.disabled)return false;
+      picker.click();
+      if(!card.querySelector('.mb-kp-picker[aria-label]:not([hidden])'))return false;
       window.fixtureLoseSave=true;
       card.querySelector('.card-save-btn').click();return true;
     })()""")
@@ -369,6 +373,11 @@ def phase_two(page, witness, docs):
     assert saved["id"]!=original["id"] and saved["content"].startswith(EDIT), saved
     assert asset(page,image_in(saved))==queue_digest
     assert stat(page)==2
+    wait(lambda: evaluate(page, """(() => {
+      const card=document.getElementById('parsed-card-0');
+      return card.querySelector('.mb-kp-card-heading > button')?.disabled &&
+        !card.querySelector('.mb-kp-picker:not([hidden])');
+    })()"""))
     after=js_json(page,receipts[FIRST])
     assert after["body"]["saved_cards"]["0"]==saved["id"],after
     assert len([r for r in logs(page) if r["path"]=="/api/questions" and r["method"]=="POST"])==1
@@ -421,7 +430,11 @@ def run(binary, mupdf_dll, baseline):
             assert actual["http"]==200 and actual["body"]["content"]==saved["content"],actual
             assert js_json(page,receipts[FIRST])["body"]["saved_cards"]["0"]==saved["id"]
             review(page,FIRST,"合成题干",EDIT)
-            wait(lambda: evaluate(page, "document.querySelector('#parsed-card-0 .card-save-btn')?.disabled"))
+            wait(lambda: evaluate(page, """(() => {
+              const card=document.getElementById('parsed-card-0');
+              return card?.querySelector('.card-save-btn')?.disabled &&
+                card.querySelector('.mb-kp-card-heading > button')?.disabled;
+            })()"""))
             assert not any(r["method"]=="POST" for r in logs(page)), "restart dispatched a write"
         assert counts(library)==2
         print(f"PASS ({'MuPDF SDK' if mupdf_dll else 'default portable'}): three real launches, SQL count 1→1→2→2; no model or automatic/repeated database write.")

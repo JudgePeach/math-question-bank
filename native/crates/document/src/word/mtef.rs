@@ -2,6 +2,9 @@
 use super::symbols;
 use std::io::{Cursor, Read};
 type R<T> = Result<T, &'static str>;
+// A plain, undecorated CHAR has a code point in addition to its rendering.
+// Template marks must match that evidence, not merely a similar-looking string.
+type Record = (u8, String, Option<u16>);
 const LIMIT: usize = 1024 * 1024;
 pub(super) fn equation(data: &[u8]) -> R<String> {
     if data.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) {
@@ -45,7 +48,7 @@ fn native(mut b: &[u8]) -> R<String> {
     if r.byte()? > 1 {
         return Err("unverified equation options");
     }
-    let nodes = r.list(0)?;
+    let nodes = r.list(0, false)?;
     if nodes.iter().any(|v| v.0 != 1) {
         return Err("unverified MTEF root structure");
     }
@@ -71,6 +74,108 @@ fn join<'a>(it: impl Iterator<Item = &'a str>) -> String {
         });
     }
     out
+}
+
+fn fence_mark(code: u16) -> Option<&'static str> {
+    symbols::delimiter(char::from_u32(code.into())?.encode_utf8(&mut [0; 4]))
+}
+fn plain_line(record: &Record) -> Option<&str> {
+    (record.0 == 1).then_some(record.1.as_str())
+}
+fn fence(sel: u8, var: u8, slots: &[Record]) -> R<String> {
+    let (body, marks) = slots.split_first().ok_or("missing MathType fence body")?;
+    let value = plain_line(body)
+        .filter(|v| !v.is_empty())
+        .ok_or("missing MathType fence body")?;
+    let defaults = [
+        (r"\langle", r"\rangle"),
+        ("(", ")"),
+        (r"\{", r"\}"),
+        ("[", "]"),
+        ("|", "|"),
+        (r"\Vert", r"\Vert"),
+        (r"\lfloor", r"\rfloor"),
+        (r"\lceil", r"\rceil"),
+    ][sel as usize];
+    let glyph = |record: &Record| {
+        record
+            .2
+            .and_then(fence_mark)
+            .ok_or("unverified MathType fence glyph")
+    };
+    let (left, right) = match (var, marks) {
+        (1, []) => (defaults.0, "."),
+        (1, [l]) => (glyph(l)?, "."),
+        (2, []) => (".", defaults.1),
+        (2, [r]) => (".", glyph(r)?),
+        (2, [l, r]) if plain_line(l) == Some("") => (".", glyph(r)?),
+        (3, []) => defaults,
+        (3, [l]) => (glyph(l)?, defaults.1),
+        (3, [l, r]) => (glyph(l)?, glyph(r)?),
+        _ => return Err("unverified MathType fence variation or slots"),
+    };
+    let gap = if left.starts_with('\\')
+        && left.ends_with(|c: char| c.is_ascii_alphabetic())
+        && value.starts_with(|c: char| c.is_ascii_alphabetic())
+    {
+        " "
+    } else {
+        ""
+    };
+    Ok(format!(r"\left{left}{gap}{value}\right{right}"))
+}
+fn expanding_arrow(var: u8, slots: &[Record]) -> R<String> {
+    let (code, command, below) = match var {
+        0x14 => (0x2190, "xleftarrow", false),
+        0x18 => (0x2190, "xleftarrow", true),
+        0x24 => (0x2192, "xrightarrow", false),
+        0x28 => (0x2192, "xrightarrow", true),
+        _ => return Err("unverified MathType expanding arrow variation"),
+    };
+    let [label, mark] = slots else {
+        return Err("unverified MathType expanding arrow slots");
+    };
+    if mark.2 != Some(code) {
+        return Err("MathType expanding arrow conflicts with source glyph");
+    }
+    let label = plain_line(label)
+        .filter(|x| !x.is_empty())
+        .ok_or("missing MathType arrow annotation")?;
+    Ok(if below {
+        format!(r"\{command}[{{{label}}}]{{}}")
+    } else {
+        format!(r"\{command}{{{label}}}")
+    })
+}
+fn brace(var: u8, slots: &[Record]) -> R<String> {
+    let (command, index) = match var {
+        0 => ("underbrace", '_'),
+        1 => ("overbrace", '^'),
+        _ => return Err("unverified MathType brace variation"),
+    };
+    let (base, tail) = slots.split_first().ok_or("missing MathType brace body")?;
+    let body = plain_line(base)
+        .filter(|x| !x.is_empty())
+        .ok_or("missing MathType brace body")?;
+    let label = match tail {
+        [] => "",
+        [label] => plain_line(label).ok_or("unverified MathType brace annotation")?,
+        [label, mark] => {
+            if !matches!(
+                (var, mark.2),
+                (0, Some(0x23df | 0xfe38)) | (1, Some(0x23de | 0xfe37))
+            ) {
+                return Err("MathType brace conflicts with source glyph");
+            }
+            plain_line(label).ok_or("unverified MathType brace annotation")?
+        }
+        _ => return Err("unverified MathType brace slots"),
+    };
+    let mut output = format!(r"\{command}{{{body}}}");
+    if !label.is_empty() {
+        output.push_str(&format!("{index}{{{label}}}"));
+    }
+    Ok(output)
 }
 struct Reader<'a> {
     b: &'a [u8],
@@ -128,7 +233,7 @@ impl Reader<'_> {
         }
         Ok(op)
     }
-    fn list(&mut self, depth: usize) -> R<Vec<(u8, String)>> {
+    fn list(&mut self, depth: usize, template_marks: bool) -> R<Vec<Record>> {
         if depth >= 48 {
             return Err("MTEF depth limit");
         }
@@ -143,6 +248,7 @@ impl Reader<'_> {
             if self.records > 40000 {
                 return Err("MTEF record limit");
             }
+            let mut raw_glyph = None;
             let v = match t {
                 1 => {
                     let op = self.options(7)?;
@@ -155,7 +261,7 @@ impl Reader<'_> {
                     if op & 1 != 0 {
                         String::new()
                     } else {
-                        let nodes = self.list(depth + 1)?;
+                        let nodes = self.list(depth + 1, false)?;
                         if nodes.iter().any(|v| v.0 == 6) {
                             return Err("orphan MTEF embellishment");
                         }
@@ -166,6 +272,9 @@ impl Reader<'_> {
                     let op = self.options(0x15)?;
                     let face = self.num()?;
                     let code = self.word()?;
+                    if op == 0 && template_marks {
+                        raw_glyph = Some(code);
+                    }
                     if op & 4 != 0 {
                         self.byte()?;
                     }
@@ -179,6 +288,12 @@ impl Reader<'_> {
                         v.to_owned()
                     } else if code == 0xe98f {
                         r"\centerdot".into()
+                    } else if raw_glyph.is_some()
+                        && (fence_mark(code).is_some()
+                            || matches!(code, 0x23de | 0x23df | 0xfe37 | 0xfe38))
+                    {
+                        // Only the structural template handlers can consume these marks.
+                        String::new()
                     } else {
                         let c = char::from_u32(code.into()).ok_or("invalid MTCode")?;
                         if c.is_ascii_alphanumeric() || " .,;:=+-!()[]'<>|".contains(c) {
@@ -188,7 +303,7 @@ impl Reader<'_> {
                         }
                     };
                     if op & 1 != 0 {
-                        for (tag, emb) in self.list(depth + 1)? {
+                        for (tag, emb, _) in self.list(depth + 1, false)? {
                             if tag != 6 {
                                 return Err("unverified embellishment sequence");
                             }
@@ -202,8 +317,9 @@ impl Reader<'_> {
                     let sel = self.byte()?;
                     let var = self.byte()?;
                     self.options(0)?;
-                    let slots = self.list(depth + 1)?;
-                    if slots.iter().any(|(t, _)| *t != 1) {
+                    let mark_slots = matches!(sel, 0..=7 | 14 | 24);
+                    let slots = self.list(depth + 1, mark_slots)?;
+                    if !mark_slots && slots.iter().any(|(t, _, _)| *t != 1) {
                         return Err("non-line MathType template slot");
                     }
                     let p = slots.iter().map(|s| s.1.as_str()).collect::<Vec<_>>();
@@ -229,18 +345,20 @@ impl Reader<'_> {
                             };
                             format!(r"\{cmd}{{{a}}}")
                         }
-                        (0..=7, 3, [a]) if !a.is_empty() => {
-                            let (l, r) = [
-                                (r"\langle ", r"\rangle"),
-                                ("(", ")"),
-                                (r"\{", r"\}"),
-                                ("[", "]"),
-                                ("|", "|"),
-                                (r"\Vert ", r"\Vert"),
-                                (r"\lfloor ", r"\rfloor"),
-                                (r"\lceil ", r"\rceil"),
-                            ][sel as usize];
-                            format!(r"\left{l}{a}\right{r}")
+                        (0..=7, _, _) => fence(sel, var, &slots)?,
+                        (14, _, _) => expanding_arrow(var, &slots)?,
+                        (24, _, _) => brace(var, &slots)?,
+                        (31, 1..=3 | 5..=7, [a]) if !a.is_empty() => {
+                            let command = match var {
+                                1 => "overleftarrow",
+                                2 => "vec",
+                                3 => "overleftrightarrow",
+                                5 => "underleftarrow",
+                                6 => "underrightarrow",
+                                7 => "underleftrightarrow",
+                                _ => unreachable!(),
+                            };
+                            format!(r"\{command}{{{a}}}")
                         }
                         (27, 0, [a, ""]) if !a.is_empty() => format!("_{{{a}}}"),
                         (28, 0, ["", b]) if !b.is_empty() => format!("^{{{b}}}"),
@@ -260,7 +378,7 @@ impl Reader<'_> {
                     if op & 2 != 0 {
                         self.ruler()?;
                     }
-                    let lines = self.list(depth + 1)?;
+                    let lines = self.list(depth + 1, false)?;
                     if lines.is_empty() || lines.iter().any(|x| x.0 != 1) {
                         return Err("invalid pile rows");
                     }
@@ -288,7 +406,7 @@ impl Reader<'_> {
                             return Err("unverified matrix partitions");
                         }
                     }
-                    let cells = self.list(depth + 1)?;
+                    let cells = self.list(depth + 1, false)?;
                     if cells.len() != rows * cols || cells.iter().any(|x| x.0 != 1) {
                         return Err("invalid matrix slots");
                     }
@@ -384,7 +502,7 @@ impl Reader<'_> {
             if size > 65536 {
                 return Err("MathType output limit");
             }
-            nodes.push((t, v));
+            nodes.push((t, v, raw_glyph));
         }
     }
 }

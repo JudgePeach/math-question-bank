@@ -51,6 +51,26 @@
         }, 0);
     }
 
+    function renderWeek(dailyAdds) {
+        const today = Date.now() + STATS_UTC_OFFSET_MS;
+        const days = Array.from({length:7}, (_, index) => {
+            const date = new Date(today - (6-index) * 86400000);
+            const key = date.toISOString().slice(0,10);
+            return {key, day:date.getUTCDate(), count:Math.max(0, Number(dailyAdds?.[key]) || 0)};
+        });
+        const peak = Math.max(1, ...days.map(day => day.count));
+        const host = document.getElementById('dashboardWeekBars');
+        if (!host) return;
+        const shortDate = day => Number(day.key.slice(5,7)) + '/' + day.day;
+        setText('dashboardWeekRange', shortDate(days[0]) + ' – ' + shortDate(days[6]));
+        host.innerHTML = days.map((day,index) => `
+            <div class="dashboard-week-day" aria-label="${day.key} 入库 ${day.count} 题">
+                <span aria-hidden="true">${formatCount(day.count)}</span>
+                <div class="dashboard-week-track" aria-hidden="true"><i style="height:${day.count/peak*100}%"></i></div>
+                <small aria-hidden="true">${index === 6 ? '今天' : day.day + '日'}</small>
+            </div>`).join('');
+    }
+
     function renderTaskList(papers) {
         const container = document.getElementById('dashboardTaskList');
         if (!container) return;
@@ -168,6 +188,7 @@
 
             const papers = Array.isArray(paperPayload.data) ? paperPayload.data : [];
             const monthlyAdds = monthAdditionCount(stats.daily_adds);
+            renderWeek(stats.daily_adds);
             setText('dashboardQuestionTotal', formatCount(stats.total_count));
             setText('dashboardQuestionTotalMeta', `当前本地题库 · ${formatCount(stats.normal_count)} 道常规题`);
             setText('dashboardReviewCount', formatCount(stats.easy_error_count));
@@ -179,6 +200,8 @@
             renderTaskList(papers);
             renderActivity(papers, stats);
         } catch (error) {
+            setText('dashboardWeekRange', '');
+            setText('dashboardWeekBars', '入库记录暂时无法读取');
             console.error('加载工作台数据失败:', error);
             renderDashboardError(error && error.message);
         } finally {

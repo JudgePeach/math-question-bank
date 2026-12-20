@@ -6,12 +6,12 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EDITOR = (ROOT / "static/js/editor.js").read_text(encoding="utf-8")
+PICKER = (ROOT / "static/js/knowledge-points.js").read_text(encoding="utf-8")
 
 
 def section(start, end):
-    offset = EDITOR.index(start)
-    return EDITOR[offset:EDITOR.index(end, offset)]
+    offset = PICKER.index(start)
+    return PICKER[offset:PICKER.index(end, offset)]
 
 
 def run_js(checks, functions):
@@ -155,6 +155,19 @@ def test_search_keeps_name_original_alias_and_exact_full_code_contract():
       assert.equal(knowledgePointMatchesQuery(catalogPoint,'#210505'),false);
       assert.equal(knowledgePointMatchesQuery(catalogPoint,'#zxxk:catalog:2105'),false);
       assert.equal(knowledgePointMatchesQuery(catalogPoint,'210505'),false);
+    """, MATCH)
+
+
+def test_search_combines_name_and_alias_terms_without_matching_partial_codes():
+    run_js(r"""
+      const a = {code:'1796',name:'等比数列的通项公式',aliases:['一般项公式']};
+      const b = {code:'1797',name:'等比数列通项公式中的基本量计算'};
+      const c = {code:'1803',name:'等比数列的前n项和公式'};
+      assert.equal(knowledgePointMatchesQuery(a,'一般项　等比'),true);
+      assert.equal(knowledgePointMatchesQuery(a,'#1796 通项'),false);
+      assert.equal(knowledgePointMatchesQuery(a,'1796 通项'),false);
+      assert.deepEqual(pointSearchResults([a,b,c],'通项  等比',false,p=>p===b),[b,a]);
+      assert.deepEqual(pointSearchResults([a,b,c],'等比数列的通项公式',false,()=>false),[a]);
     """, MATCH)
 
 

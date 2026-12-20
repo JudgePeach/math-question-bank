@@ -2,7 +2,9 @@
 
 [中文](README.md) | [English](README_EN.md)
 
-> **Windows desktop trial (source branch only):** Install the existing Python dependencies, Rust toolchain, Visual Studio C++ Build Tools and WebView2. From the repository root, run `cargo build --locked --manifest-path native/Cargo.toml -p mathbank-desktop`, then `python -B -m native.validation.desktop`. Each run creates a blank trial library by default. Note its `p4-…` name in the terminal and use `python -B -m native.validation.desktop --reuse <lab-name>` to reopen it. The local Git checkout must include the original baseline commit.
+> **Native Windows x64 trial on this branch:** The desktop EXE uses Rust and the system WebView2 runtime. It does not start a Python service. Double-clicking it in a fresh folder creates a separate, empty trial library; use `--library <absolute path>` to reopen a registered trial library. It does not take over or migrate the existing production library. See [native packaging and verification](native/packaging/README.md), [current feature limits](native/validation/p10_status.md), and [platform acceptance gates](native/validation/p11_platform_gate.md). P11 has only been rehearsed with synthetic data.
+>
+> **Historical P4/P5 desktop trials:** These notes describe earlier builds, not startup instructions for the current native Windows EXE. P4 used `python -B -m native.validation.desktop` to prepare isolated trial libraries against the frozen Python reference.
 >
 > The trial supports entry, search, editing, paper assembly, Markdown import and LaTeX export. It writes through an isolated Python process over pipes, with a 64 MiB limit per request or response and no listening HTTP port. Trial data stays in `.system_generated/native-validation/` and is never automatically merged into the regular library. Continue to use 3.1.1 below for daily work. Mac hardware validation is pending. There is no native release yet.
 >
@@ -24,7 +26,7 @@
 
 It provides second-level real-time previews of LaTeX formulas and geometric figures, deeply integrated with one-click exam paper creation, A4 simulation canvas layout, Gaokao-level PDF / Word exam export, AI problem solving, and one-click formula OCR recognition. No frontend build step is required: the Windows 10/11 x64 portable package bundles Python and its matching app-local VC++ Runtime so it runs right after extraction; the macOS package automatically detects Python 3.10+ on your Mac and prepares an isolated `venv`.
 
-The screenshots show a demo library running the current GitHub source. A fresh workspace defaults to vermilion and remembers the selected accent color. The V3.1.1 portable archives use the interface from that release.
+The vermilion screenshots illustrate the older interface, not the current native workbench. A new profile on this branch defaults to Deep Sea Blue and keeps any valid saved color preference. The official V3.1.1 portable archives retain the interface from that release.
 
 ![MathBank Home Dashboard (Vermilion Theme)](docs/images/screenshot1.png)
 

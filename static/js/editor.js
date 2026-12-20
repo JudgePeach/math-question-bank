@@ -136,6 +136,30 @@ function setupBankSearchControls() {
     }
 }
 
+function matchesDraftSearch(item, terms, rules) {
+    const fields = ['content', 'answer_markdown', 'review', 'source', 'tags'];
+    const values = new Map();
+    const contains = (key, needle) => {
+        if (!values.has(key)) {
+            const raw = String(item[key] || '');
+            const visible = ['content', 'answer_markdown', 'review'].includes(key)
+                ? window.MathBankImageAssets.spans(raw).reverse().reduce((text, {start, end}) =>
+                    text.slice(0, start) + ' '.repeat(end - start) + text.slice(end), raw)
+                : raw;
+            values.set(key, visible.toLowerCase());
+        }
+        return values.get(key).includes(needle);
+    };
+    // The draft quick search also accepts chapter names. Advanced clauses
+    // stay literal, including any spaces inside the supplied phrase.
+    return terms.every(term => fields.some(key => contains(key, term)) || contains('category_chapter', term))
+        && rules.every(({field, operator, keyword}) => {
+            const needle = keyword.toLowerCase();
+            const match = field === 'all' ? fields.some(key => contains(key, needle)) : contains(field, needle);
+            return operator === 'include' ? match : !match;
+        });
+}
+
 function switchSidebarTab(tab) {
     activeSidebarTab = tab;
 
@@ -545,558 +569,6 @@ async function normalizeEditorFractions(target, button) {
     }
 }
 window.normalizeEditorFractions = normalizeEditorFractions;
-
-// Shared point directory and picker. Names, paths and evidence are text nodes;
-// selecting a point never changes the question's curriculum location or tags.
-const knowledgePointCatalogCache = new Map();
-const knowledgePointViews = new Map();
-const knowledgePointNames = new Map();
-function knowledgePointVersion() { return window.activeCurriculumVersion || window.editorCurriculumVersion || 'A'; }
-function knowledgePointName(code) { return knowledgePointNames.get(code) || code; }
-function knowledgePointNode(tag, text = '', className = '') {
-    const node = document.createElement(tag); node.textContent = text;
-    if (className) node.className = className;
-    return node;
-}
-function knowledgePointButton(text, action) {
-    const node = knowledgePointNode('button', text, 'glass-btn mb-kp-button'); node.type = 'button';
-    node.addEventListener('click', event => { event.stopPropagation(); action(event); }); return node;
-}
-function currentKnowledgePointLocation(kind) {
-    if (kind === 'paper') {
-        const f = window.PaperStore?.filters || {};
-        return {compulsory: f.compulsory || '', chapter: f.chapter || '', knowledge: f.knowledge || ''};
-    }
-    const prefix = kind === 'edit' ? 'edit' : 'filter';
-    return {compulsory: document.getElementById(prefix + 'Compulsory')?.value || '',
-        chapter: document.getElementById(prefix + 'Chapter')?.value || '',
-        knowledge: document.getElementById(prefix + 'Knowledge')?.value || ''};
-}
-async function loadKnowledgePointCatalog(force = false) {
-    const version = knowledgePointVersion();
-    let entry = knowledgePointCatalogCache.get(version);
-    if (!force && entry?.ready) {
-        entry.items.forEach(item => knowledgePointNames.set(item.code, item.name));
-        return entry.items;
-    }
-    if (!force && entry?.promise) return entry.promise;
-    entry = {items: entry?.items || [], hierarchy: entry?.hierarchy || [], ready: false, error: '', promise: null};
-    knowledgePointCatalogCache.set(version, entry);
-    entry.promise = (async () => {
-        try {
-            const items = [], codes = new Set();
-            let total = null, hierarchy = [];
-            while (total === null || items.length < total) {
-                const offset = items.length;
-                const params = new URLSearchParams({version_code: version, limit: '1000', offset: String(offset)});
-                const response = await fetch('/api/knowledge-points?' + params.toString());
-                if (!response.ok) throw new Error('知识点目录加载失败');
-                const data = await response.json();
-                if (!data || !Array.isArray(data.items) || data.items.length > 1000
-                    || !Number.isSafeInteger(data.total) || data.total < 0
-                    || (data.version_code !== undefined && data.version_code !== version)
-                    || (data.offset !== undefined && data.offset !== offset)) throw new Error('知识点目录响应无效');
-                if (total !== null && data.total !== total) throw new Error('知识点目录已变化，请重新加载');
-                total = data.total;
-                if (offset === 0 && data.hierarchy !== undefined) {
-                    if (!Array.isArray(data.hierarchy)) throw new Error('知识点目录层级无效');
-                    const locations = new Set();
-                    for (const row of data.hierarchy) {
-                        if (!row || !['compulsory','chapter','knowledge'].every(field => typeof row[field] === 'string' && row[field].trim())
-                            || !Array.isArray(row.ancestors) || row.ancestors.some(value => typeof value !== 'string' || !value.trim())
-                            || new Set(row.ancestors).size !== row.ancestors.length || row.ancestors.includes(row.knowledge)) {
-                            throw new Error('知识点目录层级无效');
-                        }
-                        const key = JSON.stringify([row.compulsory,row.chapter,row.knowledge]);
-                        if (locations.has(key)) throw new Error('知识点目录层级重复');
-                        locations.add(key);
-                    }
-                    hierarchy = data.hierarchy;
-                }
-                if (!data.items.length && items.length < total) throw new Error('知识点目录不完整，请重新加载');
-                for (const item of data.items) {
-                    if (!item || typeof item.code !== 'string' || !item.code.trim()
-                        || typeof item.name !== 'string' || !item.name.trim() || codes.has(item.code)) {
-                        throw new Error('知识点目录编码重复或项目无效');
-                    }
-                    codes.add(item.code); items.push(item);
-                }
-                if (items.length > total) throw new Error('知识点目录数量不一致');
-            }
-            // Publish one complete catalogue. A failed later page must never
-            // replace the last complete cache with a partial tree.
-            entry.items = items;
-            entry.hierarchy = hierarchy;
-            if (knowledgePointCatalogCache.get(version) === entry && version === knowledgePointVersion()) {
-                items.forEach(item => knowledgePointNames.set(item.code, item.name));
-            }
-            entry.ready = true;
-            return entry.items;
-        } catch (error) { entry.error = error.message; throw error; }
-        finally {
-            entry.promise = null;
-            if (knowledgePointCatalogCache.get(version) === entry && version === knowledgePointVersion()) renderKnowledgePointViews();
-        }
-    })();
-    renderKnowledgePointViews();
-    return entry.promise;
-}
-function reloadBankKnowledgePointFilters() {
-    currentBankPage = currentDraftPage = 1;
-    updateBankFilterSummary();
-    if (activeSidebarTab === 'bank') loadQuestions(); else loadDrafts();
-}
-function updateKnowledgePointFilter(kind, patch) {
-    KnowledgePointState.setFilter(kind, patch);
-    renderKnowledgePointPicker(kind);
-    if (kind === 'paper' && typeof window.onPaperFilterChange === 'function') {
-        window.onPaperFilterChange('knowledge_point_codes', KnowledgePointState.filter(kind).knowledge_point_codes);
-    } else reloadBankKnowledgePointFilters();
-}
-function positionKnowledgePointPicker(view) {
-    if (view.picker.hidden) return;
-    const anchor = view.toggle.getBoundingClientRect();
-    if (!anchor.width || !anchor.height) { setKnowledgePointPickerOpen(view, false); return; }
-    const viewport = window.visualViewport;
-    const leftEdge = (viewport?.offsetLeft || 0) + 12;
-    const topEdge = (viewport?.offsetTop || 0) + 12;
-    const rightEdge = leftEdge + (viewport?.width || innerWidth) - 24;
-    const bottomEdge = topEdge + (viewport?.height || innerHeight) - 24;
-    const width = Math.min(520, rightEdge - leftEdge);
-    const below = Math.max(0, bottomEdge - anchor.bottom - 6);
-    const above = Math.max(0, anchor.top - topEdge - 6);
-    const preferredHeight = view.options.classList.contains('mb-kp-tree') ? 660 : 430;
-    const opensBelow = below >= Math.min(preferredHeight, above);
-    const maximumHeight = Math.max(44, Math.min(preferredHeight, opensBelow ? below : above));
-    view.picker.style.width = width + 'px';
-    view.picker.style.left = Math.max(leftEdge, Math.min(anchor.left, rightEdge - width)) + 'px';
-    view.picker.style.setProperty('--mb-kp-panel-height', maximumHeight + 'px');
-    const height = view.picker.getBoundingClientRect().height;
-    const top = opensBelow ? anchor.bottom + 6 : anchor.top - 6 - height;
-    view.picker.style.top = Math.max(topEdge, Math.min(top, bottomEdge - height)) + 'px';
-}
-function setKnowledgePointPickerOpen(view, open) {
-    if (open) knowledgePointViews.forEach(other => { if (other !== view) setKnowledgePointPickerOpen(other, false); });
-    view.picker.open = Boolean(open); view.picker.hidden = !open;
-    view.toggle.setAttribute('aria-expanded', String(Boolean(open)));
-    view.host.classList.toggle('mb-kp-open', Boolean(open));
-    if (open) {
-        view.panel.scrollTop = 0; renderKnowledgePointOptions(view);
-        loadKnowledgePointCatalog().catch(() => {});
-        view.search.focus({preventScroll: true});
-    }
-}
-function mountKnowledgePointPicker(kind, host) {
-    if (!host) return;
-    const old = knowledgePointViews.get(kind);
-    if (old?.host === host && host.childNodes.length) { renderKnowledgePointPicker(kind); return; }
-    old?.picker.remove();
-    const view = {host, kind, query: old?.query || '', scope: old?.scope || 'current', page: old?.page || 0, menuCode: '',
-        treeExpanded: old?.treeExpanded || new Map()};
-    host.replaceChildren();
-    host.classList.add('mb-knowledge-point-field');
-    host.classList.toggle('mb-kp-edit', kind === 'edit');
-    host.classList.remove('mb-kp-open', 'mb-kp-create-open');
-    const header = knowledgePointNode('div', '', 'mb-kp-header');
-    const heading = knowledgePointNode('div', '知识点', 'mb-kp-heading');
-    view.selected = knowledgePointNode('div', '', 'mb-kp-selected');
-    view.selected.setAttribute('aria-live', 'polite');
-    view.menu = knowledgePointNode('div', '', 'mb-kp-menu');
-    view.menu.hidden = true;
-    view.picker = knowledgePointNode('div', '', 'mb-kp-picker'); view.picker.id = 'mb-kp-picker-' + kind;
-    view.picker.open = false; view.picker.hidden = true;
-    view.toggle = knowledgePointButton(kind === 'edit' ? '选择知识点' : '选择／设置', () => setKnowledgePointPickerOpen(view, view.picker.hidden));
-    view.toggle.classList.add('mb-kp-toggle'); view.toggle.setAttribute('aria-controls', view.picker.id);
-    view.toggle.setAttribute('aria-expanded', 'false');
-    header.append(heading, view.toggle, view.selected); host.append(header);
-    if (kind === 'edit') {
-        view.aiClassify = knowledgePointButton('AI 分类', () => { window.openClassifyModal(); window.runAIClassify(); });
-        view.aiClassify.setAttribute('data-tooltip', '使用同一分类模型分析教材定位、题型与知识点');
-        header.insertBefore(view.aiClassify, view.selected);
-    }
-    const panel = knowledgePointNode('div', '', 'mb-kp-panel'); view.panel = panel; view.picker.append(panel);
-    if (kind !== 'edit') {
-        const controls = knowledgePointNode('div', '', 'mb-kp-filter-controls');
-        [['knowledge_point_mode', '匹配方式', [['any','任意一个'],['all','同时包含全部']]],
-            ['knowledge_point_role', '考查作用', [['main','主要考查'],['all','包括辅助']]]].forEach(([key, title, options]) => {
-                const label = knowledgePointNode('label', title); const select = document.createElement('select');
-                select.className = 'glass-select'; select.setAttribute('aria-label', title);
-                options.forEach(([value, text]) => { const option = knowledgePointNode('option', text); option.value = value; select.append(option); });
-                select.addEventListener('change', () => updateKnowledgePointFilter(kind, {[key]: select.value}));
-                view[key] = select; label.append(select); controls.append(label);
-            });
-        const unlabelled = knowledgePointNode('label', '', 'mb-kp-check');
-        view.unlabeled = document.createElement('input'); view.unlabeled.type = 'checkbox';
-        view.unlabeled.addEventListener('change', () => updateKnowledgePointFilter(kind,
-            {knowledge_point_unlabeled: view.unlabeled.checked, ...(view.unlabeled.checked ? {knowledge_point_codes: []} : {})}));
-        unlabelled.append(view.unlabeled, knowledgePointNode('span','未标注')); controls.append(unlabelled); view.controls = controls;
-    }
-    const tools = knowledgePointNode('div', '', 'mb-kp-tools');
-    view.current = knowledgePointButton('本节推荐', () => { view.scope = 'current'; view.query = ''; view.page = 0; view.options.scrollTop = 0; renderKnowledgePointPicker(kind); });
-    view.global = knowledgePointButton('全库目录', () => { view.scope = 'global'; view.query = ''; view.page = 0; view.options.scrollTop = 0; renderKnowledgePointPicker(kind); });
-    view.search = document.createElement('input'); view.search.type = 'search'; view.search.className = 'glass-input';
-    view.search.placeholder = '搜索知识点名称，编码用 #1230';
-    view.search.setAttribute('aria-label','搜索知识点名称，按编码查找请输入井号加完整编码');
-    view.search.addEventListener('input', () => { view.query = view.search.value; view.scope = 'global'; view.page = 0; view.options.scrollTop = 0; renderKnowledgePointOptions(view); });
-    tools.append(view.current, view.global, view.search); panel.append(tools);
-    view.info = knowledgePointNode('div', '', 'mb-kp-info'); view.options = knowledgePointNode('div', '', 'mb-kp-options');
-    view.pager = knowledgePointNode('div', '', 'mb-kp-pager');
-    view.previous = knowledgePointButton('上一组', () => { view.page -= 1; view.options.scrollTop = 0; renderKnowledgePointOptions(view); });
-    view.pageLabel = knowledgePointNode('span'); view.next = knowledgePointButton('下一组', () => { view.page += 1; view.options.scrollTop = 0; renderKnowledgePointOptions(view); });
-    view.pager.append(view.previous, view.pageLabel, view.next); panel.append(view.info, view.options, view.pager);
-    if (view.controls) panel.append(view.controls);
-    (host.closest('[role="dialog"]') || document.body).append(view.picker);
-    host.append(view.menu);
-    if (kind === 'edit') {
-        view.aiClassify.disabled = Boolean(KnowledgePointState.busy);
-        const create = document.createElement('details'); create.className = 'mb-kp-create'; create.append(knowledgePointNode('summary','自定义'));
-        create.addEventListener('toggle', () => host.classList.toggle('mb-kp-create-open', create.open));
-        const nameLabel = knowledgePointNode('label','知识点名称'); view.createName = document.createElement('input'); view.createName.className = 'glass-input'; nameLabel.append(view.createName);
-        const aliasLabel = knowledgePointNode('label','别名（每行一个，可不填）'); view.createAliases = document.createElement('textarea'); view.createAliases.className = 'glass-input'; view.createAliases.rows = 2; aliasLabel.append(view.createAliases);
-        const pathLabel = knowledgePointNode('label', '', 'mb-kp-check'); view.createPath = document.createElement('input'); view.createPath.type = 'checkbox';
-        pathLabel.append(view.createPath, knowledgePointNode('span','关联当前教材位置（可选）'));
-        view.createError = knowledgePointNode('div', '', 'mb-kp-info'); view.createError.setAttribute('role','alert');
-        view.createButton = knowledgePointButton('新增并选用', () => createEditorKnowledgePoint(view));
-        create.append(nameLabel, aliasLabel, pathLabel, view.createError, view.createButton); host.insertBefore(create, view.menu);
-    }
-    knowledgePointViews.set(kind, view); renderKnowledgePointPicker(kind);
-}
-function knowledgePointMatchesQuery(point, query) {
-    if (query.startsWith('#')) {
-        const code = query.slice(1).trim();
-        return [point.code, ...(Array.isArray(point.source_codes) ? point.source_codes : [])]
-            .some(value => typeof value === 'string' && value.toLowerCase() === code);
-    }
-    return [point.name, point.original_name || '', ...(Array.isArray(point.aliases) ? point.aliases : [])]
-        .some(value => String(value).toLowerCase().includes(query));
-}
-// Curriculum paths are recommendations, not selectable parent points. Keep
-// their real version and directory order, and discard only redundant parent
-// mappings for the same point; a point can still appear in several leaf paths.
-function buildKnowledgePointTree(items, version, curriculum = {}, hierarchy = []) {
-    const makeBranch = (label, path, order = Number.MAX_SAFE_INTEGER) => ({label, path,
-        key: JSON.stringify([version, ...path]), order, children: new Map(), points: new Map()});
-    const root = makeBranch('', []);
-    const numberOf = label => String(label).match(/^(\d+(?:\.\d+)+)(?:\s|$)/)?.[1] || '';
-    const ensure = (parent, label, order = Number.MAX_SAFE_INTEGER) => {
-        if (!parent.children.has(label)) parent.children.set(label, makeBranch(label, [...parent.path, label], order));
-        return parent.children.get(label);
-    };
-    const books = Object.keys(curriculum || {});
-    const at = (values, value) => { const index = values.indexOf(value); return index < 0 ? Number.MAX_SAFE_INTEGER : index; };
-    const sectionHierarchy = new Map((Array.isArray(hierarchy) ? hierarchy : []).map(row =>
-        [JSON.stringify([row.compulsory,row.chapter,row.knowledge]),row.ancestors]));
-    const ancestorsOf = path => sectionHierarchy.get(JSON.stringify([path.compulsory,path.chapter,path.knowledge]));
-    (Array.isArray(items) ? items : []).forEach(point => {
-        if (!point || typeof point.code !== 'string' || typeof point.name !== 'string') return;
-        const paths = (Array.isArray(point.curriculum_paths) ? point.curriculum_paths : []).filter(path =>
-            path && path.version_code === version && typeof path.compulsory === 'string' && path.compulsory
-            && typeof path.chapter === 'string' && path.chapter);
-        const specific = paths.filter(path => !paths.some(other => other !== path
-            && other.compulsory === path.compulsory && other.chapter === path.chapter
-            && ((!path.knowledge && other.knowledge)
-                || (path.knowledge && path.knowledge === other.knowledge && path.level === 'parent' && other.level === 'leaf')
-                || (path.knowledge && ancestorsOf(other)?.includes(path.knowledge)))));
-        if (!specific.length) {
-            ensure(root, '未关联当前教材').points.set(point.code, point);
-            return;
-        }
-        specific.forEach(path => {
-            const chapters = curriculum?.[path.compulsory] || {};
-            let branch = ensure(root, path.compulsory, at(books, path.compulsory));
-            branch = ensure(branch, path.chapter, at(Object.keys(chapters), path.chapter));
-            if (path.knowledge) {
-                const sections = Array.isArray(chapters[path.chapter]) ? chapters[path.chapter] : [];
-                const ancestors = ancestorsOf(path);
-                (ancestors || []).forEach(ancestor => { branch = ensure(branch, ancestor, at(sections, ancestor)); });
-                branch = ensure(branch, path.knowledge, at(sections, path.knowledge));
-                const sectionNumber = numberOf(path.knowledge);
-                const referenceNumber = numberOf(path.reference_section);
-                if (!ancestors && path.level === 'leaf' && sectionNumber && referenceNumber.startsWith(sectionNumber + '.')) {
-                    branch = ensure(branch, path.reference_section);
-                }
-            }
-            branch.points.set(point.code, point);
-        });
-    });
-    const finalize = branch => {
-        const codes = new Set(branch.points.keys());
-        const children = [...branch.children.values()].sort((left, right) => left.order - right.order
-            || left.label.localeCompare(right.label, 'zh-CN', {numeric: true})).map(child => {
-                const result = finalize(child); result.codes.forEach(code => codes.add(code)); return result;
-            });
-        return {...branch, children, points: [...branch.points.values()], codes, count: codes.size};
-    };
-    return finalize(root).children;
-}
-function knowledgePointPathMatchesLocation(path, version, location, hierarchy = []) {
-    if (!path || path.version_code !== version || path.compulsory !== location.compulsory || path.chapter !== location.chapter) return false;
-    if (!location.knowledge || path.knowledge === location.knowledge) return true;
-    return (Array.isArray(hierarchy) ? hierarchy : []).some(row => row.compulsory === path.compulsory
-        && row.chapter === path.chapter && row.knowledge === path.knowledge && row.ancestors.includes(location.knowledge));
-}
-function toggleKnowledgePointSelection(view, point) {
-    if (view.kind === 'edit') {
-        if (KnowledgePointState.busy) return;
-        const selected = KnowledgePointState.snapshot().some(item => item.code === point.code);
-        if (selected) KnowledgePointState.remove(point.code); else KnowledgePointState.add({code: point.code, name: point.name});
-    } else {
-        const selected = KnowledgePointState.filter(view.kind).knowledge_point_codes;
-        updateKnowledgePointFilter(view.kind, {knowledge_point_unlabeled: false,
-            knowledge_point_codes: selected.includes(point.code) ? selected.filter(code => code !== point.code) : [...selected, point.code]});
-    }
-}
-function knowledgePointOption(view, point, selected, tree = false) {
-    const isSelected = selected.includes(point.code);
-    const option = tree ? knowledgePointNode('label', '', 'mb-kp-option mb-kp-tree-leaf')
-        : knowledgePointButton('', () => toggleKnowledgePointSelection(view, point));
-    option.classList.add('mb-kp-option'); option.dataset.kpCode = point.code; option.dataset.code = point.code;
-    option.setAttribute('aria-pressed', String(isSelected));
-    if (tree) {
-        const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = isSelected;
-        checkbox.className = 'mb-kp-tree-checkbox'; checkbox.disabled = view.kind === 'edit' && Boolean(KnowledgePointState.busy);
-        checkbox.addEventListener('change', () => {
-            const restoreFocus = document.activeElement === checkbox;
-            toggleKnowledgePointSelection(view, point);
-            if (restoreFocus) {
-                const replacement = [...view.options.querySelectorAll('.mb-kp-tree-leaf')].find(node =>
-                    node.dataset.kpCode === point.code && node.dataset.treePath === option.dataset.treePath);
-                replacement?.querySelector('input')?.focus({preventScroll: true});
-            }
-        });
-        option.append(checkbox);
-    } else option.disabled = view.kind === 'edit' && Boolean(KnowledgePointState.busy);
-    option.append(knowledgePointNode('span', point.name));
-    return option;
-}
-function renderKnowledgePointTree(view, roots, selected, location) {
-    const version = knowledgePointVersion();
-    if (!view.treeExpanded.has(version) && roots.length && !view.picker.hidden) {
-        const expanded = new Set();
-        let branches = roots;
-        const hierarchy = knowledgePointCatalogCache.get(version)?.hierarchy || [];
-        const ancestors = hierarchy.find(row => row.compulsory === location.compulsory && row.chapter === location.chapter
-            && row.knowledge === location.knowledge)?.ancestors || [];
-        const wanted = [location.compulsory, location.chapter, ...ancestors, location.knowledge];
-        // Open the current path initially; with no location, show a first
-        // concrete path so the tree immediately includes selectable leaves.
-        for (let depth = 0; branches.length; depth += 1) {
-            const branch = branches.find(item => item.label === wanted[depth]) || branches[0];
-            expanded.add(branch.key); branches = branch.children;
-        }
-        view.treeExpanded.set(version, expanded);
-    }
-    const expanded = view.treeExpanded.get(version) || new Set();
-    const list = knowledgePointNode('ul', '', 'mb-kp-tree-list');
-    list.setAttribute('aria-label','按当前教材查找知识点');
-    const appendBranch = (parent, branch, depth) => {
-        const row = knowledgePointNode('li', '', 'mb-kp-tree-branch');
-        const toggle = knowledgePointButton('', () => {
-            if (expanded.has(branch.key)) expanded.delete(branch.key); else expanded.add(branch.key);
-            const scrollTop = view.options.scrollTop;
-            renderKnowledgePointOptions(view); view.options.scrollTop = scrollTop;
-            const replacement = [...view.options.querySelectorAll('.mb-kp-tree-toggle')].find(node => node.dataset.treeKey === branch.key);
-            replacement?.focus({preventScroll: true});
-        });
-        toggle.classList.add('mb-kp-tree-toggle'); toggle.dataset.treeKey = branch.key;
-        toggle.setAttribute('aria-expanded', String(expanded.has(branch.key)));
-        toggle.setAttribute('aria-label', `${branch.label}，${branch.count} 个知识点，${expanded.has(branch.key) ? '收起' : '展开'}`);
-        toggle.style.setProperty('--mb-kp-tree-depth', String(depth));
-        const arrow = knowledgePointNode('i', '', 'fa-solid fa-chevron-right mb-kp-tree-arrow'); arrow.setAttribute('aria-hidden','true');
-        toggle.append(arrow, knowledgePointNode('span', branch.label, 'mb-kp-tree-label'),
-            knowledgePointNode('span', String(branch.count), 'mb-kp-tree-count'));
-        row.append(toggle);
-        if (expanded.has(branch.key)) {
-            const group = knowledgePointNode('ul', '', 'mb-kp-tree-list');
-            branch.children.forEach(child => appendBranch(group, child, depth + 1));
-            branch.points.forEach(point => {
-                const leaf = knowledgePointNode('li'); const option = knowledgePointOption(view, point, selected, true);
-                option.dataset.treePath = branch.key;
-                option.style.setProperty('--mb-kp-tree-depth', String(depth + 1)); leaf.append(option); group.append(leaf);
-            });
-            row.append(group);
-        }
-        parent.append(row);
-    };
-    roots.forEach(branch => appendBranch(list, branch, 0)); view.options.append(list);
-}
-function renderKnowledgePointOptions(view) {
-    const entry = knowledgePointCatalogCache.get(knowledgePointVersion());
-    const location = currentKnowledgePointLocation(view.kind);
-    view.current.disabled = !location.compulsory || !location.chapter;
-    if (view.search.value !== view.query) view.search.value = view.query;
-    const query = view.query.trim().toLowerCase();
-    const recommended = view.scope === 'current' && !query && !view.current.disabled;
-    const tree = !recommended && !query;
-    view.current.setAttribute('aria-pressed', String(recommended));
-    view.global.setAttribute('aria-pressed', String(!recommended));
-    const candidates = (entry?.items || []).filter(point => {
-        if (query && !knowledgePointMatchesQuery(point, query)) return false;
-        return !recommended || (point.curriculum_paths || []).some(path =>
-            knowledgePointPathMatchesLocation(path, knowledgePointVersion(), location, entry?.hierarchy));
-    });
-    const pages = tree ? 1 : Math.max(1, Math.ceil(candidates.length / 6)); view.page = Math.max(0, Math.min(view.page, pages - 1));
-    const scrollTop = view.options.scrollTop;
-    view.info.replaceChildren(); view.options.replaceChildren();
-    view.options.classList.toggle('mb-kp-tree', tree);
-    if (entry?.error) view.info.append(knowledgePointNode('span', entry.error), knowledgePointButton('重试', () => loadKnowledgePointCatalog(true).catch(() => {})));
-    else view.info.textContent = entry?.promise ? '正在加载知识点目录…' : `${recommended ? '本节关联考点' : query ? '搜索结果' : '全库目录'} · ${candidates.length} 项`;
-    const selected = view.kind === 'edit' ? KnowledgePointState.snapshot().map(item => item.code)
-        : KnowledgePointState.filter(view.kind).knowledge_point_codes;
-    if (tree) renderKnowledgePointTree(view, buildKnowledgePointTree(candidates, knowledgePointVersion(), window.systemMetadata?.curriculum || {}, entry?.hierarchy), selected, location);
-    else candidates.slice(view.page * 6, (view.page + 1) * 6).forEach(point => view.options.append(knowledgePointOption(view, point, selected)));
-    if (entry?.ready && !candidates.length) view.options.append(knowledgePointNode('span',
-        query ? '未找到匹配的知识点。' : recommended ? '本节暂无推荐，可切换全库目录。' : '暂无可选知识点。','mb-kp-info'));
-    view.pager.hidden = pages <= 1; view.previous.disabled = view.page === 0; view.next.disabled = view.page === pages - 1;
-    view.pageLabel.textContent = `${view.page + 1} / ${pages}`;
-    view.options.scrollTop = scrollTop;
-    positionKnowledgePointPicker(view);
-}
-function renderKnowledgePointPicker(kind) {
-    const view = knowledgePointViews.get(kind); if (!view?.host.isConnected) return;
-    view.selected.replaceChildren(); view.menu.replaceChildren();
-    if (kind === 'edit') {
-        if (view.aiClassify) view.aiClassify.disabled = Boolean(KnowledgePointState.busy);
-        if (view.editorGeneration !== EditorState.generation) {
-            view.menuCode = ''; setKnowledgePointPickerOpen(view, false);
-            view.editorGeneration = EditorState.generation;
-        }
-        const labels = KnowledgePointState.snapshot(); labels.forEach(item => { if (item.name) knowledgePointNames.set(item.code,item.name); });
-        const accepted = labels;
-        accepted.forEach(item => {
-            const button = knowledgePointButton(item.name || knowledgePointName(item.code), () => {
-                if (KnowledgePointState.busy) return;
-                view.menuCode = view.menuCode === item.code ? '' : item.code;
-                if (view.menuCode) setKnowledgePointPickerOpen(view, false);
-                renderKnowledgePointPicker(kind);
-            });
-            button.setAttribute('aria-label',(item.name || knowledgePointName(item.code)) + '，' + (item.role === 'auxiliary' ? '辅助涉及' : '主要考查') + '，编辑');
-            button.setAttribute('aria-expanded',String(view.menuCode === item.code)); button.disabled = Boolean(KnowledgePointState.busy); view.selected.append(button);
-        });
-        const menuItem = accepted.find(item => item.code === view.menuCode);
-        view.menu.hidden = !menuItem;
-        if (menuItem) {
-            view.menu.append(knowledgePointNode('span',menuItem.name || knowledgePointName(menuItem.code)));
-            const select = document.createElement('select'); select.className = 'glass-select'; select.setAttribute('aria-label','知识点考查作用');
-            [['main','主要考查'],['auxiliary','辅助涉及']].forEach(([value,text]) => { const option = knowledgePointNode('option',text); option.value = value; select.append(option); });
-            select.value = menuItem.role; select.addEventListener('change', () => { if (!KnowledgePointState.busy) KnowledgePointState.setRole(menuItem.code,select.value); });
-            view.menu.append(select, knowledgePointButton('移除', () => { if (!KnowledgePointState.busy) { KnowledgePointState.remove(menuItem.code); view.menuCode = ''; } }),
-                knowledgePointButton('完成', () => { view.menuCode = ''; renderKnowledgePointPicker(kind); }));
-            const provenance = document.createElement('details'); provenance.className = 'mb-kp-label-details';
-            provenance.append(knowledgePointNode('summary','查看来源与依据'));
-            const origin = menuItem.origin;
-            const research = origin && typeof origin === 'object' && (origin.source === 'ai_research_candidates' || origin.kind === 'reviewed_research_candidate');
-            provenance.append(knowledgePointNode('p',research ? 'AI研究标注（已接入，可修改）' : origin === 'manual' ? '手动标注' : origin === 'ai_classification' ? 'AI 自动分类（可修改）' : '已有知识点标注'));
-            if (Array.isArray(menuItem.scope)) {
-                const scope = menuItem.scope.filter(value => typeof value === 'string' || typeof value === 'number').join('、');
-                if (scope) provenance.append(knowledgePointNode('p','范围：' + scope));
-            }
-            const sourceLabel = new Map([['content','题干'],['analysis','解析'],['answer_markdown','解析'],['review','教师评析'],['review_markdown','教师评析']]).get(menuItem.evidence_source);
-            if (typeof menuItem.evidence === 'string' && menuItem.evidence) provenance.append(knowledgePointNode('p',(sourceLabel ? sourceLabel + '原文：' : '原文证据：') + menuItem.evidence));
-            if (typeof menuItem.reason === 'string' && menuItem.reason) provenance.append(knowledgePointNode('p','标注理由：' + menuItem.reason));
-            view.menu.append(provenance);
-        }
-        view.createPath.disabled = !currentKnowledgePointLocation('edit').compulsory || !currentKnowledgePointLocation('edit').chapter;
-        if (view.createPath.disabled) view.createPath.checked = false;
-    } else {
-        const f = KnowledgePointState.filter(kind);
-        f.knowledge_point_codes.forEach(code => view.selected.append(knowledgePointButton(knowledgePointName(code) + ' ×', () => updateKnowledgePointFilter(kind,
-            {knowledge_point_codes: f.knowledge_point_codes.filter(item => item !== code)}))));
-        ['knowledge_point_mode','knowledge_point_role'].forEach(key => { view[key].value = f[key]; });
-        view.unlabeled.checked = f.knowledge_point_unlabeled;
-    }
-    view.selected.querySelectorAll('button').forEach(button => { button.dataset.tooltip = button.textContent; });
-    if (!view.selected.childNodes.length) view.selected.append(knowledgePointNode('span',
-        kind === 'edit' ? '未选择' : KnowledgePointState.filter(kind).knowledge_point_unlabeled ? '未标注' : '不限','mb-kp-info'));
-    renderKnowledgePointOptions(view);
-}
-function renderKnowledgePointViews() {
-    knowledgePointViews.forEach((view, kind) => renderKnowledgePointPicker(kind));
-    if (typeof window.renderEditorPaperMeta === 'function') window.renderEditorPaperMeta();
-    if (typeof window.renderBankKnowledgePointConditions === 'function') window.renderBankKnowledgePointConditions();
-}
-async function createEditorKnowledgePoint(view) {
-    if (view.createButton.disabled || KnowledgePointState.busy) return;
-    const name = view.createName.value.trim(); view.createError.textContent = '';
-    if (!name) { view.createError.textContent = '请填写知识点名称。'; return; }
-    const version = knowledgePointVersion(); const session = EditorState.snapshot();
-    const aliases = view.createAliases.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
-    const existing = (knowledgePointCatalogCache.get(version)?.items || []).find(point =>
-        [point.name, ...(point.aliases || [])].some(value => String(value).trim().toLowerCase() === name.toLowerCase()));
-    if (existing) { view.createError.textContent = '目录中已存在该名称或别名，请直接选择：' + existing.name; return; }
-    const paths = view.createPath.checked ? [{version_code: version, ...currentKnowledgePointLocation('edit')}] : [];
-    view.createButton.disabled = true; view.createButton.setAttribute('aria-busy','true');
-    try {
-        const response = await fetch('/api/knowledge-points', {method:'POST', headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({name, aliases, curriculum_paths: paths, expected_version_code: version})});
-        const point = await response.json();
-        if (!response.ok || !point || typeof point.code !== 'string') throw new Error(typeof point?.detail === 'string' ? point.detail : '新增知识点失败，请检查名称是否重复。');
-        knowledgePointCatalogCache.delete(version); knowledgePointNames.set(point.code,point.name);
-        if (EditorState.isCurrent(session) && knowledgePointVersion() === version) {
-            KnowledgePointState.add({code:point.code,name:point.name}); view.createName.value = ''; view.createAliases.value = '';
-        }
-        await loadKnowledgePointCatalog(true);
-    } catch (error) { if (EditorState.isCurrent(session)) view.createError.textContent = error.message; }
-    finally { view.createButton.disabled = false; view.createButton.removeAttribute('aria-busy'); }
-}
-function renderKnowledgePointBadges(host, value, f = null, compact = false) {
-    if (!host) return;
-    const labels = KnowledgePointState.normalize(value); labels.forEach(item => { if (item.name) knowledgePointNames.set(item.code,item.name); });
-    const filtered = f?.knowledge_point_codes.length ? KnowledgePointState.matching(labels,f) : labels;
-    if (!filtered.length) return;
-    const container = knowledgePointNode('div', '', 'mb-kp-badges');
-    if (f?.knowledge_point_codes.length) container.append(knowledgePointNode('span','命中考点：','mb-kp-info'));
-    (compact ? filtered.slice(0,3) : filtered).forEach(item => container.append(knowledgePointNode('span',
-        (item.name || knowledgePointName(item.code)) + ' · ' + (item.role === 'auxiliary' ? '辅助' : '主要'),'mb-kp-badge')));
-    if (compact && filtered.length > 3) container.append(knowledgePointNode('span',`+${filtered.length - 3}`,'mb-kp-badge'));
-    host.append(container);
-}
-function renderBankKnowledgePointConditions() {
-    const host = document.getElementById('bankKnowledgePointConditions'); if (!host) return;
-    host.replaceChildren();
-    const f = KnowledgePointState.filter('bank');
-    f.knowledge_point_codes.forEach(code => host.append(knowledgePointButton(knowledgePointName(code) + ' ×', () =>
-        updateKnowledgePointFilter('bank',{knowledge_point_codes:f.knowledge_point_codes.filter(item => item !== code)}))));
-    if (f.knowledge_point_unlabeled) host.append(knowledgePointButton('未标注知识点 ×', () => updateKnowledgePointFilter('bank',{knowledge_point_unlabeled:false})));
-    if (f.knowledge_point_codes.length) host.append(knowledgePointNode('span',
-        (f.knowledge_point_mode === 'all' ? '同时包含全部' : '包含任意一个') + ' · '
-        + (f.knowledge_point_role === 'all' ? '含辅助' : '主要考查'),'mb-kp-info'));
-    host.hidden = !host.childNodes.length;
-}
-window.onEditorKnowledgePointChange = () => {
-    renderKnowledgePointPicker('edit');
-    if (typeof window.renderEditorPaperMeta === 'function') window.renderEditorPaperMeta();
-    if (typeof window.refreshEditorFeedback === 'function') window.refreshEditorFeedback();
-};
-Object.assign(window,{loadKnowledgePointCatalog, mountKnowledgePointPicker, renderKnowledgePointPicker, renderKnowledgePointViews,
-    renderKnowledgePointBadges, knowledgePointName, updateKnowledgePointFilter,
-    renderBankKnowledgePointConditions,
-    hydrateEditorKnowledgePoints(record) { KnowledgePointState.hydrate(record?.knowledge_points || []); },
-    getEditorKnowledgePointsSnapshot() { return KnowledgePointState.snapshot(); }});
-document.addEventListener('DOMContentLoaded', () => {
-    mountKnowledgePointPicker('edit',document.getElementById('editKnowledgePointPicker'));
-    mountKnowledgePointPicker('bank',document.getElementById('bankKnowledgePointPicker'));
-});
-window.addEventListener('pointerdown', event => {
-    knowledgePointViews.forEach(view => {
-        if (!view.picker.hidden && !view.picker.contains(event.target) && !view.toggle.contains(event.target)) {
-            setKnowledgePointPickerOpen(view, false);
-        }
-    });
-}, true);
-window.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' && event.key !== 'Esc') return;
-    const view = [...knowledgePointViews.values()].find(item => !item.picker.hidden);
-    if (!view) return;
-    event.preventDefault(); event.stopImmediatePropagation();
-    setKnowledgePointPickerOpen(view, false); view.toggle.focus({preventScroll: true});
-}, true);
-const repositionKnowledgePointPickers = () => knowledgePointViews.forEach(positionKnowledgePointPicker);
-window.addEventListener('resize', repositionKnowledgePointPickers);
-window.addEventListener('scroll', repositionKnowledgePointPickers, true);
-window.visualViewport?.addEventListener('resize', repositionKnowledgePointPickers);
-window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPickers);
-
 
         function initResizers() {
             const workspace = document.getElementById('bankWorkspaceSection');
@@ -1855,6 +1327,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
         function switchQuestionEditorPanel(panelId) {
             const validPanels = ['classification', 'content', 'answer'];
             const targetPanel = validPanels.includes(panelId) ? panelId : 'classification';
+            if (targetPanel !== 'classification') window.dismissPointPicker?.('edit');
             document.getElementById('editorSection').dataset.panel = targetPanel;
 
             document.querySelectorAll('[data-editor-panel]').forEach(panel => {
@@ -1896,6 +1369,11 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             if (!button) return;
             button.disabled = !isAvailable;
             button.setAttribute('aria-disabled', isAvailable ? 'false' : 'true');
+            const pointButton = document.getElementById('editPointsFromPreview');
+            if (pointButton) {
+                pointButton.disabled = !isAvailable;
+                document.getElementById('paperPointSummary').hidden = !isAvailable;
+            }
         }
 
         function openQuestionEditorModal(panelId = 'content') {
@@ -1928,6 +1406,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
         }
 
         function finishCloseQuestionEditorModal() {
+            window.dismissPointPicker?.('edit');
             const modal = document.getElementById('editorSection');
             if (!modal || modal.classList.contains('hidden')) return;
             modal.classList.add('hidden');
@@ -2301,32 +1780,10 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                 drafts = drafts.filter(item => (item.source || '').toLowerCase().includes(source));
             }
             
-            // Search filter for drafts
-            if (q) {
-                drafts = drafts.filter(item => {
-                    return (item.content || '').toLowerCase().includes(q) ||
-                           (item.source || '').toLowerCase().includes(q) ||
-                           (item.category_chapter || '').toLowerCase().includes(q) ||
-                           (item.review || '').toLowerCase().includes(q) ||
-                           (item.tags || '').toLowerCase().includes(q);
-                });
-            }
-            
+            const terms = [...new Set(q.split(/\s+/).filter(Boolean))];
             const searchRules = getBankSearchRules();
-            if (searchRules.length) {
-                drafts = drafts.filter(item => searchRules.every(({field, operator, keyword}) => {
-                    const fields = field === 'all' ? ['content', 'answer_markdown', 'review', 'source', 'tags'] : [field];
-                    const needle = keyword.toLowerCase();
-                    const match = fields.some(key => {
-                        const value = String(item[key] || '');
-                        if (!value.toLowerCase().includes(needle)) return false;
-                        if (key === 'source' || key === 'tags') return true;
-                        const visible = window.MathBankImageAssets.spans(value).reverse().reduce((text, {start, end}) =>
-                            text.slice(0, start) + ' '.repeat(end - start) + text.slice(end), value);
-                        return visible.toLowerCase().includes(needle);
-                    });
-                    return operator === 'include' ? match : !match;
-                }));
+            if (terms.length || searchRules.length) {
+                drafts = drafts.filter(item => matchesDraftSearch(item, terms, searchRules));
             }
 
             // Sort Drafts by time (updated_at)
@@ -3157,7 +2614,9 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                 ${createdAtBadge}
                 ${paperTagsHtml}
             `;
-            renderKnowledgePointBadges(badges, KnowledgePointState.snapshot(), KnowledgePointState.filter('bank'));
+            const pointBadges = document.getElementById('paperPointBadges');
+            pointBadges?.replaceChildren();
+            renderKnowledgePointBadges(pointBadges, KnowledgePointState.snapshot(), KnowledgePointState.filter('bank'));
             sourceEl.textContent = `来源: ${editSource.value || '本地教研录入'}`;
         }
         window.renderEditorPaperMeta = renderEditorPaperMeta;
