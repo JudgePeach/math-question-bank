@@ -53,6 +53,31 @@ fn tmp_count(lab: &tempfile::TempDir) -> usize {
     .map_or(0, |r| r.count())
 }
 #[test]
+fn word_draft_rejects_changed_source_before_copying_images() {
+    let (lab, lib) = setup();
+    let raw = STANDARD.decode(PNG).unwrap();
+    let src = format!("<w:p><w:r><w:t>1. 核对后变动的原文</w:t></w:r>{PHOTO}</w:p>");
+    let file = package(&src, &raw, false);
+    let send = |digest: &str| {
+        multipart(
+            &lib,
+            "/api/import/word-draft",
+            vec![("file", "原卷.docx", &file)],
+            &[
+                ("prepare_review", "true"),
+                ("copy_images", "true"),
+                ("expected_source_sha256", digest),
+            ],
+        )
+    };
+    response(send("incorrect"), 400);
+    response(send(&"0".repeat(64)), 409);
+    assert_eq!(tmp_count(&lab), 0);
+    let result = response(send(&format!("{:x}", Sha256::digest(&file))), 200);
+    assert_eq!(result["images_copied"], 1);
+    assert_eq!(tmp_count(&lab), 1);
+}
+#[test]
 fn word_draft_uses_only_structural_images_and_promotes_only_on_manual_save() {
     let (lab, lib) = setup();
     let raw = STANDARD.decode(PNG).unwrap();

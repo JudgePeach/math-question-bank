@@ -123,28 +123,40 @@
         const sides=el('input');sides.type='file';sides.multiple=true;sides.accept='image/png,image/jpeg,image/webp,image/gif';sideLabel.append(sides);
         const action=el('button','读取并核对','glass-btn px-3 py-2');action.type='button';
         const out=el('pre','','whitespace-pre-wrap break-words max-h-60 overflow-auto');
+        const primaryName=el('p','','break-words text-slate-600 dark:text-slate-300');primaryName.hidden=true;
         out.setAttribute('role','status');const dl=el('button','保存完整核对结果（JSON）','glass-btn px-3 py-2');dl.type='button';dl.hidden=true;
         const cards=el('button','送入题卡审查（不入库）','glass-btn px-3 py-2');cards.type='button';cards.hidden=true;
         cards.onclick=()=>{
             const qs=result?.draft?.questions;if(!qs?.length) return;
-            if(window.MathBankDocumentQueue?.active?.()){out.textContent='请先结束当前导入队列。';return;}
+            if(window.blockImportResetWhileSaving?.())return;
+            if(wordContext&&!isCurrentWord(wordContext))return;
             if(!window.confirm('用这些草稿打开题卡审查？当前未入库的审查列表会被替换，不会自动保存到题库。')) return;
+            if(wordContext){
+                window.MathBankDocumentImportSession?.prepareNewImport?.();
+                window.beginDocumentImportTask?.({skipCancellation:true});
+                cards.hidden=true;
+            }
             window.replaceParsedQuestions(qs);
             window.renderParsedQuestionsList(qs);
             window.renderSourceIntegrityReport?.(result.draft.tex_diagnostics||null);
+            document.getElementById('importPlaceholder')?.classList.add('hidden');
             document.getElementById('importLoadingState')?.classList.add('hidden');
             document.getElementById('parsedQuestionsWrapper')?.classList.remove('hidden');
         };
-        let result, trackedFile, lastTranscription, splitInputs;
+        let result, trackedFile, lastTranscription, splitInputs, wordContext;
+        const isCurrentWord = ctx => ctx && wordContext===ctx && ctx.file===
+            (ctx.fromMain ? window.currentDocxFile : file.files[0]);
         const prepareWord=el('button','把支持的 Word 原文整理为待审题卡','glass-btn px-2');prepareWord.type='button';prepareWord.hidden=true;
         prepareWord.onclick=async()=>{
-            if(!trackedFile||trackedFile!==file.files[0]||!result?.extraction)return;
+            const ctx=wordContext;
+            if(!isCurrentWord(ctx)||!result?.extraction||action.disabled||window.blockImportResetWhileSaving?.())return;
             if(!window.confirm('从原始 Word 内容整理题卡，并将确切对应的图复制至隔离试用库？无法忠实还原的材料会留待核对，不会自动保存题目。'))return;
             prepareWord.disabled=true;file.disabled=action.disabled=true;
-            try{const reply=await get('/api/import/word-draft',form({file:trackedFile,prepare_review:'true',copy_images:'true',paper_title:trackedFile.name}));
-                if(reply.status==='success'&&reply.draft?.questions?.length){result.draft=reply.draft;cards.hidden=false;out.textContent='已准备 '+reply.draft.questions.length+' 张待审题卡。仍需逐题核对并另行确认入库。';}
+            try{const reply=await get('/api/import/word-draft',form({file:ctx.file,prepare_review:'true',copy_images:'true',paper_title:ctx.title,expected_source_sha256:result.extraction.source_sha256}));
+                if(!isCurrentWord(ctx))return;
+                if(reply.status==='success'&&reply.draft?.questions?.length){result.draft=reply.draft;prepareWord.hidden=true;cards.hidden=false;out.textContent='已准备 '+reply.draft.questions.length+' 张待审题卡。仍需逐题核对并另行确认入库。';}
                 else {cards.hidden=true;out.textContent=reply.message||'原 Word 尚有不可自动还原的内容；请核对原件。';}
-            }catch(e){out.textContent=String(e.message||e);}finally{prepareWord.disabled=false;file.disabled=action.disabled=false;}
+            }catch(e){if(isCurrentWord(ctx))out.textContent=String(e.message||e);}finally{prepareWord.disabled=false;file.disabled=action.disabled=false;}
         };
         const modelBox=el('details','','import-config-card p-3 space-y-2 text-xs');
         modelBox.append(el('summary','可选：模型复核（会发送数据，分步确认）','font-semibold cursor-pointer'));
@@ -189,13 +201,24 @@
         }
         modelBox.append(mb,message,seen);
         dl.onclick=()=>{if(result)window.MathBankClient.save(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}),'本地原件核对.json');};
-        const run=async()=>{
-            dl.hidden=true;cards.hidden=true;prepareWord.hidden=true;result=null;lastTranscription=null;splitInputs=null;seen.hidden=true;message.textContent='';out.textContent='正在本地读取…';action.disabled=true;file.disabled=true;
+        function clearPreview(){
+            wordContext=null;trackedFile=null;result=null;lastTranscription=null;splitInputs=null;lastReview=null;
+            dl.hidden=cards.hidden=prepareWord.hidden=seen.hidden=primaryName.hidden=true;
+            message.textContent=out.textContent=primaryName.textContent='';
+        }
+        const run=async(mainWord)=>{
+            if(action.disabled){window.showToast?.('正在处理当前原件，请稍候。','info');return;}
+            clearPreview();
+            if(mainWord){
+                wordContext=mainWord;d.open=true;d.scrollIntoView({block:'nearest'});
+                primaryName.textContent='来自「上传试卷文件」：'+mainWord.file.name;primaryName.hidden=false;
+            }
+            out.textContent='正在本地读取…';action.disabled=true;file.disabled=true;
             try {
-                const f=file.files[0]; if(!f) throw Error('先选择一份文件。');
+                const f=mainWord?.file||file.files[0]; if(!f) throw Error('先选择一份文件。');
                 if(f.size>16*1024*1024) throw Error('单份核对预览最多 16 MiB；原件未更改。');
-                if(sides.files.length && !/\.(md|tex)$/i.test(f.name)) throw Error('配图只适用于独立的 Markdown 或 TeX 原件。');
-                if(sides.files.length>20) throw Error('每次最多选择 20 张配图。');
+                if(!mainWord && sides.files.length && !/\.(md|tex)$/i.test(f.name)) throw Error('配图只适用于独立的 Markdown 或 TeX 原件。');
+                if(!mainWord && sides.files.length>20) throw Error('每次最多选择 20 张配图。');
                 const ext=f.name.toLowerCase().split('.').pop();
                 if(['md','tex'].includes(ext)) {
                     const fmt=ext==='tex'?'tex':'markdown';
@@ -215,19 +238,30 @@
                     result={source:src,draft}; const qs=Array.isArray(draft.questions)?draft.questions:[];
                     cards.hidden=!qs.length;out.textContent=(draft.message?draft.message+'；':'')+qs.length+' 张待核对题卡；原文随完整结果保留。'+'\n'+qs.slice(0,5).map(q=>q.content||'').join('\n\n').slice(0,4000);
                 } else if(ext==='docx') {
-                    const v=await get('/api/import/word-source',form({file:f}));const e=v.extraction||{};result=v;prepareWord.hidden=false;
+                    const v=await get('/api/import/word-source',form({file:f}));
+                    if(mainWord&&!isCurrentWord(mainWord))return;
+                    wordContext=mainWord||{file:f,title:f.name,fromMain:false};
+                    const e=v.extraction||{};result=v;prepareWord.hidden=false;
                     out.textContent='Word 原件：'+(e.blocks?.length||0)+' 个内容块，'+(e.assets?.length||0)+' 份媒体/对象，'+(e.reviews?.length||0)+' 项待核对。\n'+String(e.markdown||'').slice(0,4000);
                 } else if(ext==='pdf') {
                     const v=await get('/api/native/pdf',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({operation:'split',pdf_base64:base64(new Uint8Array(await f.arrayBuffer()))})});result=v;
                     out.textContent='PDF：'+(v.pages?.length||0)+' 页已处理，'+(v.questions?.length||0)+' 张候选题卡，'+(v.failures?.length||0)+' 项待核对。\n'+(v.questions||[]).slice(0,5).map(q=>q.content||q.text||'').join('\n\n').slice(0,4000);
                 } else throw Error('请选择 Markdown、TeX、DOCX 或 PDF 文件。');
                 trackedFile=f;dl.hidden=false;
-            } catch(e) {out.textContent=String(e.message||e); }finally {action.disabled=false;file.disabled=false;}
+            } catch(e) {if(!mainWord||isCurrentWord(mainWord))out.textContent=String(e.message||e); }finally {action.disabled=false;file.disabled=false;}
         };
-        action.onclick=run;file.onchange=()=>{result=null;out.textContent='';dl.hidden=true;cards.hidden=true;prepareWord.hidden=true;lastReview=null;seen.hidden=true;message.textContent='';};sides.onchange=file.onchange;
-        d.append(file,sideLabel,action,out,dl,prepareWord,cards);pane.prepend(d,modelBox);
+        action.onclick=()=>run();file.onchange=sides.onchange=clearPreview;
+        d.append(file,sideLabel,action,primaryName,out,dl,prepareWord,cards);pane.prepend(d,modelBox);
+        return {
+            readSelectedWord:(file,title)=>run({file,title,fromMain:true}),
+            clearSelectedWord:()=>{if(wordContext?.fromMain)clearPreview();}
+        };
     }
-    window.MathBankNativeLab=Object.freeze({enabled:key=>!!options[key],remember});
+    let wordInput;
+    window.MathBankNativeLab=Object.freeze({enabled:key=>!!options[key],remember,
+        readSelectedWord:(file,title)=>wordInput?.readSelectedWord(file,title),
+        clearSelectedWord:()=>wordInput?.clearSelectedWord()
+    });
     document.addEventListener('DOMContentLoaded',()=>{
         const about = document.getElementById('settings-tab-about');
         if (window.__mathbankNativeOnly && about) {
@@ -236,6 +270,6 @@
             notice.id='nativeCompatibilityNote';
             about.append(notice);
         }
-        controls();previewPanel();
+        controls();wordInput=previewPanel();
     });
 })();

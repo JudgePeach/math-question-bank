@@ -248,8 +248,12 @@ pub(super) fn run(lib: &Library, form: Form) -> Result<Response> {
         return Err(error(422, "准备 Word 草稿并复制所需配图前，须显式确认。"));
     }
     if form.data.as_object().is_none_or(|m| {
-        m.keys()
-            .any(|k| !matches!(k.as_str(), "prepare_review" | "copy_images" | "paper_title"))
+        m.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "prepare_review" | "copy_images" | "paper_title" | "expected_source_sha256"
+            )
+        })
     }) {
         return Err(error(422, "Word 草稿不支持此参数。"));
     }
@@ -260,8 +264,29 @@ pub(super) fn run(lib: &Library, form: Form) -> Result<Response> {
         .filter(|s| s.chars().count() <= 512 && !s.chars().any(char::is_control))
         .ok_or_else(invalid)?
         .to_owned();
+    let expected_source = form
+        .data
+        .get("expected_source_sha256")
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|s| {
+                    s.len() == 64
+                        && s.bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                })
+                .map(str::to_owned)
+                .ok_or_else(invalid)
+        })
+        .transpose()?;
     let bytes = file(form, ".docx", lib.policy.document_upload_bytes as usize)?;
     let e = mathbank_document::word::extract_docx(&bytes).map_err(|why| error(422, &why))?;
+    if expected_source.is_some_and(|expected| expected != e.source_sha256) {
+        return Err(error(
+            409,
+            "Word 原件自上次核对后已变更，请重新读取。未复制配图或生成题卡。",
+        ));
+    }
     let (draft, images) = match plan(lib, &e, &title) {
         Ok(p) => p,
         Err(why) => return Ok(Response::json(200, review(&e, &why))),

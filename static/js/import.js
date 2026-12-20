@@ -3547,10 +3547,15 @@
         }
 
         function updateImportSourceView(kind) {
+            const nativeWord = window.__mathbankNativeOnly && kind === 'docx';
+            if (window.__mathbankNativeOnly) window.MathBankNativeLab?.clearSelectedWord?.();
             const wordVerification = document.getElementById('docxVerificationContainer');
             if (wordVerification) {
-                wordVerification.hidden = kind !== 'docx';
-                wordVerification.classList.toggle('hidden', kind !== 'docx');
+                wordVerification.hidden = kind !== 'docx' || nativeWord;
+                wordVerification.classList.toggle('hidden', wordVerification.hidden);
+            }
+            if (window.__mathbankNativeOnly) {
+                document.getElementById('importGenerateAnswers')?.closest('.import-ai-option')?.classList.toggle('hidden', Boolean(nativeWord));
             }
             const details = document.getElementById('importSourceDetails');
             const summary = document.getElementById('importFileSummary');
@@ -3562,7 +3567,9 @@
             details.open = textSource;
             images.hidden = !textSource;
             summary.classList.toggle('hidden', !binary);
-            summary.textContent = binary ? (kind === 'pdf' ? 'PDF 已选择。请设置页码范围与识别策略，然后开始解析。' : 'Word 已选择。将提取正文、公式和插图，结果可逐题校对。') : '';
+            summary.textContent = binary ? (kind === 'pdf' ? 'PDF 已选择。请设置页码范围与识别策略，然后开始解析。' : nativeWord
+                ? 'Word 已选择。开始解析会在本机读取原件，不调用 AI；逐题核对后另行入库。'
+                : 'Word 已选择。将提取正文、公式和插图，结果可逐题校对。') : '';
         }
 
 
@@ -4777,6 +4784,14 @@
                     titleInput.focus();
                     return;
                 }
+            }
+
+            if (window.__mathbankNativeOnly && window.currentDocxFile) {
+                if (blockImportResetWhileSaving()) return;
+                const read = window.MathBankNativeLab?.readSelectedWord;
+                if (!read) return showToast('本地 Word 读取尚未就绪，请稍后再试。', 'warning');
+                read(window.currentDocxFile, title);
+                return;
             }
 
             const pdfParseProvider = document.getElementById('pdfParseProvider')?.value || '';
