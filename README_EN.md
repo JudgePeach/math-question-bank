@@ -52,6 +52,8 @@ node native/packaging/candidate.mjs verify "<independent output candidate direct
 
 On the corresponding Mac, use `aarch64-apple-darwin` (Apple Silicon) or `x86_64-apple-darwin` (Intel). See [Candidate packaging](native/packaging/README.md) and [Platform qualification](native/validation/p11_platform_gate.md) for output, manifests and validation boundaries. Manifest verification is not signature or runtime verification.
 
+For a local installer, use a clean checkout with the offline dependencies prepared. On Windows x64, run `node native/packaging/installer.mjs windows` with Inno Setup 6 installed. On a Mac, run `node native/packaging/installer.mjs dmg` to build for the host CPU. Both commands create a new directory under `Release_Output`. These unsigned builds are for local validation only.
+
 ## Everyday work
 
 1. In **Question bank**, add a question and check its math, pictures, source and curriculum location. Display numbers follow the current order; relations, saved exams and Agent reads use stable IDs.

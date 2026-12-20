@@ -1,6 +1,19 @@
 # P10 原生桌面候选包装与验收
 
-**仅供本机隔离候选验证。** 这里不生成 MSI/NSIS/DMG 或可分发 ZIP，不签名、不发布、不启动安装器，也不替换已经在用的包或正式题库。包装用零 npm 包依赖的 Node（支持现代内置模块的 Node 22 或更新版本）；Node 不进入候选或被桌面启动。Rust 的 `native_runtime.rs::VERSION`、Tauri 配置和 Windows 版本资源必须一致，当前是 **3.1.1**。
+**仅供本机隔离候选验证。** `candidate.mjs` 生成最小候选，`installer.mjs` 在对应平台构建并核验本地安装包。两者均不签名、公证、发布或替换已安装程序和题库。包装使用 Node 22 或更新版本，无 npm 包依赖。桌面应用运行时无需 Node。Rust 的 `native_runtime.rs::VERSION`、Tauri 配置和 Windows 版本资源必须一致，当前是 **3.1.1**。
+
+## 本地安装包
+
+在干净的 Git 工作树根目录运行与本机匹配的一条命令。构建使用已有的 Rust 工具链、系统 SDK 和离线 Cargo 缓存。脚本先调用下文的最小候选构建和校验，再把成品放进 `Release_Output` 下的新目录。目录内还包含原始候选的 `CANDIDATE-MANIFEST.json` 和安装包及清单的 `SHA256SUMS.txt`，二者均在包外。请保留独立备份，使用专门的试用环境验收。
+
+| 平台 | 命令 | 额外条件 |
+| --- | --- | --- |
+| Windows x64 | `node native/packaging/installer.mjs windows` | 标准程序目录中的 Inno Setup 6，已用 6.7.1 验证 |
+| Apple Silicon 或 Intel Mac | `node native/packaging/installer.mjs dmg` | 本机架构的 Node、Rust、Xcode 工具链和系统 hdiutil |
+
+Windows 安装向导仅安装当前用户的主程序，提供开始菜单入口和可选桌面快捷方式。选择不存在的新目录。相同构建已登记或路径已占用时会拒绝安装。无参数首开在程序旁创建 `MathBank-data`，卸载保留其中的数据。安装器不会下载 WebView2 或启动主程序。构建脚本会执行刚生成的安装器的 `/VerifyMathBank` 模式，只将内置程序提取到临时目录并核对 SHA-256，然后在进入安装前退出。这个步骤不覆盖安装、卸载或真实系统的运行验收。
+
+Mac 脚本每次只生成当前 CPU 对应的单架构压缩 DMG，含 `MathBank.app` 和 `Applications` 链接。脚本用 `hdiutil verify` 检查镜像，再只读挂载，核对文件列表、摘要、执行位与链接，然后卸载本次挂载。请分别在两种架构的 Mac 上实测。不要覆盖现有应用或绕过系统保护。
 
 ## 入口和发版边界
 

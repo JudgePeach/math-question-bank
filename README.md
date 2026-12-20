@@ -52,6 +52,8 @@ node native/packaging/candidate.mjs verify "<构建输出的独立候选目录>"
 
 在对应 macOS 机器上分别用 `aarch64-apple-darwin`（Apple Silicon）或 `x86_64-apple-darwin`（Intel）构建。输出路径、清单和实际平台门槛见[候选包装](native/packaging/README.md)与[平台验收](native/validation/p11_platform_gate.md)。清单核验不等于签名或运行验收。
 
+本地安装包使用干净源码和已备好的离线依赖。Windows x64 上用 `node native/packaging/installer.mjs windows` 生成当前用户安装包，需预装 Inno Setup 6。在 Mac 上用 `node native/packaging/installer.mjs dmg` 生成本机架构的 DMG。两者均输出到 `Release_Output` 下的新目录，仅供本地验证，未经签名或公证。
+
 ## 日常工作
 
 1. 在**题库管理**录题，检查公式、图片、来源和教材位置；题号是显示顺序，关联、试卷与 Agent 使用稳定 ID。

@@ -7,6 +7,7 @@ import {spawnSync} from "node:child_process";
 import {test} from "node:test";
 import {inspectBinary, WIN} from "./binaries.mjs";
 import {hostTarget, stage, strictJson, verify} from "./candidate.mjs";
+import {targetFor, verifyVolume} from "./installer.mjs";
 
 const DARWIN = "aarch64-apple-darwin";
 const VERSION = "3.1.1";
@@ -22,7 +23,8 @@ const mac = join(content,"MacOS");
 function fixture(t, prefix = "p10-package-test-") {
     const root = mkdtempSync(join(tmpdir(),prefix));
     t.after(() => {
-        for (const path of [join(mac,"MathBank"),join(content,"Info.plist"),join("portable","MathBank.exe"),manifest,"input","other"]) {
+        for (const path of [join(mac,"MathBank"),join(content,"Info.plist"),join(content,"other"),
+            join("portable","MathBank.exe"),manifest,"input","other","Applications"]) {
             try { unlinkSync(join(root,path)); }
             catch (error) { if (error.code !== "ENOENT") throw error; }
         }
@@ -155,4 +157,36 @@ test("build refuses a different host before running cargo", () => {
     assert.equal(result.status,1);
     assert.match(result.stderr,/真实目标/);
     assert.equal(result.stdout,"");
+});
+
+test("installer selection requires the matching native OS and CPU", () => {
+    assert.equal(targetFor("windows", "win32", "x64"), WIN);
+    assert.equal(targetFor("dmg", "darwin", "arm64"), DARWIN);
+    assert.equal(targetFor("dmg", "darwin", "x64"), "x86_64-apple-darwin");
+    for (const pair of [["windows","win32","arm64"],["dmg","win32","x64"],
+        ["dmg","linux","x64"],["windows","darwin","x64"],["dmg","darwin","ia32"]]) {
+        assert.throws(() => targetFor(...pair), /Apple Silicon/);
+    }
+});
+
+test("DMG verification checks app bytes, inventory and Applications link", t => {
+    const input=fixture(t,"p10-input-test-"), volume=fixture(t);
+    writeFileSync(join(input,"input"),syntheticMacho());
+    const manifest=stage(volume,join(input,"input"),DARWIN,VERSION,origin);
+    unlinkSync(join(volume,"CANDIDATE-MANIFEST.json"));
+    const executable=join(volume,mac,"MathBank");
+    const extra=join(volume,content,"other");
+    writeFileSync(extra,"unexpected");
+    assert.throws(()=>verifyVolume(volume,manifest),/other/);
+    unlinkSync(extra);
+    writeFileSync(executable,Buffer.alloc(syntheticMacho().length));
+    assert.throws(()=>verifyVolume(volume,manifest),/equal/);
+    writeFileSync(executable,syntheticMacho());
+    // Windows does not have the POSIX /Applications link or executable bit.
+    if (process.platform !== "win32") {
+        symlinkSync("/Applications",join(volume,"Applications"));
+        verifyVolume(volume,manifest);
+        writeFileSync(join(volume,"other"),"unexpected");
+        assert.throws(()=>verifyVolume(volume,manifest),/意外文件/);
+    }
 });
