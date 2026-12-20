@@ -201,7 +201,7 @@ def review(page, name, phrase, prefix=None):
     }})()"""))
 
 
-def one_save(page):
+def one_save(page, *, drop_ack=True):
     wait(lambda: evaluate(page, """Boolean([...document.querySelector('#parsed-card-0 .card-compulsory').options]
        .find(option=>option.value))"""))
     assert evaluate(page, """(() => {
@@ -211,17 +211,35 @@ def one_save(page):
         if(!select.value)select.value=[...select.options].find(option=>option.value).value;
         select.dispatchEvent(new Event('change',{bubbles:true}));
       }
-      const picker=card.querySelector('.mb-kp-card-heading > button');
-      if(!picker||picker.disabled)return false;
-      picker.click();
+      return true;
+    })()""")
+    wait(lambda: evaluate(page, """(() => {
+      const card=document.getElementById('parsed-card-0');
+      const picker=card?.querySelector('.mb-kp-card-heading > button');
+      if(!picker||picker.disabled||!picker.offsetWidth)return false;
+      if(picker.getAttribute('aria-expanded')!=='true')picker.click();
       const panel=document.getElementById(picker.getAttribute('aria-controls'));
-      if(!panel||panel.hidden||picker.getAttribute('aria-expanded')!=='true')return false;
-      window.fixtureLoseSave=true;
-      card.querySelector('.card-save-btn').click();return true;
+      return Boolean(panel&&!panel.hidden&&picker.getAttribute('aria-expanded')==='true');
+    })()"""))
+    if drop_ack:
+        assert evaluate(page, "window.fixtureLoseSave=true")
+    assert evaluate(page, """(() => {
+      document.querySelector('#parsed-card-0 .card-save-btn').click();return true;
     })()""")
     saved = wait(lambda: evaluate(page, "fixtureCalls.find(row=>row.path==='/api/questions'&&row.method==='POST'&&row.body)"))
-    assert saved["http"] == 200 and saved["body"]["status"] == "success" and saved["ackDiscarded"], saved
+    assert saved["http"] == 200 and saved["body"]["status"] == "success", saved
+    assert bool(saved.get("ackDiscarded")) is drop_ack, saved
     return saved["body"]["question"]
+
+
+def wait_knowledge_locked(page):
+    wait(lambda: evaluate(page, """(() => {
+      const card=document.getElementById('parsed-card-0');
+      const picker=card.querySelector('.mb-kp-card-heading > button');
+      const panel=document.getElementById(picker?.getAttribute('aria-controls'));
+      return card?.querySelector('.card-save-btn')?.disabled &&
+        picker?.disabled && picker.getAttribute('aria-expanded')!=='true' && !panel;
+    })()"""))
 
 
 def counts(library):
@@ -374,14 +392,11 @@ def phase_two(page, witness, docs):
     assert saved["id"]!=original["id"] and saved["content"].startswith(EDIT), saved
     assert asset(page,image_in(saved))==queue_digest
     assert stat(page)==2
-    wait(lambda: evaluate(page, """(() => {
-      const card=document.getElementById('parsed-card-0');
-      const picker=card.querySelector('.mb-kp-card-heading > button');
-      const panel=document.getElementById(picker?.getAttribute('aria-controls'));
-      return picker?.disabled && picker.getAttribute('aria-expanded')==='false' && !panel;
-    })()"""))
     after=js_json(page,receipts[FIRST])
     assert after["body"]["saved_cards"]["0"]==saved["id"],after
+    wait(lambda: evaluate(page, "parsedQuestionSaveInFlight.size===0"))
+    review(page,FIRST,"合成题干",EDIT)
+    wait_knowledge_locked(page)
     assert len([r for r in logs(page) if r["path"]=="/api/questions" and r["method"]=="POST"])==1
     print("WebView2 restart: original task UUID recovered without re-upload; rows, edited draft and aged figures survived; exactly one explicit save, although its reply was also discarded.",flush=True)
     return saved
@@ -432,14 +447,19 @@ def run(binary, mupdf_dll, baseline):
             assert actual["http"]==200 and actual["body"]["content"]==saved["content"],actual
             assert js_json(page,receipts[FIRST])["body"]["saved_cards"]["0"]==saved["id"]
             review(page,FIRST,"合成题干",EDIT)
-            wait(lambda: evaluate(page, """(() => {
-              const card=document.getElementById('parsed-card-0');
-              return card?.querySelector('.card-save-btn')?.disabled &&
-                card.querySelector('.mb-kp-card-heading > button')?.disabled;
-            })()"""))
+            wait_knowledge_locked(page)
             assert not any(r["method"]=="POST" for r in logs(page)), "restart dispatched a write"
-        assert counts(library)==2
-        print(f"PASS ({'MuPDF SDK' if mupdf_dll else 'default portable'}): three real launches, SQL count 1→1→2→2; no model or automatic/repeated database write.")
+            # This separate card receives a regular success reply. The controls
+            # must lock without reselecting the queue card or polling its task.
+            review(page,LAST,"另一份合成试卷")
+            fresh=one_save(page,drop_ack=False)
+            wait_knowledge_locked(page)
+            assert fresh["id"] not in (original["id"],saved["id"])
+            assert stat(page)==3 and len([row for row in logs(page)
+                if row["path"]=="/api/questions" and row["method"]=="POST"])==1
+            print("WebView2: received reply locks the current knowledge-point controls; a lost reply locks only after rechecking the original receipt.",flush=True)
+        assert counts(library)==3
+        print(f"PASS ({'MuPDF SDK' if mupdf_dll else 'default portable'}): three real launches, SQL count 1→1→2→3; no model or automatic/repeated database write.")
 
 
 if __name__=="__main__":
