@@ -18,6 +18,10 @@
 - `static/index.html` 维持脚本依赖顺序，`workspace.js` 管导航，`editor.js` 管编辑预览，`paper.js` 管组卷，`import.js` 与导入会话脚本管核对/入库。不要平行维护工作区、脏状态、筛选或队列身份。前端改动逐文件做 `node --check`；不用 Safari/WebView 不支持的正则后行断言。在普通浏览器验证之外，检查 WebView2/WebKit 入口中的同一行为。
 - 当前打包入口为 `node native/packaging/candidate.mjs`，Node 不参与应用运行。Windows 候选入口 `portable/MathBank.exe`，对应 macOS 架构为 `MathBank.app`。无需布置 Python/pip/venv，也不能默默下载第三方 SDK 或组件。原生候选不覆盖原安装；从 [包装与核验](native/packaging/README.md) 查路径、限制及适用目标。
 
+- 共用 `knowledge-points.js` 与 `knowledge-points.css`；只挂载当前活动题卡的选择器。保留标注依据及主辅，维护已保存、过期和保存进行中的题卡保护。快捷搜索需匹配所有词，允许跨字段，并保留整串 `#题号` 的严格定位与分页。
+- 默认深海蓝不覆盖旧主题或明暗偏好；A4 纸面沿用印刷配色。首页入库图使用与统计一致的 UTC+8 日期。共享导航保留脏编辑保护、筛选和键盘焦点。
+- Word 省略位置的横线与组字符使用 Word 的默认下方位置，显式空字符不补造符号。未知或矛盾的 OMML/MTEF 结构保留原件与待审说明，不能按近似字形硬转。
+
 ## 数据、素材、任务与导出契约
 
 - 保留 schema 16、指纹 v3、分享 ZIP v1 与备份 v1–v3 的已证实兼容；改契约必须说明影响、测试、恢复与回退。不将网页题号或当前排序当成 SQLite ID。教材章节按版本独立，跨教材知识点独立于章节；人工分类、题目来源、答案、教师评析、原图和已有引用不能被建议覆盖。

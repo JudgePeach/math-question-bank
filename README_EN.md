@@ -56,6 +56,10 @@ For a local installer, use a clean checkout with the offline dependencies prepar
 
 ## Everyday work
 
+Fresh settings default to Ocean Blue; existing color and light/dark preferences stay in place. The home entry opens the question bank without clearing existing filters.
+Question-bank and exam selection searches match all words across fields. Use `#number` to look up the exact displayed question number.
+The [legacy upstream home](docs/images/screenshot1.png) and [question bank](docs/images/screenshot2.png) show sample questions. They illustrate the design, not a build or platform acceptance result for this branch.
+
 1. In **Question bank**, add a question and check its math, pictures, source and curriculum location. Display numbers follow the current order; relations, saved exams and Agent reads use stable IDs.
 2. In **Import**, prepare review materials from supported Markdown, TeX and Word files. Word review covers text, formulas and images where their source and association can be checked. When that evidence is insufficient, keep the source or preview for review. Processing a queue does not insert questions; only explicit import does. A missing response is checked by its existing request ID, not resent automatically.
 3. In **Exam builder**, choose questions, adjust layout and points, then check the A4 or separate A3 answer-sheet preview. Verify actual PDF and DOCX output independently. PDF generally needs local XeLaTeX; editable Word formulas generally need local Pandoc. Missing components are reported rather than installed by the app.

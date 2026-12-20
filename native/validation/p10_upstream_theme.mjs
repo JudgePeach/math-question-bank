@@ -144,6 +144,8 @@ try {
     await viewport(1440);
     await evaluate("changeTheme('ocean', false); dashboardOpenBank.click(); true");
     await wait(() => evaluate("document.body.dataset.workspace==='bank' && appLocationName.textContent==='题库管理'"), "dashboard bank CTA");
+    assert.equal(await evaluate("document.activeElement === document.querySelector('.bank-filter-toggle')"), true,
+        "the guarded shared dashboard navigation focuses the bank filter");
     const ids = await evaluate(`(async()=>{
         const ids=[];
         for (const text of ['合成甲：计算 $3+4$。','合成乙：求 $11-3$。']) {
