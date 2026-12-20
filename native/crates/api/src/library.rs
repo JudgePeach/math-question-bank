@@ -19,6 +19,8 @@ mod curriculum;
 mod exams;
 mod knowledge;
 mod lookups;
+#[path = "native_queue_pdf.rs"]
+mod native_queue_pdf;
 #[path = "p7.rs"]
 mod p7;
 mod papers;
@@ -90,6 +92,7 @@ pub struct Library {
     policy: Arc<mathbank_core::config::Policy>,
     lifecycle: Arc<Mutex<()>>,
     transfers: Arc<Mutex<HashMap<String, String>>>,
+    document_queue: Arc<Mutex<Option<uuid::Uuid>>>,
 }
 #[derive(Debug)]
 pub struct Problem(pub u16, pub Box<Value>);
@@ -172,6 +175,7 @@ impl Library {
             policy: Arc::new(policy),
             lifecycle: Default::default(),
             transfers: Default::default(),
+            document_queue: Default::default(),
         };
         service.writer.write::<_, Problem>(|c| {
             curriculum::recover(c, &service.project)?;

@@ -262,3 +262,12 @@ fn source_arguments<'a>(
 
 #[path = "p8_word_draft.rs"]
 mod word_draft;
+
+pub(super) fn queue_word(
+    library: &Library,
+    bytes: &[u8],
+    title: &str,
+    task_id: &str,
+) -> Result<Value> {
+    word_draft::queue_word(library, bytes, title, task_id)
+}

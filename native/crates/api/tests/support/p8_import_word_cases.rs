@@ -159,3 +159,189 @@ fn word_draft_incomplete_extraction_or_unbound_part_writes_no_images() {
         assert_eq!(tmp_count(&lab), 0)
     }
 }
+
+#[test]
+fn queued_word_preserves_original_and_review_pictures_across_restart() {
+    let (_lab, lib) = setup();
+    let png = STANDARD.decode(PNG).unwrap();
+    let xml = format!(
+        r#"<w:p><w:r><w:t>1. 根据配图，求</w:t></w:r>{PHOTO}<m:oMath><m:r><m:t>x+1</m:t></m:r></m:oMath></w:p>
+<w:p><w:r><w:t>【答案】由图得 3。</w:t></w:r></w:p>
+<w:p><w:r><w:t>2. 说明理由。</w:t></w:r></w:p>"#
+    );
+    let original = package(&xml, &png, false);
+    let id = "9ea4a5b4-57f8-447d-b5cb-21d9ec0af18e";
+    let url = format!("/api/native-document-queue/{id}");
+    let run = format!("{url}/run");
+    let source = format!("{url}/source");
+    let root = lib.project().root().to_owned();
+    let batch = response(
+        multipart(
+            &lib,
+            "/api/upload/batch",
+            vec![("files", "prior.png", &png)],
+            &[],
+        ),
+        200,
+    );
+    let prior_image = batch["mapping"]["prior.png"].as_str().unwrap();
+    let prior_image_bytes = lib.dispatch("GET", prior_image, "", vec![], None).body;
+    let before = json!({"expected_version_code":"A",
+        "content":format!("启动队列前已存在的独立合成题\n![]({prior_image})"),
+        "image_paths":json!([prior_image]).to_string(),
+        "difficulty":"normal","question_type":"detailed_answer"});
+    let prior = response(
+        lib.dispatch(
+            "POST",
+            "/api/questions",
+            "application/json",
+            before.to_string().into_bytes(),
+            None,
+        ),
+        200,
+    );
+    assert_eq!(prior["status"], "success");
+    let prior_question_url = format!(
+        "/api/questions/{}",
+        prior["question"]["id"].as_i64().unwrap()
+    );
+    let prior_question = response(
+        lib.dispatch("GET", &prior_question_url, "", vec![], None),
+        200,
+    );
+    assert_eq!(
+        response(
+            multipart(
+                &lib,
+                &url,
+                vec![("file", "原始试卷.docx", &original)],
+                &[("paper_title", "独立 Word 卷")]
+            ),
+            200
+        )["task_id"],
+        id
+    );
+    assert_eq!(
+        response(lib.dispatch("GET", &url, "", vec![], None), 200)["status"],
+        "queued"
+    );
+    drop(lib);
+
+    let lib = Library::open_lab(Project::open(&root).unwrap()).unwrap();
+    let accepted = lib.dispatch("GET", &source, "", vec![], None);
+    assert_eq!(accepted.status, 200);
+    assert_eq!(accepted.body, original);
+    let completed = response(lib.dispatch("POST", &run, "", vec![], None), 200);
+    assert_eq!(completed["status"], "completed", "{completed}");
+    assert_eq!(completed["data"].as_array().unwrap().len(), 2);
+    assert_eq!(completed["model_requests"], 0);
+    let first = &completed["data"][0];
+    assert_eq!(first["source"], "独立 Word 卷");
+    assert_eq!(first["import_item_id"], format!("word-{id}-1"));
+    assert!(first["content"].as_str().unwrap().contains("$x+1$"));
+    assert!(first["answer_markdown"]
+        .as_str()
+        .unwrap()
+        .contains("由图得 3"));
+    assert_eq!(
+        first["referenced_images"][0],
+        format!("word-asset:{:x}", Sha256::digest(&png))
+    );
+    let image = first["image_paths"][0].as_str().unwrap();
+    assert!(image.starts_with(&format!("/static/uploads/tmp/mbqueue-{id}-")));
+    assert_eq!(
+        response(lib.dispatch("GET", "/api/stats", "", vec![], None), 200)["total_count"],
+        1
+    );
+    let path = root.join(image.trim_start_matches('/'));
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200))
+        .unwrap();
+    drop(lib);
+
+    let lib = Library::open_lab(Project::open(&root).unwrap()).unwrap();
+    assert_eq!(lib.retain_orphans().unwrap(), 0);
+    assert_eq!(
+        response(lib.dispatch("GET", &url, "", vec![], None), 200),
+        completed
+    );
+    assert_eq!(
+        response(lib.dispatch("POST", &run, "", vec![], None), 200),
+        completed
+    );
+    let preserved = lib.dispatch("GET", image, "", vec![], None);
+    assert_eq!(preserved.status, 200);
+    assert_eq!(preserved.body, bytes);
+    let write = json!({"expected_version_code":"A","content":first["content"],
+        "answer_markdown":first["answer_markdown"],"image_paths":first["image_paths"].to_string(),
+        "difficulty":"normal","question_type":"detailed_answer"});
+    let saved = response(
+        lib.dispatch(
+            "POST",
+            "/api/questions",
+            "application/json",
+            write.to_string().into_bytes(),
+            None,
+        ),
+        200,
+    );
+    let promoted = saved["asset_path_map"][image].as_str().unwrap();
+    assert!(promoted.starts_with("/static/uploads/mbqueue-") && !promoted.contains("/tmp/"));
+    assert_eq!(lib.dispatch("GET", promoted, "", vec![], None).body, bytes);
+    assert_eq!(lib.dispatch("GET", image, "", vec![], None).body, bytes);
+    assert_eq!(
+        response(lib.dispatch("GET", "/api/stats", "", vec![], None), 200)["total_count"],
+        2
+    );
+    assert_eq!(
+        response(
+            lib.dispatch("GET", &prior_question_url, "", vec![], None),
+            200
+        ),
+        prior_question
+    );
+    assert_eq!(
+        lib.dispatch("GET", prior_image, "", vec![], None).body,
+        prior_image_bytes
+    );
+}
+
+#[test]
+fn queued_word_with_unassigned_object_keeps_the_source_but_no_cards_or_images() {
+    let (lab, lib) = setup();
+    let png = STANDARD.decode(PNG).unwrap();
+    let doc = package(
+        &format!("<w:p><w:r><w:t>1. 等待核对。</w:t></w:r>{PHOTO}</w:p>"),
+        &png,
+        true,
+    );
+    let url = "/api/native-document-queue/9ea4a5b4-57f8-447d-b5cb-21d9ec0af18e";
+    response(
+        multipart(&lib, url, vec![("file", "待核对.docx", &doc)], &[]),
+        200,
+    );
+    let result = response(
+        lib.dispatch("POST", &format!("{url}/run"), "", vec![], None),
+        200,
+    );
+    assert_eq!(result["status"], "error", "{result}");
+    assert_eq!(result["data"], json!([]));
+    assert_eq!(result["diagnostics"]["native_word_review_required"], true);
+    assert!(result["error"]
+        .as_str()
+        .is_some_and(|error| !error.is_empty()));
+    assert_eq!(
+        lib.dispatch("GET", &format!("{url}/source"), "", vec![], None)
+            .body,
+        doc
+    );
+    assert_eq!(tmp_count(&lab), 0);
+    assert_eq!(
+        response(lib.dispatch("GET", "/api/stats", "", vec![], None), 200)["total_count"],
+        0
+    );
+}

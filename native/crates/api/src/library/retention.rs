@@ -159,7 +159,9 @@ impl Library {
             let Some((file, url, _)) = reader::resolve(&a, &path) else {
                 continue;
             };
-            if protected.contains(&url.to_ascii_lowercase()) {
+            if protected.contains(&url.to_ascii_lowercase())
+                || transport::native_queue_protects_asset(&self.project, &url)
+            {
                 continue;
             }
             if managed {

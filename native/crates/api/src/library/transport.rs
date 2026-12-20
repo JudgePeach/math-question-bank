@@ -2,6 +2,8 @@
 use super::*;
 #[path = "../document_projects_read.rs"]
 mod doc_projects_read;
+#[path = "../native_document_queue.rs"]
+mod native_document_queue;
 mod old_forms;
 #[path = "../p8.rs"]
 mod p8;
@@ -36,6 +38,7 @@ pub fn handles(method: &str, path: &str) -> bool {
     path.starts_with("/api/native-engine/")
         || p8::handles(method, path)
         || doc_projects_read::handles(method, path)
+        || native_document_queue::handles(method, path)
         || crate::p9::handles(method, path)
         || (method == "POST" && path.trim_end_matches('/') == "/api/ai/solve")
         || super::handles(method, path)
@@ -172,6 +175,9 @@ impl Library {
             }
         }
         let form = Form::parse(content_type, body)?;
+        if native_document_queue::handles(method, path) {
+            return native_document_queue::respond(self, method, path, form);
+        }
         if method == "POST" && path.trim_end_matches('/') == "/api/ai/solve" {
             return self.p7_solve_compat(form.data, form.files);
         }
@@ -251,3 +257,6 @@ impl Library {
         ))
     }
 }
+
+pub(super) use native_document_queue::protects_asset as native_queue_protects_asset;
+pub(super) use native_document_queue::validated_queue_card;

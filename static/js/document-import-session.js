@@ -34,6 +34,7 @@
 
     const pdfCloudOnly = () => window.__pdfCloudOnly === true;
     function transientPdf(value = state) {
+        if (window.__mathbankNativeOnly && value?.nativeQueue === true) return false;
         const type = value?.documentType || value?.document_type;
         return pdfCloudOnly() && (type === 'pdf' || value?.transientPdf === true
             || (!type && validId(value?.projectId)));
@@ -1180,6 +1181,10 @@
 
     function renderRecovery() {
         let panel = element('documentImportRecoveryPanel');
+        if (window.__mathbankNativeOnly && state?.nativeQueue === true) {
+            if (panel) panel.hidden = true;
+            return;
+        }
         if (transientPdf() && !partialPdfCheckpoint() && !pdfSplitCanRetry() && !pdfReviewInProgress()) {
             if (panel) panel.hidden = true;
             return;
@@ -1346,7 +1351,8 @@
             restoring = false;
             renderRecovery();renderPageEditor();
         }
-        if (state && (state.taskId || state.clientRequestId)) reconnect();
+        if (state && (state.taskId || state.clientRequestId)
+                && !(window.__mathbankNativeOnly && state.nativeQueue === true)) reconnect();
     }
 
     function snapshotQueueReview() {

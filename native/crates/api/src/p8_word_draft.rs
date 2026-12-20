@@ -4,7 +4,10 @@ use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use mathbank_document::word::{Block, Span, WordExtraction};
 use std::collections::{BTreeSet, HashMap};
-use std::io::Write;
+use std::{
+    io::{ErrorKind, Write},
+    path::Path,
+};
 
 struct Picture {
     key: String,
@@ -103,6 +106,7 @@ fn plan(
     lib: &Library,
     e: &WordExtraction,
     title: &str,
+    task_id: Option<&str>,
 ) -> std::result::Result<(Value, Vec<Picture>), String> {
     if e.status != "ok" || !e.reviews.is_empty() {
         return Err("原件含未完整还原的布局、公式或媒体；请先核对原件。".into());
@@ -155,7 +159,11 @@ fn plan(
             return Err("Word 配图规范化后总量超过上限。".into());
         }
         let key = format!("mbword-{nonce}-{i}.{}", raster.extension);
-        let name = format!("{}.{}", uuid::Uuid::new_v4().simple(), raster.extension);
+        let name = if let Some(task_id) = task_id {
+            format!("mbqueue-{task_id}-{i}-{hash}.{}", raster.extension)
+        } else {
+            format!("{}.{}", uuid::Uuid::new_v4().simple(), raster.extension)
+        };
         let url = format!("/static/uploads/tmp/{name}");
         names.insert((part.as_str(), hash.as_str()), key.clone());
         raw_refs.insert(key.clone(), format!("word-asset:{hash}"));
@@ -210,7 +218,18 @@ fn plan(
         .collect::<Vec<_>>());
     Ok((draft, pics))
 }
-fn publish(lib: &Library, pictures: &[Picture]) -> Result<()> {
+fn already_published(path: &Path, expected: &[u8]) -> Result<bool> {
+    match mathbank_core::files::read(path, expected.len() as u64) {
+        Ok(found) if found == expected => Ok(true),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(false),
+        _ => Err(error(
+            409,
+            "已留存的队列配图与本次原件不一致；不会覆盖或发布题卡。",
+        )),
+    }
+}
+
+fn publish(lib: &Library, pictures: &[Picture], resume_queue: bool) -> Result<()> {
     if pictures.is_empty() {
         return Ok(());
     }
@@ -220,21 +239,30 @@ fn publish(lib: &Library, pictures: &[Picture]) -> Result<()> {
     mathbank_core::files::descend(lib.project.root(), &dir, true).map_err(storage)?;
     let mut staged = vec![];
     for p in pictures {
+        let destination = dir.join(&p.name);
+        if resume_queue && already_published(&destination, &p.bytes)? {
+            continue;
+        }
         let mut t = tempfile::NamedTempFile::new_in(&dir).map_err(storage)?;
         t.write_all(&p.bytes).map_err(storage)?;
         t.as_file().sync_all().map_err(storage)?;
-        staged.push((dir.join(&p.name), t))
+        staged.push((destination, t, &p.bytes));
     }
     let mut written = vec![];
     let result = (|| {
-        for (dst, t) in staged {
-            t.persist_noclobber(&dst)
-                .map_err(|_| error(503, "Word 配图发布失败。"))?;
-            written.push(dst)
+        for (dst, t, expected) in staged {
+            match t.persist_noclobber(&dst) {
+                Ok(_) => written.push(dst),
+                Err(e)
+                    if resume_queue
+                        && e.error.kind() == ErrorKind::AlreadyExists
+                        && already_published(&dst, expected)? => {}
+                Err(_) => return Err(error(503, "Word 配图发布失败。")),
+            }
         }
         mathbank_core::files::sync_directory(&dir).map_err(storage)
     })();
-    if result.is_err() {
+    if result.is_err() && !resume_queue {
         for path in written {
             std::fs::remove_file(path)
                 .map_err(|_| error(503, "未导入题卡；临时配图清理失败，请保留试用库检查。"))?
@@ -287,13 +315,140 @@ pub(super) fn run(lib: &Library, form: Form) -> Result<Response> {
             "Word 原件自上次核对后已变更，请重新读取。未复制配图或生成题卡。",
         ));
     }
-    let (draft, images) = match plan(lib, &e, &title) {
+    let (draft, images) = match plan(lib, &e, &title, None) {
         Ok(p) => p,
         Err(why) => return Ok(Response::json(200, review(&e, &why))),
     };
-    publish(lib, &images)?;
+    publish(lib, &images, false)?;
     Ok(Response::json(
         200,
         json!({"status":"success","source_sha256":e.source_sha256,"extraction":e,"draft":draft,"images_copied":images.len(),"model_requests":0,"saved":false}),
     ))
+}
+
+/// Only the durable queue may call this, after verifying its accepted local source.
+/// Content, formula and image ownership use the same conservative single-file
+/// projection. No model or question writer is called by this processor.
+pub(super) fn queue_word(lib: &Library, bytes: &[u8], title: &str, task_id: &str) -> Result<Value> {
+    if !uuid::Uuid::parse_str(task_id).is_ok_and(|id| id.to_string() == task_id)
+        || title.chars().count() > 512
+        || title.chars().any(char::is_control)
+    {
+        return Err(invalid());
+    }
+    if bytes.len() > lib.policy.document_upload_bytes as usize {
+        return Err(error(413, "Word 原件超过本机上限。"));
+    }
+    let review_error = |message: String, diagnostics: Value| {
+        json!({"status":"error","data":[],"page_numbers":[],"diagnostics":diagnostics,
+            "error":message,"model_requests":0,"saved":false})
+    };
+    let Ok(extracted) = mathbank_document::word::extract_docx(bytes) else {
+        return Ok(review_error(
+            "无法安全读取 Word 原件；未生成题卡，已保留上传原件。".into(),
+            json!({"source_format":"docx","source_sha256":super::hash(bytes),
+                "native_word_review_required":true}),
+        ));
+    };
+    let review_diagnostics = || {
+        let locations: Vec<_> = extracted
+            .reviews
+            .iter()
+            .take(16)
+            .map(|r| json!({"code":r.code,"office_xml_range":r.xml_range}))
+            .collect();
+        json!({"source_format":"docx","source_sha256":extracted.source_sha256,
+            "native_word_review_required":true,"word_review_count":extracted.reviews.len(),
+            "word_review_locations":locations})
+    };
+    let (mut draft, images) = match plan(lib, &extracted, title, Some(task_id)) {
+        Ok(p) => p,
+        Err(message) => return Ok(review_error(message, review_diagnostics())),
+    };
+    let mut data = draft["questions"].take();
+    let Some(questions) = data
+        .as_array_mut()
+        .filter(|questions| !questions.is_empty())
+    else {
+        return Ok(review_error(
+            "未在 Word 原件中找到可以可靠分开的题目。".into(),
+            review_diagnostics(),
+        ));
+    };
+    if questions.len() > 500 {
+        return Ok(review_error(
+            "Word 原件题卡超过单份队列上限；请先把副本分成多份。".into(),
+            review_diagnostics(),
+        ));
+    }
+    for question in questions {
+        let number = question["source_number"].as_u64().ok_or_else(invalid)?;
+        question["import_item_id"] = format!("word-{task_id}-{number}").into();
+    }
+    let mut diagnostics = draft["tex_diagnostics"].take();
+    diagnostics["source_sha256"] = extracted.source_sha256.clone().into();
+    let result = json!({"status":"completed","data":data,"page_numbers":[],"diagnostics":diagnostics,
+        "images_copied":images.len(),"model_requests":0,"saved":false});
+    // Leave space in the durable receipt for version and identity metadata.
+    if result.to_string().len() > 7 << 20 {
+        return Ok(review_error(
+            "Word 题卡和归属证据超过单份队列上限；请先把副本分成多份。".into(),
+            review_diagnostics(),
+        ));
+    }
+    publish(lib, &images, true)?;
+    Ok(result)
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+    use mathbank_core::paths::Project;
+
+    #[test]
+    fn retry_reuses_only_exact_published_bytes_and_preserves_conflicts() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp
+            .path()
+            .join(".system_generated/native-validation/p5-word-retry");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join(".mathbank-lab"),
+            "7522ac3aa20f3cfe58eec81697a5934f3568fe8a",
+        )
+        .unwrap();
+        let library = Library::open_lab(Project::open(&root).unwrap()).unwrap();
+        let first = Picture {
+            key: String::new(),
+            part: String::new(),
+            hash: String::new(),
+            url: String::new(),
+            name: "mbqueue-9ea4a5b4-57f8-447d-b5cb-21d9ec0af18e-0-test.png".into(),
+            bytes: b"test-only deterministic asset".to_vec(),
+        };
+        let path = root.join("static/uploads/tmp").join(&first.name);
+        publish(&library, std::slice::from_ref(&first), true).unwrap();
+        let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        publish(&library, std::slice::from_ref(&first), true).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            before
+        );
+        let mut changed = first;
+        changed.bytes[0] = b'w';
+        assert_eq!(
+            publish(&library, std::slice::from_ref(&changed), true)
+                .unwrap_err()
+                .0,
+            409
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"test-only deterministic asset"
+        );
+        assert_eq!(
+            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            1
+        );
+    }
 }

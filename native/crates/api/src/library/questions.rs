@@ -3,6 +3,7 @@ pub(super) mod duplicates;
 mod fillin;
 mod images;
 mod receipts;
+pub(super) use receipts::saved_queue_cards;
 fn boolean(v: &Value) -> Result<bool> {
     if v.is_null() || v == false || v == 0 || v == "0" || v == "false" || v == "" {
         Ok(false)
@@ -45,6 +46,9 @@ pub(super) fn save(
     library: &Library,
     promotions: &mut mathbank_assets::promotion::Promotions,
 ) -> Result<Value> {
+    if editing.is_some() && receipts::has_queue_fields(raw) {
+        return Err(invalid());
+    }
     let project = &library.project;
     for k in ["content", "question_type", "difficulty"] {
         if text(raw, k).is_empty() {

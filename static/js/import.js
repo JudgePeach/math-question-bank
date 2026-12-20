@@ -7199,9 +7199,26 @@
         }
 
 
+        function markNativeQueueSaved(q, card) {
+            q.saved = true;
+            const badge = card?.querySelector('.card-status-badge');
+            if (badge) badge.textContent = q.saved_id === null ? '原题已删除' : '已导入';
+            const checkbox = card?.querySelector('.card-select-checkbox');
+            if (checkbox) { checkbox.checked = false; checkbox.disabled = true; }
+            const button = card?.querySelector('.card-save-btn');
+            if (button) {
+                button.textContent = q.saved_id === null ? '不会再次入库' : '已入库，到题库编辑';
+                button.disabled = true;
+            }
+        }
+
         function updateParsedSavedState(index) {
             const q = parsedQuestionsData[index];
             const card = document.getElementById(`parsed-card-${index}`);
+            if (window.__mathbankNativeOnly && q?.nativeQueueSaved) {
+                markNativeQueueSaved(q, card);
+                return;
+            }
             if (!q || !card || !q.savedSnapshot) return;
             const current = captureParsedQuestionSaveSnapshot(index, q, card);
             q.saved = JSON.stringify(current) === JSON.stringify(q.savedSnapshot);
@@ -7237,6 +7254,7 @@
             }
             const q = parsedQuestionsData[index];
             if (!q) return Promise.resolve(true);
+            if (window.__mathbankNativeOnly && q.nativeQueueSaved) return Promise.resolve(false);
             const options = arguments.length > 1 && arguments[1] ? arguments[1] : {};
             if (parsedBatchSaveInFlight && options.fromBatch !== true) {
                 showToast('批量入库正在进行，请等待完成后再单独导入。', 'info');
@@ -7254,6 +7272,10 @@
 
             const restoreButton = () => {
                 if (!isParsedQuestionSaveContextCurrent(saveGeneration, index, q) || !saveBtn) return;
+                if (window.__mathbankNativeOnly && q.nativeQueueSaved) {
+                    markNativeQueueSaved(q, card);
+                    return;
+                }
                 saveBtn.disabled = Boolean(parsedBatchSaveInFlight);
                 saveBtn.innerHTML = q.saved
                     ? '<i class="fa-solid fa-rotate-right"></i> <span>再次导入</span>'
@@ -7403,6 +7425,12 @@
                     formData.append('import_card_id', projectImport.card_id);
                     formData.append('import_draft_revision', String(projectImport.draft_revision));
                 }
+                const nativeQueueSave = window.__mathbankNativeOnly && q.nativeQueueTaskId
+                    && Number.isInteger(q.nativeQueueCardIndex);
+                if (nativeQueueSave) {
+                    formData.append('native_queue_task_id', q.nativeQueueTaskId);
+                    formData.append('native_queue_card_index', String(q.nativeQueueCardIndex));
+                }
 
                 const response = await fetch('/api/questions', {
                     method: 'POST',
@@ -7439,6 +7467,10 @@
                     : submittedSnapshot;
                 const currentSnapshot = captureSaveSnapshot();
                 if (projectImport && data.question?.id) q.saved_id = data.question.id;
+                if (nativeQueueSave && data.question?.id) {
+                    q.saved_id = data.question.id;
+                    q.nativeQueueSaved = true;
+                }
                 q.savedSnapshot = JSON.parse(JSON.stringify(confirmedSnapshot));
                 q.saved = JSON.stringify(currentSnapshot) === JSON.stringify(confirmedSnapshot);
                 q.modifiedAfterSave = !q.saved;
@@ -7470,10 +7502,13 @@
                     if (q.saved) cb.classList.add('opacity-50');
                     else cb.classList.remove('opacity-50');
                 }
+                if (q.nativeQueueSaved) markNativeQueueSaved(q, card);
                 if (typeof updateSelectedCount === 'function') updateSelectedCount();
                 if (options.suppressToast !== true) {
                     if (data.warning) {
                         showToast(String(data.warning), 'warning');
+                    } else if (q.nativeQueueSaved && q.modifiedAfterSave) {
+                        showToast(`第 ${index + 1} 题已保存提交时的内容；其后的修改仍在题卡，请到题库编辑原题。`, 'info');
                     } else {
                         showToast(q.saved ? `第 ${index + 1} 题导入成功！`
                             : `第 ${index + 1} 题已导入；保存期间的新修改仍待导入。`, q.saved ? 'success' : 'info');
@@ -7484,6 +7519,7 @@
                     loadQuestions();
                 }
                 window.MathBankDocumentImportSession?.saveSoon();
+                if (q.nativeQueueSaved) window.MathBankDocumentImportSession?.flush();
                 return true;
             })().catch(err => {
                 if (isParsedQuestionSaveContextCurrent(saveGeneration, index, q)) {
@@ -8987,6 +9023,8 @@
                     && (allowUnsaved || !parsedQuestionsData.some(question => !question.saved));
             },
             options(kind) {
+                if (window.__mathbankNativeOnly) return kind === 'pdf'
+                    ? {pdf_strategy: 'native_preferred', page_range: ''} : {};
                 if (kind === 'docx') {
                     return {docx_verify_suspicions: String(selectedDocxSourceVerification())};
                 }
@@ -9007,6 +9045,18 @@
                 parsedQuestionsData.forEach((question, index) => updateParsedSavedState(index));
                 return window.MathBankDocumentImportSession.snapshotQueueReview();
             },
+            applySavedCards(taskId, saved) {
+                if (!window.__mathbankNativeOnly || taskId !== window.currentPdfTaskId) return;
+                parsedQuestionsData.forEach((q, index) => {
+                    if (q.nativeQueueTaskId !== taskId || !Number.isInteger(q.nativeQueueCardIndex)
+                            || !Object.hasOwn(saved, q.nativeQueueCardIndex)) return;
+                    q.nativeQueueSaved = true;
+                    q.saved_id = saved[q.nativeQueueCardIndex];
+                    markNativeQueueSaved(q, document.getElementById(`parsed-card-${index}`));
+                });
+                updateSelectedCount();
+                window.MathBankDocumentImportSession?.flush();
+            },
             show(job) {
                 const session = window.MathBankDocumentImportSession;
                 const task = job.task;
@@ -9022,16 +9072,19 @@
                 document.getElementById('importLatexContent').value = '';
                 document.getElementById('texFileName').textContent = job.name;
                 document.getElementById('importPaperTitle').value = job.title;
+                document.getElementById('documentQueuePanel').open = true;
                 updateImportSourceView(job.kind);
                 const questions = JSON.parse(JSON.stringify(job.questions));
                 session.begin({documentType: job.kind, taskId: job.taskId, clientRequestId: job.id,
+                    nativeQueue: window.__mathbankNativeOnly === true,
                     phase: task.status, paperTitle: job.title, partial: task.partial === true,
                     diagnostics: task.diagnostics, canResume: task.can_resume, resumeAction: task.resume_action,
                     sourceAvailable: task.source_available, projectId: task.project_id, projectRevision: task.project_revision});
                 session.showQuestions(questions);
                 renderSourceIntegrityReport(task.diagnostics);
                 session.completed(task, parsedQuestionsData);
-                startDocumentResultRetention(job.taskId);
+                if (window.__mathbankNativeOnly) this.applySavedCards(job.taskId, task.saved_cards || {});
+                else startDocumentResultRetention(job.taskId);
                 document.getElementById('importPlaceholder').classList.add('hidden');
                 document.getElementById('importLoadingState').classList.add('hidden');
                 document.getElementById('parsedQuestionsWrapper').classList.remove('hidden');
