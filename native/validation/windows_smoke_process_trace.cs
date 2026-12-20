@@ -8,6 +8,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Win32;
 
 public static class WindowsSmokeProcessTrace
 {
@@ -68,6 +69,8 @@ public static class WindowsSmokeProcessTrace
     static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int GetWindowTextW(IntPtr window, StringBuilder title, int length);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassNameW(IntPtr window, StringBuilder name, int length);
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool PostMessageW(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll")]
@@ -94,7 +97,7 @@ public static class WindowsSmokeProcessTrace
         }) + "\"";
     }
 
-    static IntPtr VisibleMathBankWindow(uint app)
+    static IntPtr VisibleMathBankWindow(uint app, bool dialog)
     {
         IntPtr result = IntPtr.Zero;
         EnumWindows(delegate (IntPtr window, IntPtr ignored) {
@@ -104,10 +107,22 @@ public static class WindowsSmokeProcessTrace
             var title = new StringBuilder(128);
             GetWindowTextW(window, title, title.Capacity);
             if (!String.Equals(title.ToString(), "MathBank", StringComparison.Ordinal)) return true;
+            var kind = new StringBuilder(128);
+            GetClassNameW(window, kind, kind.Capacity);
+            if ((kind.ToString() == "#32770") != dialog) return true;
             result = window;
             return false;
         }, IntPtr.Zero);
         return result;
+    }
+
+    static string RuntimeRegistration(string key)
+    {
+        const string id = @"\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+        var value = Registry.GetValue(key + id, "pv", null) as string;
+        Version version;
+        return Version.TryParse(value, out version) && version > new Version(0, 0, 0, 0) ?
+            version.ToString() : "missing";
     }
 
     public static int Run(string exe, string directory, string[] args, string events, bool gui)
@@ -116,13 +131,10 @@ public static class WindowsSmokeProcessTrace
             throw new InvalidOperationException("Expected the Windows x64 smoke harness");
         var root = new Startup();
         root.cb = (uint)Marshal.SizeOf(typeof(Startup));
-        if (!gui)
-        {
-            root.flags = 0x100; // STARTF_USESTDHANDLES, capture the check command's JSON.
-            root.input = GetStdHandle(-10);
-            root.output = GetStdHandle(-11);
-            root.error = GetStdHandle(-12);
-        }
+        root.flags = 0x100; // STARTF_USESTDHANDLES, also capture GUI startup errors.
+        root.input = GetStdHandle(-10);
+        root.output = GetStdHandle(-11);
+        root.error = GetStdHandle(-12);
         var cmd = new StringBuilder(Quote(exe));
         foreach (var arg in args) cmd.Append(" ").Append(Quote(arg));
         var active = new HashSet<uint>();
@@ -145,21 +157,29 @@ public static class WindowsSmokeProcessTrace
                 writer.WriteLine("desktop\t" + (haveName && station.ToString() == "WinSta0" ?
                     "interactive-station" : "noninteractive-or-unknown") + "\tsession-" +
                     Process.GetCurrentProcess().SessionId);
+                writer.WriteLine("webview2-runtime\tmachine-" +
+                    RuntimeRegistration(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node") +
+                    "\tuser-" + RuntimeRegistration(@"HKEY_CURRENT_USER\SOFTWARE"));
             }
             writer.WriteLine("observer\tlaunch");
             ProcessInfo child;
-            Require(CreateProcessW(exe, cmd, IntPtr.Zero, IntPtr.Zero, !gui, DebugProcess,
+            Require(CreateProcessW(exe, cmd, IntPtr.Zero, IntPtr.Zero, true, DebugProcess,
                 IntPtr.Zero, directory, ref root, out child), "CreateProcessW");
             CloseHandle(child.thread);
             CloseHandle(child.process);
             Require(DebugSetProcessKillOnExit(true), "DebugSetProcessKillOnExit");
             while (active.Count > 0 || !code.HasValue)
             {
-                if (gui && !closeRequested && webview.Count > 0 && active.Contains(child.pid))
+                if (gui && !closeRequested && active.Contains(child.pid))
                 {
                     // Inspect the same desktop directly, not a global CIM
                     // process snapshot or another PowerShell per poll.
-                    var window = VisibleMathBankWindow(child.pid);
+                    if (VisibleMathBankWindow(child.pid, true) != IntPtr.Zero)
+                    {
+                        writer.WriteLine("error-dialog\t" + child.pid);
+                        throw new InvalidOperationException("MathBank showed a startup error dialog; see application stderr");
+                    }
+                    var window = webview.Count > 0 ? VisibleMathBankWindow(child.pid, false) : IntPtr.Zero;
                     if (window != IntPtr.Zero)
                     {
                         writer.WriteLine("visible\t" + child.pid);

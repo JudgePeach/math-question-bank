@@ -16,7 +16,7 @@ const observerSource = fileURLToPath(new URL('./windows_smoke_process_trace.cs',
 const runtimeChild = /^(python|pypy|uvicorn|mathbank_python|node|pip)|^py(w)?\.exe$/i;
 const encoded = script => Buffer.from(script, 'utf16le').toString('base64');
 const traceScript = encoded(
-    '$ErrorActionPreference="Stop";' +
+    '$ErrorActionPreference="Stop";$ProgressPreference="SilentlyContinue";' +
     '$cfg=ConvertFrom-Json -InputObject $env:MATHBANK_SMOKE_TRACE;' +
     'Remove-Item Env:MATHBANK_SMOKE_TRACE;' +
     'try {$null=[Reflection.Assembly]::LoadFrom($cfg.observer);' +
