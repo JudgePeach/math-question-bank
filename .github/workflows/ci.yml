@@ -1,4 +1,4 @@
-name: CI
+name: Native CI
 
 on:
   push:
@@ -11,328 +11,162 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUSTUP_TOOLCHAIN: stable
+
+# No downloads of app runtimes, signing, releases, test artifact uploads or
+# access to existing libraries. Hosted jobs are not clean-system certification.
+# Removed legacy launcher/Pillow/pip/Pandoc-installation tests are reproducible
+# separately from the frozen history, not by this source-only workflow:
+# 9ffe3ee54430db0b7055ddc6a61da27410180cff
 jobs:
-  test:
-    name: Python ${{ matrix.python-version }} / tests and static JS
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.10", "3.14"]
+  source-and-js:
+    name: Source policy and shared JavaScript
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
-      - name: Install locked dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
-      - name: Verify dependency consistency
-        run: python -m pip check
-      - name: Run test suite
-        run: python -m pytest tests/
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Parse browser JavaScript
+      - name: Reject Python sources, runtime bundles and private local state
+        run: node .github/workflows/source-guard.mjs
+      - name: Parse shipped JavaScript and CI helpers
         shell: bash
         run: |
-          for script in static/js/*.js; do
+          for script in static/js/*.js .github/workflows/*.mjs native/packaging/*.mjs native/validation/*.mjs; do
             node --check "$script"
           done
+      - name: Exercise desktop IPC and source-only handoff with synthetic JS fixtures
+        run: |
+          node --test native/validation/p7_client_test.mjs native/validation/p11_workspace_handoff.test.mjs native/packaging/candidate.test.mjs
 
-  sharing-windows:
-    name: Native sharing round trip / Windows Python 3.10
+  rust-linux:
+    name: Rust core contracts / Linux x64
+    needs: source-and-js
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Rust tools
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
+      - name: Check workspace formatting
+        run: cargo fmt --manifest-path native/Cargo.toml --all --check
+      - name: Lint default native core crates
+        run: cargo clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
+      - name: Test native storage, sharing, receipts, assets, search and API
+        run: cargo test --locked --manifest-path native/Cargo.toml --all-targets
+      # Default members are the Rust core. GUI/toolkit builds run below.
+
+  windows:
+    name: Windows x64 native desktop, package and WebView2
+    needs: source-and-js
     runs-on: windows-2022
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
-      - name: Install locked application and test dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
-      - name: Create a source-only checkout in a Chinese and space path
-        shell: python {0}
-        run: |
-          import os
-          from pathlib import Path
-          import shutil
-          import subprocess
-          import uuid
-
-          root = Path.cwd()
-          target = Path(os.environ["RUNNER_TEMP"]) / ("MathBank 中文 空格 分享-" + uuid.uuid4().hex)
-          target.mkdir()
-          tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode("utf-8").split("\0")
-          for name in filter(None, tracked):
-              relative = Path(name)
-              source = root / relative
-              if not source.is_file():
-                  continue
-              if any(part in {".git", ".system_generated", "uploads", "data_backup", "venv", "static_副本"} for part in relative.parts):
-                  continue
-              if source.name.startswith(".env") and name != ".env.example":
-                  continue
-              destination = target / relative
-              destination.parent.mkdir(parents=True, exist_ok=True)
-              shutil.copy2(source, destination)
-          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
-              output.write("MATHBANK_SHARING_QA_ROOT=" + str(target) + "\n")
-      - name: Exercise native backup, sharing, rollback and task receipts
-        shell: pwsh
-        run: |
-          Set-Location -LiteralPath $env:MATHBANK_SHARING_QA_ROOT
-          python -B -m pytest tests/test_gitignore_privacy.py tests/test_storage_access.py tests/test_windows_launcher.py tests/test_library_transfer_storage_api.py tests/test_library_transfer_windows.py tests/test_library_transfer.py tests/test_library_transfer_api.py tests/test_library_transfer_tasks.py tests/test_library_transfer_tasks_api.py tests/test_library_transfer_upload.py tests/test_library_transfer_record_memory.py tests/test_library_transfer_batch_import.py tests/test_library_transfer_batch_export.py tests/test_raster_validation.py tests/test_question_fingerprint_batches.py tests/test_question_duplicates.py tests/test_sync_exchange_catalog_memory.py tests/test_sync_batch_export.py tests/test_question_reference_batches.py tests/test_asset_security.py tests/test_full_backup.py -q --junitxml=sharing-windows.xml
-      - name: Preserve native regression diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: sharing-windows-results
-          path: ${{ env.MATHBANK_SHARING_QA_ROOT }}/sharing-windows.xml
-          if-no-files-found: ignore
-
-  pandoc-native:
-    name: Native Pandoc installation / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, windows-2022]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.10"
-      - name: Install isolated test runner
-        run: python -m pip install --disable-pip-version-check pytest==9.0.3
-      - name: Verify real download, Unicode paths, OMML and cached reinstallation
-        env:
-          MATHBANK_TEST_PANDOC_NATIVE: "1"
-        run: python -m pytest --noconftest tests/test_runtime_components.py
-
-  release-guards:
-    name: Release guards / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, windows-2022]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.10"
-      - name: Install guard-test runner
-        run: python -m pip install --disable-pip-version-check pytest==9.0.3
-      - name: Run Release and launcher guard tests without app conftest
-        run: python -m pytest --noconftest tests/test_release_hardening.py tests/test_windows_launcher.py
-      - name: Build, package, and import-smoke the embedded Windows runtime
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          python -c "from scripts import build_release as b; b.clean_directories(); b.download_python(); b.download_and_extract_sqlite(); b.download_and_extract_msvc_runtime(); b.configure_python_path(); b.download_and_extract_wheels(); b.copy_app_files(b.BUILD_DIR, b.WINDOWS_LAUNCHER_NAME); b.create_launcher(); b.validate_windows_runtime(b.BUILD_DIR); b.zip_release()"
-      - name: Start and reopen the packaged Windows service
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $PWD 'dist\MathBank-Windows-x64.zip'
-          $testRoot = Join-Path $env:RUNNER_TEMP (
-            'MathBank 中文 空格 启动-' + [Guid]::NewGuid().ToString('N')
-          )
-          New-Item -ItemType Directory -Path $testRoot | Out-Null
-          Expand-Archive -LiteralPath $archive -DestinationPath $testRoot
-          $launcher = Join-Path $testRoot '启动题库系统.bat'
-          $statePath = Join-Path $testRoot '.system_generated\server-state.json'
-          $env:MATHBANK_NO_PAUSE = '1'
-          $env:MATHBANK_NO_BROWSER = '1'
-          $stateDirectory = Join-Path $testRoot '.system_generated'
-          New-Item -ItemType Directory -Path $stateDirectory | Out-Null
-          Set-Content -LiteralPath $statePath -Value 'invalid old state'
-          Set-Content -LiteralPath (Join-Path $stateDirectory 'installed-release-manifest.json') `
-            -Value 'invalid historical manifest'
-          $sleeper = Start-Process -FilePath "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" `
-            -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 300') -PassThru
-          Set-Content -LiteralPath (Join-Path $stateDirectory 'server.pid') -Value $sleeper.Id
-
-          function Invoke-PackagedLauncher {
-            # Pass cmd's command line verbatim, without PowerShell re-quoting it.
-            $start = [Diagnostics.ProcessStartInfo]::new()
-            $start.FileName = $env:ComSpec
-            $start.Arguments = '/d /s /c ""{0}""' -f $launcher
-            $start.UseShellExecute = $false
-            $start.RedirectStandardOutput = $true
-            $start.RedirectStandardError = $true
-            $start.StandardOutputEncoding = [Text.Encoding]::UTF8
-            $start.StandardErrorEncoding = [Text.Encoding]::UTF8
-            $process = [Diagnostics.Process]::Start($start)
-            $stdout = $process.StandardOutput.ReadToEndAsync()
-            $stderr = $process.StandardError.ReadToEndAsync()
-            $process.WaitForExit()
-            $output = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
-            $exitCode = $process.ExitCode
-            $process.Dispose()
-            Write-Host $output
-            if ($exitCode -ne 0) {
-              throw "Packaged launcher failed with exit code $exitCode."
-            }
-            if ($output.Contains("��")) {
-              throw 'Packaged launcher output contains Unicode replacement characters.'
-            }
-            if ($output -match '(?i)is not recognized as an internal or external command') {
-              throw 'cmd.exe parsed part of the packaged launcher output as a command.'
-            }
-          }
-
-          try {
-            Invoke-PackagedLauncher
-            $first = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
-            if ($null -eq (Get-Process -Id ([int]$first.pid) -ErrorAction SilentlyContinue)) {
-              throw 'The first packaged service process is not running.'
-            }
-
-            Invoke-PackagedLauncher
-            $second = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
-            if ([string]$second.launch_id -ne [string]$first.launch_id) {
-              throw 'A repeated double click replaced the existing service.'
-            }
-            $sleeper.Refresh()
-            if ($sleeper.HasExited) {
-              throw 'The launcher stopped an unrelated process from an old PID file.'
-            }
-
-            $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:8000/healthz')
-            $request.Proxy = $null
-            $request.KeepAlive = $false
-            $request.Timeout = 2000
-            $response = $request.GetResponse()
-            $reader = New-Object IO.StreamReader($response.GetResponseStream())
-            $health = ($reader.ReadToEnd() | ConvertFrom-Json)
-            $response.Close()
-            if ([string]$health.server_instance_id -ne [string]$second.launch_id) {
-              throw 'Health response is not bound to the restarted launch ID.'
-            }
-          }
-          finally {
-            $sleeper.Refresh()
-            if (-not $sleeper.HasExited) {
-              $sleeper.Kill()
-              $sleeper.WaitForExit()
-            }
-            if (Test-Path -LiteralPath $statePath -PathType Leaf) {
-              try {
-                $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
-                $token = (Get-Content -LiteralPath (
-                  Join-Path $testRoot '.system_generated\local_token'
-                ) -Raw).Trim()
-                $request = [Net.HttpWebRequest]::Create(
-                  'http://127.0.0.1:8000/api/shutdown'
-                )
-                $request.Proxy = $null
-                $request.KeepAlive = $false
-                $request.Timeout = 2000
-                $request.Method = 'POST'
-                $request.Headers.Add('X-Local-Token', $token)
-                $request.Headers.Add('X-MathBank-Launch-ID', [string]$state.launch_id)
-                $request.ContentLength = 0
-                $shutdownResponse = $request.GetResponse()
-                $shutdownResponse.Close()
-                for ($attempt = 0; $attempt -lt 20; $attempt++) {
-                  Start-Sleep -Milliseconds 250
-                  if ($null -eq (Get-Process -Id ([int]$state.pid) -ErrorAction SilentlyContinue)) {
-                    break
-                  }
-                }
-                if ($null -ne (Get-Process -Id ([int]$state.pid) -ErrorAction SilentlyContinue)) {
-                  throw 'The restarted service did not exit cooperatively during cleanup.'
-                }
-              }
-              catch {
-                Write-Error "Cooperative CI cleanup failed: $($_.Exception.Message)"
-              }
-            }
-            Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
-          }
-      - name: Parse macOS launcher
-        if: runner.os == 'macOS'
-        shell: bash
-        run: bash -n '启动题库系统.command'
-      - name: Install macOS external storage test dependencies
-        if: runner.os == 'macOS'
-        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
-      - name: Verify external volume storage on macOS
-        if: runner.os == 'macOS'
-        run: python -m pytest -q tests/test_tiered_storage.py
-
-
-  pillow-windows311:
-    name: Pillow 13 application / Windows Python 3.11
-    runs-on: windows-2022
-    timeout-minutes: 45
-    env:
-      PYTHONUTF8: "1"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          check-latest: true
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install locked application and test dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
-      - name: Verify actual Windows runtime and native imports
-        shell: python {0}
+      - name: Select native Rust target
+        shell: pwsh
         run: |
-          from pathlib import Path
-          import sys
-          import sqlite3
-          import PIL
-          import pymupdf
-          import pdf_inspector
+          rustup toolchain install stable --profile minimal --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((rustc -vV) -notcontains 'host: x86_64-pc-windows-msvc') { throw 'Unexpected Windows arch/toolchain' }
+      - name: Test native Windows workspace
+        run: cargo test --locked --manifest-path native/Cargo.toml --workspace --all-targets
+      - name: Build the native CLI (not a bundled interpreter)
+        run: cargo build --locked --manifest-path native/Cargo.toml -p mathbank-cli
+      - name: Build and verify the unsigned local portable package
+        id: candidate
+        shell: pwsh
+        run: |
+          $candidate = node native/packaging/candidate.mjs build --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not ($candidate -is [string]) -or -not (Test-Path -LiteralPath $candidate -PathType Container)) {
+            throw 'Packaging did not return a single candidate directory'
+          }
+          node native/packaging/candidate.mjs verify $candidate
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "directory=$candidate" >> $env:GITHUB_OUTPUT
+      - name: Exercise actual isolated native desktop and optional loopback entry
+        env:
+          CANDIDATE: ${{ steps.candidate.outputs.directory }}
+        shell: pwsh
+        run: |
+          node .github/workflows/native-entry-smoke.mjs (Join-Path $env:CANDIDATE 'portable\MathBank.exe') native/target/debug/mathbank.exe
+      - name: Require actual WebView2 first launch and reopen
+        env:
+          CANDIDATE: ${{ steps.candidate.outputs.directory }}
+        shell: pwsh
+        run: |
+          node native/validation/no_python_windows_smoke.mjs $env:CANDIDATE
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node native/packaging/candidate.mjs verify $env:CANDIDATE
 
-          assert sys.platform == "win32", sys.platform
-          assert sys.version_info[:2] == (3, 11), sys.version
-          assert PIL.__version__ == "13.0.0", PIL.__version__
-          runtime = (sys.version + "\nPillow " + PIL.__version__
-                     + "\nSQLite " + sqlite3.sqlite_version + "\n")
-          print(runtime, end="")
-          Path("runtime-windows311.txt").write_text(runtime, encoding="utf-8")
-      - name: Verify dependency consistency
-        run: python -m pip check
-      - name: Exercise native Windows locks and image decoding
-        shell: pwsh
-        run: |
-          python -m pytest -q tests/test_document_project_windows_locks.py tests/test_asset_lifecycle.py tests/test_asset_security.py tests/test_raster_validation.py tests/test_processing_limits.py --durations=15 --junitxml=focused-windows311.xml | Tee-Object -FilePath focused-windows311.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Run Windows application regression suite
-        shell: pwsh
-        run: |
-          python -m pytest -q tests/ --durations=25 --junitxml=full-windows311.xml | Tee-Object -FilePath full-windows311.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Preserve native Windows diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
+  macos:
+    name: macOS native build and headless entry / ${{ matrix.arch }}
+    needs: source-and-js
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            arch: x86_64
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: pillow-windows311-results
-          path: |
-            runtime-windows311.txt
-            focused-windows311.xml
-            focused-windows311.log
-            full-windows311.xml
-            full-windows311.log
-          if-no-files-found: warn
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check native runner and Rust architecture
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+          EXPECTED_TARGET: ${{ matrix.target }}
+        run: |
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustc -vV | grep -Fx "host: $EXPECTED_TARGET"
+      - name: Test native macOS workspace
+        run: cargo test --locked --manifest-path native/Cargo.toml --workspace --all-targets
+      - name: Build the native CLI
+        run: cargo build --locked --manifest-path native/Cargo.toml -p mathbank-cli
+      - name: Build and verify the unsigned native application
+        id: candidate
+        shell: bash
+        env:
+          EXPECTED_TARGET: ${{ matrix.target }}
+        run: |
+          candidate="$(node native/packaging/candidate.mjs build --target "$EXPECTED_TARGET")"
+          test -d "$candidate"
+          node native/packaging/candidate.mjs verify "$candidate"
+          printf 'directory=%s\n' "$candidate" >> "$GITHUB_OUTPUT"
+      - name: Check actual executable in the .app and the optional loopback entry
+        # No Finder interaction, installed-runtime matrix, signing, or
+        # notarization is implied by this hosted headless test.
+        env:
+          CANDIDATE: ${{ steps.candidate.outputs.directory }}
+        shell: bash
+        run: |
+          plutil -lint "$CANDIDATE/MathBank.app/Contents/Info.plist"
+          test -x "$CANDIDATE/MathBank.app/Contents/MacOS/MathBank"
+          node .github/workflows/native-entry-smoke.mjs "$CANDIDATE/MathBank.app/Contents/MacOS/MathBank" native/target/debug/mathbank
+          node native/packaging/candidate.mjs verify "$CANDIDATE"

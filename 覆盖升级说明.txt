@@ -1,38 +1,28 @@
-MathBank 便携包覆盖升级
+MathBank 原生候选：不要覆盖升级
 
-1. 先创建一份可验证完整备份。
-2. 在网页右上角点击电源按钮安全关闭，确认服务已停止。
-3. 将新版 ZIP 解压到一个临时新目录。
-4. 打开新版文件夹，只复制其中的“内容”到原项目目录。
-   - Windows：先把原目录中的 python 文件夹改为一个未占用的备份名，例如 python-before-upgrade，再将新版解压目录里的内容复制到原目录，选择替换同名文件。确认新版可用后再决定是否删除旧运行时备份。
-   - macOS 默认用 Finder 分两次复制。先在新版解压目录按 Command + Shift + . 显示隐藏文件。
-     第一次：把新版目录里除 static 以外的内容复制到原题库目录，覆盖同名程序文件。
-     第二次：打开新版和旧版的 static 文件夹，只把新版 static 中除 uploads 以外的内容复制进旧版 static，覆盖同名程序文件。旧的 static/uploads 留在原处，不要替换整个旧 static 文件夹。
-   - macOS 终端备用方式：输入 /usr/bin/ditto 和一个空格，拖入新版解压文件夹，再输入空格并拖入原题库文件夹。确认顺序是“新版目录 原题库目录”，再按回车。
-5. 双击新版启动器，自动检查 Python 和依赖并打开题库。旧状态与 Release 清单不再阻止启动。
-   日常重复双击会直接打开已有服务；更新后若仍显示旧版本，请先用网页电源按钮关闭服务，再启动。
+本目录的当前源码使用 Rust / Tauri。旧版「启动题库系统.bat」与
+「启动题库系统.command」只属于历史 Python 版本，在当前 main 不再提供。
+不会安装 Python、下载运行环境、接管旧库或自动迁移。
 
-不要删除原项目目录。升级会保护：
-- 根目录数据库及 .db-wal / .db-shm
-- .env
-- data_backup/
-- static/uploads/
-- .system_generated/
-- venv/
+1. 保留旧应用及原题库目录。保存手头编辑，按旧应用的正常方式关停。
+   核验一份单独备份；配置、密钥、旧浏览器/草稿、原始文档、外置资料及
+   历史工作稿另存，不能假定题库备份已包含所有这些内容。
+2. 把已核对的原生候选放到新的独立目录。不要把任一文件夹的内容覆盖到旧目录。
+   Windows x64 运行候选内的 portable\MathBank.exe；需系统 WebView2。
+   macOS 仅使用已按本机架构构建、核对的 MathBank.app，不绕过系统安全检查。
+3. 建新的空试用库，或重开已登记试用库。没有任何步骤把旧正式目录登记为试用库。
+   Windows PowerShell（替换路径；新目录必须不存在，父目录必须已存在）：
+     & 'C:\MathBank-Candidate\portable\MathBank.exe' --new-library 'C:\MathBank-Lab-New'
+     & 'C:\MathBank-Candidate\portable\MathBank.exe' --library 'C:\MathBank-Lab-New'
+   macOS（替换实际 .app 路径，先核对系统签名/架构要求）：
+     '/absolute/path/to/MathBank.app/Contents/MacOS/MathBank' --new-library "$HOME/MathBank-Lab-New"
+     '/absolute/path/to/MathBank.app/Contents/MacOS/MathBank' --library "$HOME/MathBank-Lab-New"
+   先关掉打开同一个试用库的旧实例，再用第二条命令重开。无参数运行仅使用该程序
+   专用的默认库：Windows 为 EXE 旁 MathBank-data；macOS 为当前用户
+   Library/Application Support/local.mathbank.desktop-p10。
+4. 核对试用库、题图及试卷输出后，继续保留旧程序和原库。若要回退，先另存
+   新版新增数据，再在旧应用原路径打开其原来的库。不要用旧备份覆盖新增数据。
 
-Windows 10/11 x64 便携包内置完整 Python 与应用本地 VC++ 运行时，无需另行安装。macOS 包不内置 Python，运行前请确认本机已安装 Python 3.10 或更高版本；启动器会自动检测可用 Python 并创建或修复 venv，如未检测到合格版本则提示安装并停止启动。首次创建 venv 或修复环境/依赖变化时需要联网。
-
-Pillow 依赖与可选的 macOS Python 迁移：
-- 本次不强制更换解释器。Windows 便携包继续使用 Python 3.10；源码/macOS 项目环境使用 Python 3.11 及以上时安装 Pillow 13.0.0，Python 3.10 继续使用 12.3.0，后者的已知图片解码安全问题仍然存在。
-- macOS 启动器保留可用的旧 venv；仅安装新 Python 不会替换它。没有 venv 时，python3 也可能仍指向旧解释器，不能据此认定已完成迁移。
-- 若自行选择迁移，先确认新 Python 支持本机 macOS，保存编辑、完整备份并网页关闭服务；保留原项目目录、配置、图片与 .system_generated/，继续使用原浏览器、原网址和端口。完整备份不包含 .env 或浏览器草稿。
-- 把旧 venv 改为未占用的备份名（例如 venv-before-python-upgrade），在终端进入原项目目录，以新解释器的明确路径重建 venv。示例：
-  "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13" -m venv venv
-  上述 3.13 路径须按实际安装情况替换，不要仅使用可能指向旧版的 python3。
-- 联网双击启动题库系统.command，待安装依赖并就绪后，在原项目目录运行：
-  ./venv/bin/python -c 'import sys, PIL; print(sys.version); print(PIL.__version__)'
-  核对 Python 为所选的 3.11 及以上、Pillow 为 13.0.0，并检查题目、图片和草稿，再考虑删除旧环境。失败时关闭服务，保留新环境供排查，将备存旧 venv 恢复原名。仅更换 Python 环境不改变数据库结构；同时回退程序时仍须遵守下述回退规则。
-
-从 3.1.0 升到 3.1.1：按以上步骤覆盖。两版使用相同的数据库结构。请从原浏览器、原网址和端口打开，核对版本号和一道带图旧题。
-
-从 3.0.3 升到 3.1.0 或 3.1.1：首次启动在数据库结构迁移前创建并校验快照，并保留既有教材分类、标签和图片。请从原浏览器、原网址和端口打开，核对设置中的版本和常用题目。升级后的数据库不应直接交给旧版本程序。若需回退，请先安全关闭服务，再使用升级前的完整备份恢复。
+源码编译、候选包装与平台限制见 README.md。此说明不是正式库迁移、签名或发版许可。
+复查旧 Python 教程/启动器只在另建的独立工作树中用固定提交
+9ffe3ee54430db0b7055ddc6a61da27410180cff；不把它们复制回当前 main。

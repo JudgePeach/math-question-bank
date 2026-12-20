@@ -30,7 +30,7 @@ WebView2。复跑证据写入本地忽略目录，不进入源码包；任何新
 ## 验收路径
 
 1. **锁定待测实物。** 对来源清单、锁文件、构建输入、目标架构、工具链、未签名/签名状态分开留档。验证前后复查 SHA-256；测试晚于构建且使用相同字节的复制件，不能只靠同版本号、源码树或文件名判同一包。Windows EXE 和两个 macOS 架构各存独立结论；签名、公证、Gatekeeper、第三方法律/发行组件许可是另行审批的发布门。
-2. **区分宿主与客体。** 在开发机可跑下方 Python 驱动（仅 QA，不属于产品），不能把它或开发运行时安装进声称没有 Python/pip/Node 的客体。干净客体须保留原始镜像/快照身份、OS/构建号、CPU 架构和系统 WebView 状态；使用原生系统工具核对软件安装/镜像和文件白名单、记录程序创建事件及退出后的子进程。PATH 和静态 PE/Mach-O 检查只作补充，不能排除瞬时或脱离父进程的子进程。
+2. **区分宿主与客体。** 下方命令用于当前 `main` 的开发宿主，不要把 QA 或开发运行时安装进声称没有 Python/pip/Node 的客体。干净客体须保留原始镜像/快照身份、OS/构建号、CPU 架构和系统 WebView 状态；使用原生系统工具核对软件安装/镜像和文件白名单、记录程序创建事件及退出后的子进程。PATH 和静态 PE/Mach-O 检查只作补充，不能排除瞬时或脱离父进程的子进程。
 3. **从实际入口走同一合成用例。** 在 Windows Explorer 或 macOS Finder 直接打开复制件，验证首开/重开、第二实例锁、中文空格路径、只读/无关目录拒绝。验证查题/图片/公式、编辑与关联、Agent 原调用、分享与备份还原、试卷/答题卡、单份和队列导入、关闭与故障恢复。逐条标注依赖缺失时预期拒绝和实际出件；不能将缺组件、错误页、OCR 或疑难公式的不支持改记为通过。未配置真实付费模型；模拟服务仅限边界明确的合成验证。
 4. **校验持久数据。** 对冻结导出的合成库和试用副本分别核对 SQLite 完整性/外键、全部业务记录、题文/图片 SHA 和关系，验证 Schema 16、指纹 v3、分享 ZIP v1 与备份 v1–v3；校对文档工程、外置索引和配置是否在备份范围之外。已接受的队列在退出/重启后只按同一编号恢复；只有明确入库才写，已确认的回执不重放。旧浏览器草稿/选题篮/卷面/可迁移队列须经显式导出、预览和导入，不携带令牌/凭据，不混入正式库。
 5. **先演练回退，再考虑批准。** 只用合成库练习停旧服务、独占运行锁、验证备份、创建新目录及回退，校验新旧副本没有串库。回退要先隔离并归档新版新增数据，不能用旧备份直接覆盖；保留旧 EXE 与原库原位。双平台关键操作和连续试用均完成、且零未解决的数据损坏、内容丢失、阻断性兼容差异，才具备请求正式切换审批的条件。本预检不启动旧正式服务、不迁移原库、不签名、不发布。
@@ -42,16 +42,14 @@ WebView2。复跑证据写入本地忽略目录，不进入源码包；任何新
 ```powershell
 $Candidate = '<已核对的候选目录>'
 $Exe = Join-Path $Candidate 'portable\MathBank.exe'
-$Evidence = '<新的本地忽略输出目录>'
 Get-FileHash -LiteralPath $Exe -Algorithm SHA256
 Get-AuthenticodeSignature -FilePath $Exe
-python -B -X utf8 -m native.packaging.candidate verify $Candidate
-python -B -X utf8 -m native.validation.p10_package_windows_smoke $Candidate --gui
-python -B -X utf8 -m native.validation.p10_document_queue $Exe
-# 有已配置的 XeLaTeX 和模板时才把 PDF 实物作为通过项：
-python -B -X utf8 -m native.validation.p10_pdf_window $Exe --evidence $Evidence
+node native/packaging/candidate.mjs verify $Candidate
+node native/validation/no_python_windows_smoke.mjs $Candidate
 Get-FileHash -LiteralPath $Exe -Algorithm SHA256
 ```
+
+这不会代替混合队列、答题卡及关键工作流的专门 GUI 验收。历史 Python 驱动只可按[固定历史工作树](README.md#历史-python-报告)复验旧案例，不能作为当前 `main` 的可用命令。
 
 另见 [候选包装与各架构检查](../packaging/README.md) 和
 [P10 范围与明确缺口](p10_status.md)。带本机 MuPDF SDK 的开发版结果不向

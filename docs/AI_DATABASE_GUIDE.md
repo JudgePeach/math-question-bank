@@ -1,24 +1,25 @@
 # Agent 只读取题指南
 
-> 原生重构分支可在隔离副本上将下文 `python3 -m scripts.search_questions` 换成 `native\target\release\mathbank.exe search "D:\MathBank-Lab"`。传入含 Schema 16 数据库的绝对目录。该命令默认输出 Markdown，`--format json` 输出 JSON，只有本机命令行会给出图片本地路径。也可用 `mathbank agent-search <绝对目录> --query 函数 --page-size 10` 获取不含本地路径的候选 JSON；可选 `--index` 在本次只读快照上建立临时三元索引，关闭即释放。HTTP 接口仍由原版提供。
+> 当前命令行使用原生 Rust `mathbank`；HTTP 由显式启动的本机 Axum 服务提供。下例只使用含 Schema 16 的合成库或明确隔离副本，不需要 Python，也不启动桌面程序。旧 Python 指令请查[固定历史工作树](../native/validation/README.md#历史-python-报告)。
 
 本指南面向通过终端或本地 HTTP 接口读取 MathBank 的 Agent。先确认可用条件和知识点编码，再分页检索候选。选定后读取完整题目、配图和必要依据，向用户报告网页可查的 `#题号`。
 
-命令行入口为 `scripts.search_questions`；查询使用只读 SQLite 连接和同一读取快照，不初始化、迁移或修改题库。CLI 与 Agent HTTP 接口共用读取模块。题目内容、解析和来源仍需按任务核对，检索结果不保证数学正确性或完整召回。
+命令行入口为 `mathbank search <绝对库目录>`；查询使用只读 SQLite 连接和同一读取快照，不初始化、迁移或修改题库。CLI 与 Agent HTTP 接口共用读取模块。题目内容、解析和来源仍需按任务核对，检索结果不保证数学正确性或完整召回。
 
 原生试用库的分享导入和 `derive` 命令会写入文件，不属于 Agent 只读取题流程。只读检索不会恢复隔离图片，也不会改变外置资料缓存。备课 Markdown 不含答案和评析，题号及完整信息仍以当前数据库快照为准。
 
 ## 1. 先发现当前题库的能力与取值
 
-从包含 `mathbank/` 和 `scripts/` 的项目根目录运行，使用项目可用的 Python 解释器：
+先按[原生 CLI 指南](../native/crates/cli/README.md)编译。以下是 POSIX shell 示例：把 `mathbank` 换成已编译程序的确切路径（如 `native/target/release/mathbank`）；Windows PowerShell 使用 `& .\native\target\release\mathbank.exe search $Lab ...`。示例中的 `LAB` 是实际存在的合成本机库或已登记试用库绝对路径：
 
 ```sh
-python3 -m scripts.search_questions --capabilities --format json
+LAB="/absolute/path/to/MathBank-Lab"
+mathbank search "$LAB" --capabilities --format json
 ```
 
 先查看当前题库实际支持的题型、难度和教材版本，再构造筛选。不要把旧文档中的 `easy/medium/hard` 当作所有题库的固定枚举，也不要自行猜测自定义取值的含义。
 
-在其他工作目录调用时，应先进入项目目录，或将项目根目录加入 Python 模块搜索路径；数据库和资源位置始终由 `mathbank.paths` 锚定，不随终端当前目录改变。CLI 不需要启动网页服务。
+可从任意目录用 CLI 的绝对路径调用；数据库和资料位置由显式给出的隔离库绝对路径确定。CLI 不需要启动网页服务。
 
 可以直接在终端运行取题命令，也可以让有本机访问权限的 AI 助手代为运行。助手应从返回的 `seq_num` 生成给用户看的 `#题号`。
 
@@ -27,19 +28,19 @@ python3 -m scripts.search_questions --capabilities --format json
 查询知识点目录，匹配名称、来源原名或别名：
 
 ```sh
-python3 -m scripts.search_questions --catalog --knowledge-query "单调性" --format json -n 10
+mathbank search "$LAB" --catalog --knowledge-query "单调性" --format json -n 10
 ```
 
 从结果中选择与任务相符的编码。例如，确认本库的 `1136` 对应所需知识点后：
 
 ```sh
-python3 -m scripts.search_questions --knowledge-point 1136 --format json -n 10 --page 1
+mathbank search "$LAB" --knowledge-point 1136 --format json -n 10 --page 1
 ```
 
 多个知识点可以重复传入，明确采用任一命中还是全部命中：
 
 ```sh
-python3 -m scripts.search_questions --knowledge-point 1136 --knowledge-point 1138 --knowledge-mode all --format json -n 10
+mathbank search "$LAB" --knowledge-point 1136 --knowledge-point 1138 --knowledge-mode all --format json -n 10
 ```
 
 默认按主要考查知识点筛选；需要包含辅助知识点时增加 `--knowledge-role all`。`--knowledge-query` 用于知识点检索；直接筛题时会匹配目录候选，再查询相应编码的题目。`-q` 用于题文等文字搜索，知识点名称未出现在题干中，不代表题目没有考查它。遇到宽泛主题，应先检查目录候选，避免将所有相近知识点视为同一教学任务。
@@ -49,7 +50,7 @@ python3 -m scripts.search_questions --knowledge-point 1136 --knowledge-point 113
 可以叠加 `--source`、`--compulsory`、`--chapter`、`--knowledge`、`-t`、`-d` 等条件。教材册章小节是教材定位，独立知识点是考查标注，两者含义不同。使用 `--version-code` 时先核对该版本及其已有定位；缺少对应版本定位不能凭其他版本猜测。
 
 ```sh
-python3 -m scripts.search_questions --knowledge-point 1136 --source "原创示例" --format json -n 5
+mathbank search "$LAB" --knowledge-point 1136 --source "原创示例" --format json -n 5
 ```
 
 来源文本只按已有记录筛选；“某机构”不等于“教师版讲义”，也不能证明题目已经与原书核对。需要限制教师版、学生版、讲义或题集时，应核查真实来源信息。
@@ -67,8 +68,8 @@ JSON 搜索默认使用 `candidate`，默认每页 20 题。`-n` 指定每页数
 Markdown 标题中的 `#题号` 与 JSON 的 `seq_num` 均对应网页题号。用 `--seq-nums` 读取选中的题目，可以输入裸数字或带引号的 `'#123'`，也可以批量传入逗号分隔的题号。
 
 ```sh
-python3 -m scripts.search_questions --seq-nums 123,456 --profile teaching --format json
-python3 -m scripts.search_questions --seq-nums '#123' --profile evidence --format json
+mathbank search "$LAB" --seq-nums 123,456 --profile teaching --format json
+mathbank search "$LAB" --seq-nums '#123' --profile evidence --format json
 ```
 
 按题号批量读取时检查 `requested_seq_nums`、`missing_seq_nums` 和实际返回题目。题号按全库顺序计算，筛选和分页不会重新编号。增删或整理顺序后，题号可能变化。
@@ -82,7 +83,7 @@ python3 -m scripts.search_questions --seq-nums '#123' --profile evidence --forma
 读取所选题目的资产清单：
 
 ```sh
-python3 -m scripts.search_questions --seq-nums 123 --assets --format json
+mathbank search "$LAB" --seq-nums 123 --assets --format json
 ```
 
 资产项的 `roles` 区分 `content`（题干）、`answer`（解析）、`review`（评析）及 `reference`（绘图参考）。检查 `exists`、`status`、`width`、`height`、`media_type` 和 `size_bytes`，再通过视觉读取工具打开实际图片；仅收到图片路径不等于已经读过图片。参考图不能直接当作题目展示图，评析专用图也不应遗漏。
@@ -96,7 +97,7 @@ python3 -m scripts.search_questions --seq-nums 123 --assets --format json
 `--include [FIELD=]TEXT` 和 `--exclude [FIELD=]TEXT` 可以重复使用。题目须满足每个包含条件，命中任一排除条件即从结果中剔除。条件先于总数计算与分页生效，还可以叠加题型、难度、知识点及来源等筛选。
 
 ```sh
-python3 -m scripts.search_questions --include 'content=三角函数' \
+mathbank search "$LAB" --include 'content=三角函数' \
   --exclude 'source=模拟' --exclude 'review=错印' -t detailed_answer -n 5
 ```
 
@@ -106,13 +107,13 @@ python3 -m scripts.search_questions --include 'content=三角函数' \
 
 ```sh
 # 原有文字检索：完整题干，默认不显示答案
-python3 -m scripts.search_questions -q "三角函数" -n 3
+mathbank search "$LAB" -q "三角函数" -n 3
 
 # 原有教师阅读方式：包含答案和评析
-python3 -m scripts.search_questions -q "三角函数" -n 3 -a
+mathbank search "$LAB" -q "三角函数" -n 3 -a
 
 # 原有变式组查询使用 JSON 的内部 id
-python3 -m scripts.search_questions -r 123 -n 5 -a
+mathbank search "$LAB" -r 123 -n 5 -a
 ```
 
 旧 `-n -1` 显式不限量和大于100的数量要求为兼容保留，内部仍分批读取；日常 Agent 检索应使用每页不超过100题的有界分页。变式组查询和正文中的有向题间引用不是同一种关系；需要读懂“见例某某”时，应查看详情中的引用状态，不能仅凭原题号猜目标。
@@ -148,7 +149,7 @@ CLI 输出使用 UTF-8。无命中是正常结果，退出码为 0；执行错�
 
 ## 7. 本地 HTTP 读取
 
-服务就绪后可以调用以下只读 GET 接口。这里的 `http://127.0.0.1:8000` 仅为本机示例，实际主机和端口以启动器为准；这些接口不需要修改题库的 Token。
+先正常关闭使用同一隔离库的桌面进程，再显式运行 `mathbank serve "$LAB" --port 8000`（PowerShell 用 `$Lab`）。桌面本身不启动 HTTP；Axum 只监听回环地址。服务就绪后从本机访问 `http://127.0.0.1:8000`，下列只读 GET 不需要写令牌，也不授权修改数据库。
 
 | 接口 | 用途 |
 | --- | --- |

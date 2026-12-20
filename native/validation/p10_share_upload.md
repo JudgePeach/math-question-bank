@@ -1,5 +1,7 @@
 # P10 网页分享包上传（Windows 本机验收）
 
+> **历史阶段证据。** 本文保留记录时的范围和命令。Python 驱动、旧启动器及相关测试只在[固定历史工作树](README.md#历史-python-报告)复验，不是当前 `main` 可执行的命令，也不表示已迁移。当前入口见[原生验证索引](README.md)。
+
 已登记的隔离题库，通过 Axum 的旧 `POST /api/library-transfer/import` 与 `POST /api/library-transfer/tasks/import` 直接接收 multipart ZIP。要求同源和本地令牌，不开放外部监听。桌面 IPC 仍有自己的消息上限；网页接受大包不等于 IPC 也能上传。
 
 - 接收门与旧实现一致设三位；总请求最多 513 MiB，ZIP 本体最多 512 MiB，另外约束 1 MiB 表单开销及 4096 B 单文本字段。接受普通浏览器 multipart 和 chunked 请求，只接受旧字段并拒绝重复字段。不把文件名用作磁盘路径。

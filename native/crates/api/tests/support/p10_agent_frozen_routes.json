@@ -1,0 +1,790 @@
+{
+  "oracle_revision": "7522ac3aa20f3cfe58eec81697a5934f3568fe8a",
+  "probe_revision": "9ffe3ee54430db0b7055ddc6a61da27410180cff",
+  "cases": [
+    {
+      "url": "/api/agent/capabilities",
+      "status": 200,
+      "body": {
+        "read_only": true,
+        "schema_version": 16,
+        "total_questions": 2,
+        "active_version_code": "B",
+        "curriculum_versions": [
+          {
+            "value": "A",
+            "label": "人教A版"
+          },
+          {
+            "value": "B",
+            "label": "人教B版"
+          },
+          {
+            "value": "S",
+            "label": "苏教版"
+          },
+          {
+            "value": "H",
+            "label": "沪教版"
+          },
+          {
+            "value": "N",
+            "label": "北师大版"
+          },
+          {
+            "value": "X",
+            "label": "湘教版"
+          }
+        ],
+        "question_types": [
+          {
+            "value": "single_choice",
+            "label": "单选题",
+            "count": 0
+          },
+          {
+            "value": "multi_choice",
+            "label": "多选题",
+            "count": 0
+          },
+          {
+            "value": "fill_in_blank",
+            "label": "填空题",
+            "count": 0
+          },
+          {
+            "value": "detailed_answer",
+            "label": "Override",
+            "count": 1
+          },
+          {
+            "value": "fixture_type",
+            "label": "fixture_type",
+            "count": 1
+          }
+        ],
+        "difficulties": [
+          {
+            "value": "easy_error",
+            "label": "易错题",
+            "count": 0
+          },
+          {
+            "value": "normal",
+            "label": "常规题",
+            "count": 1
+          },
+          {
+            "value": "challenge",
+            "label": "挑战题",
+            "count": 1
+          },
+          {
+            "value": "qiangji",
+            "label": "强基题",
+            "count": 0
+          }
+        ],
+        "profiles": [
+          "candidate",
+          "teaching",
+          "evidence"
+        ],
+        "default_page_size": 20,
+        "max_page_size": 100,
+        "max_batch_size": 100,
+        "knowledge_points_available": true,
+        "curriculum_mappings_available": true,
+        "query_is_literal": true,
+        "identity_note": "向用户报告网页题号时使用 seq_num。题号可随增删或排序变化，id 用于库内稳定引用。",
+        "quality_note": "has_answer 仅表示有答案；知识点标注状态不证明题文或答案已核验",
+        "content_sources_note": "逐题 source 保留具体出处；公共资料来源声明见 mathbank/resources/content_sources.json"
+      }
+    },
+    {
+      "url": "/api/agent/knowledge-points?q=%231136&version_code=a",
+      "status": 200,
+      "body": {
+        "items": [
+          {
+            "code": "1136",
+            "name": "判断或证明函数的单调性",
+            "original_name": "判断或证明函数的单调性",
+            "source": "zhixue",
+            "aliases": [
+              "函数的单调性"
+            ],
+            "curriculum_paths": [
+              {
+                "version_code": "A",
+                "compulsory": "必修一",
+                "chapter": "3. 函数的概念与性质",
+                "knowledge": "",
+                "reference_section": "第三章  函数的概念与性质",
+                "level": "chapter"
+              },
+              {
+                "version_code": "A",
+                "compulsory": "必修一",
+                "chapter": "3. 函数的概念与性质",
+                "knowledge": "3.2 函数的基本性质",
+                "reference_section": "3.2 函数的基本性质",
+                "level": "parent"
+              },
+              {
+                "version_code": "A",
+                "compulsory": "必修一",
+                "chapter": "3. 函数的概念与性质",
+                "knowledge": "3.2 函数的基本性质",
+                "reference_section": "3.2.1 单调性与最大(小)值",
+                "level": "leaf"
+              },
+              {
+                "version_code": "B",
+                "compulsory": "必修一",
+                "chapter": "第三章 函数",
+                "knowledge": "",
+                "reference_section": "第三章 函数",
+                "level": "chapter"
+              },
+              {
+                "version_code": "B",
+                "compulsory": "必修一",
+                "chapter": "第三章 函数",
+                "knowledge": "3.1 函数的概念与性质",
+                "reference_section": "3.1 函数的概念与性质",
+                "level": "parent"
+              },
+              {
+                "version_code": "B",
+                "compulsory": "必修一",
+                "chapter": "第三章 函数",
+                "knowledge": "3.1.2 函数的单调性",
+                "reference_section": "3.1.2  函数的单调性",
+                "level": "leaf"
+              },
+              {
+                "version_code": "N",
+                "compulsory": "必修一",
+                "chapter": "第二章 函数",
+                "knowledge": "",
+                "reference_section": "第二章 函数",
+                "level": "chapter"
+              },
+              {
+                "version_code": "N",
+                "compulsory": "必修一",
+                "chapter": "第二章 函数",
+                "knowledge": "3 函数的单调性和最值",
+                "reference_section": "3 函数的单调性和最值",
+                "level": "leaf"
+              },
+              {
+                "version_code": "S",
+                "compulsory": "必修一",
+                "chapter": "第5章 函数概念与性质",
+                "knowledge": "",
+                "reference_section": "第5章 函数概念与性质",
+                "level": "chapter"
+              },
+              {
+                "version_code": "S",
+                "compulsory": "必修一",
+                "chapter": "第5章 函数概念与性质",
+                "knowledge": "5.3 函数的单调性",
+                "reference_section": "5.3 函数的单调性",
+                "level": "leaf"
+              },
+              {
+                "version_code": "X",
+                "compulsory": "必修一",
+                "chapter": "第3章 函数的概念和性质",
+                "knowledge": "",
+                "reference_section": "第3章 函数的概念和性质",
+                "level": "chapter"
+              },
+              {
+                "version_code": "X",
+                "compulsory": "必修一",
+                "chapter": "第3章 函数的概念和性质",
+                "knowledge": "3.2 函数的基本性质",
+                "reference_section": "3.2 函数的基本性质",
+                "level": "parent"
+              },
+              {
+                "version_code": "X",
+                "compulsory": "必修一",
+                "chapter": "第3章 函数的概念和性质",
+                "knowledge": "3.2.1 函数的单调性与最值",
+                "reference_section": "3.2.1 函数的单调性与最值",
+                "level": "leaf"
+              },
+              {
+                "version_code": "H",
+                "compulsory": "必修一",
+                "chapter": "第 5 章 函数的概念、性质及应用",
+                "knowledge": "5.2 函数的基本性质",
+                "reference_section": "2 函数的单调性",
+                "level": "leaf"
+              }
+            ]
+          }
+        ],
+        "total": 1,
+        "limit": 20,
+        "offset": 0,
+        "next_offset": null,
+        "truncated": false,
+        "version_code": "A"
+      }
+    },
+    {
+      "url": "/api/agent/questions?q=%25_&knowledge_point_codes=1136",
+      "status": 200,
+      "body": {
+        "items": [
+          {
+            "seq_num": 2,
+            "id": 7,
+            "question_type": "detailed_answer",
+            "category_compulsory": null,
+            "category_chapter": null,
+            "category_knowledge": null,
+            "difficulty": "normal",
+            "source": "合成 100%_",
+            "association_group_id": null,
+            "tags": null,
+            "created_at": "2026-01-01 00:00:00",
+            "content_sha256": "7feff8b2ba43cfe9fec08849192492247263c15b07d9d19bbbc25ac1cbd4e29f",
+            "revision_sha256": "d21c39cedd5be696474dc3169fc4309c8759b506d250f6c9386bb73eb8c6837f",
+            "has_answer": true,
+            "has_review": true,
+            "image_count": 1,
+            "has_images": true,
+            "knowledge_points": [
+              {
+                "code": "1136",
+                "name": "判断或证明函数的单调性",
+                "role": "main",
+                "status": "confirmed"
+              }
+            ],
+            "version_code": "B",
+            "active_version_code": "B",
+            "quality": {
+              "content_verification": "unknown",
+              "answer_verification": "unknown"
+            },
+            "content_preview": "题目 $x_1$ ![](/static/uploads/fixture.png)",
+            "content_truncated": false,
+            "match_reasons": [
+              {
+                "field": "source",
+                "query": "%_"
+              },
+              {
+                "field": "knowledge_points",
+                "code": "1136",
+                "name": "判断或证明函数的单调性"
+              }
+            ]
+          }
+        ],
+        "total": 1,
+        "page": 1,
+        "page_size": 20,
+        "total_pages": 1,
+        "next_page": null,
+        "truncated": false,
+        "profile": "candidate",
+        "version_code": "B",
+        "active_version_code": "B",
+        "resolved_knowledge_points": []
+      }
+    },
+    {
+      "url": "/api/agent/questions?source=100%25_&profile=teaching&include_seq_num=false",
+      "status": 200,
+      "body": {
+        "items": [
+          {
+            "id": 7,
+            "question_type": "detailed_answer",
+            "category_compulsory": null,
+            "category_chapter": null,
+            "category_knowledge": null,
+            "difficulty": "normal",
+            "source": "合成 100%_",
+            "association_group_id": null,
+            "tags": null,
+            "created_at": "2026-01-01 00:00:00",
+            "content_sha256": "7feff8b2ba43cfe9fec08849192492247263c15b07d9d19bbbc25ac1cbd4e29f",
+            "revision_sha256": "d21c39cedd5be696474dc3169fc4309c8759b506d250f6c9386bb73eb8c6837f",
+            "has_answer": true,
+            "has_review": true,
+            "image_count": 1,
+            "has_images": true,
+            "knowledge_points": [
+              {
+                "code": "1136",
+                "name": "判断或证明函数的单调性",
+                "role": "main",
+                "status": "confirmed"
+              }
+            ],
+            "version_code": "B",
+            "active_version_code": "B",
+            "quality": {
+              "content_verification": "unknown",
+              "answer_verification": "unknown"
+            },
+            "content": "题目 $x_1$ ![](/static/uploads/fixture.png)",
+            "review": "审核",
+            "curriculum_mappings": [],
+            "question_references": [],
+            "assets": [
+              {
+                "url": "/static/uploads/fixture.png",
+                "roles": [
+                  "content"
+                ],
+                "exists": true,
+                "status": "available",
+                "width": 1,
+                "height": 1,
+                "media_type": "image/png",
+                "size_bytes": 69
+              }
+            ],
+            "image_paths": [
+              "/static/uploads/fixture.png"
+            ],
+            "figure_align": null,
+            "figure_align_custom": 0,
+            "figure_size": "auto",
+            "usage_count": null,
+            "image_layouts": {},
+            "answer_markdown": "答案：2",
+            "match_reasons": [
+              {
+                "field": "source",
+                "query": "100%_"
+              }
+            ]
+          }
+        ],
+        "total": 1,
+        "page": 1,
+        "page_size": 20,
+        "total_pages": 1,
+        "next_page": null,
+        "truncated": false,
+        "profile": "teaching",
+        "version_code": "B",
+        "active_version_code": "B",
+        "resolved_knowledge_points": []
+      }
+    },
+    {
+      "url": "/api/agent/questions?q=missing&related_to=9",
+      "status": 200,
+      "body": {
+        "items": [],
+        "total": 0,
+        "page": 1,
+        "page_size": 20,
+        "total_pages": 1,
+        "next_page": null,
+        "truncated": false,
+        "profile": "candidate",
+        "version_code": "B",
+        "active_version_code": "B",
+        "resolved_knowledge_points": [],
+        "related_to": 9,
+        "related_status": "not_found"
+      }
+    },
+    {
+      "url": "/api/agent/questions/batch?ids=7,999,5&include_answers=false",
+      "status": 200,
+      "body": {
+        "items": [
+          {
+            "seq_num": 2,
+            "id": 7,
+            "question_type": "detailed_answer",
+            "category_compulsory": null,
+            "category_chapter": null,
+            "category_knowledge": null,
+            "difficulty": "normal",
+            "source": "合成 100%_",
+            "association_group_id": null,
+            "tags": null,
+            "created_at": "2026-01-01 00:00:00",
+            "content_sha256": "7feff8b2ba43cfe9fec08849192492247263c15b07d9d19bbbc25ac1cbd4e29f",
+            "revision_sha256": "d21c39cedd5be696474dc3169fc4309c8759b506d250f6c9386bb73eb8c6837f",
+            "has_answer": true,
+            "has_review": true,
+            "image_count": 1,
+            "has_images": true,
+            "knowledge_points": [
+              {
+                "code": "1136",
+                "name": "判断或证明函数的单调性",
+                "role": "main",
+                "status": "confirmed"
+              }
+            ],
+            "version_code": "B",
+            "active_version_code": "B",
+            "quality": {
+              "content_verification": "unknown",
+              "answer_verification": "unknown"
+            },
+            "content": "题目 $x_1$ ![](/static/uploads/fixture.png)",
+            "review": "审核",
+            "curriculum_mappings": [],
+            "question_references": [],
+            "assets": [
+              {
+                "url": "/static/uploads/fixture.png",
+                "roles": [
+                  "content"
+                ],
+                "exists": true,
+                "status": "available",
+                "width": 1,
+                "height": 1,
+                "media_type": "image/png",
+                "size_bytes": 69
+              }
+            ],
+            "image_paths": [
+              "/static/uploads/fixture.png"
+            ],
+            "figure_align": null,
+            "figure_align_custom": 0,
+            "figure_size": "auto",
+            "usage_count": null,
+            "image_layouts": {}
+          },
+          {
+            "seq_num": 1,
+            "id": 5,
+            "question_type": "fixture_type",
+            "category_compulsory": null,
+            "category_chapter": null,
+            "category_knowledge": null,
+            "difficulty": "challenge",
+            "source": "别处",
+            "association_group_id": null,
+            "tags": null,
+            "created_at": "2026-01-01 00:00:00",
+            "content_sha256": "f0bf4574ce25c131e712b6ec184d1a8b1d6dc3d3f634f0f8d0deeb261ddd2051",
+            "revision_sha256": "48feb2347163cbdaaf458202678208f1a14b5697014abd6b6c87f271c2677199",
+            "has_answer": false,
+            "has_review": false,
+            "image_count": 0,
+            "has_images": false,
+            "knowledge_points": [],
+            "version_code": "B",
+            "active_version_code": "B",
+            "quality": {
+              "content_verification": "unknown",
+              "answer_verification": "unknown"
+            },
+            "content": "空白",
+            "review": "",
+            "curriculum_mappings": [],
+            "question_references": [],
+            "assets": [],
+            "image_paths": [],
+            "figure_align": null,
+            "figure_align_custom": 0,
+            "figure_size": "auto",
+            "usage_count": null,
+            "image_layouts": {}
+          }
+        ],
+        "requested_ids": [
+          7,
+          999,
+          5
+        ],
+        "missing_ids": [
+          999
+        ],
+        "profile": "teaching",
+        "version_code": "B",
+        "active_version_code": "B"
+      }
+    },
+    {
+      "url": "/api/agent/questions/7?profile=evidence&version_code=b",
+      "status": 200,
+      "body": {
+        "seq_num": 2,
+        "id": 7,
+        "question_type": "detailed_answer",
+        "category_compulsory": null,
+        "category_chapter": null,
+        "category_knowledge": null,
+        "difficulty": "normal",
+        "source": "合成 100%_",
+        "association_group_id": null,
+        "tags": null,
+        "created_at": "2026-01-01 00:00:00",
+        "content_sha256": "7feff8b2ba43cfe9fec08849192492247263c15b07d9d19bbbc25ac1cbd4e29f",
+        "revision_sha256": "d21c39cedd5be696474dc3169fc4309c8759b506d250f6c9386bb73eb8c6837f",
+        "has_answer": true,
+        "has_review": true,
+        "image_count": 1,
+        "has_images": true,
+        "knowledge_points": [
+          {
+            "code": "1136",
+            "name": "判断或证明函数的单调性",
+            "role": "main",
+            "status": "confirmed",
+            "scope": null,
+            "evidence_source": null,
+            "evidence": null,
+            "reason": null,
+            "origin": null
+          }
+        ],
+        "version_code": "B",
+        "active_version_code": "B",
+        "quality": {
+          "content_verification": "unknown",
+          "answer_verification": "unknown"
+        },
+        "content": "题目 $x_1$ ![](/static/uploads/fixture.png)",
+        "review": "审核",
+        "curriculum_mappings": [],
+        "question_references": [],
+        "assets": [
+          {
+            "url": "/static/uploads/fixture.png",
+            "roles": [
+              "content"
+            ],
+            "exists": true,
+            "status": "available",
+            "width": 1,
+            "height": 1,
+            "media_type": "image/png",
+            "size_bytes": 69
+          }
+        ],
+        "image_paths": [
+          "/static/uploads/fixture.png"
+        ],
+        "figure_align": null,
+        "figure_align_custom": 0,
+        "figure_size": "auto",
+        "usage_count": null,
+        "image_layouts": {},
+        "answer_markdown": "答案：2",
+        "tikz_code": "",
+        "tikz_reference_image_path": "",
+        "content_tikz_assets": [],
+        "answer_tikz_assets": [],
+        "source_labels": []
+      }
+    },
+    {
+      "url": "/api/agent/assets?ids=7,999&include_local_paths=true",
+      "status": 200,
+      "body": {
+        "items": [
+          {
+            "id": 7,
+            "assets": [
+              {
+                "url": "/static/uploads/fixture.png",
+                "roles": [
+                  "content"
+                ],
+                "exists": true,
+                "status": "available",
+                "width": 1,
+                "height": 1,
+                "media_type": "image/png",
+                "size_bytes": 69
+              }
+            ]
+          }
+        ],
+        "requested_ids": [
+          7,
+          999
+        ],
+        "missing_ids": [
+          999
+        ]
+      }
+    },
+    {
+      "url": "/api/agent/questions/7/assets",
+      "status": 200,
+      "body": {
+        "items": [
+          {
+            "id": 7,
+            "assets": [
+              {
+                "url": "/static/uploads/fixture.png",
+                "roles": [
+                  "content"
+                ],
+                "exists": true,
+                "status": "available",
+                "width": 1,
+                "height": 1,
+                "media_type": "image/png",
+                "size_bytes": 69
+              }
+            ]
+          }
+        ],
+        "requested_ids": [
+          7
+        ],
+        "missing_ids": []
+      }
+    },
+    {
+      "url": "/api/agent/questions/999/assets",
+      "status": 404,
+      "body": {
+        "detail": "未找到对应的题目"
+      }
+    },
+    {
+      "url": "/api/agent/questions/999",
+      "status": 404,
+      "body": {
+        "detail": "未找到对应的题目"
+      }
+    },
+    {
+      "url": "/api/agent/questions/bad",
+      "status": 422,
+      "body": {
+        "detail": [
+          {
+            "type": "int_parsing",
+            "loc": [
+              "path",
+              "question_id"
+            ],
+            "msg": "Input should be a valid integer, unable to parse string as an integer",
+            "input": "bad"
+          }
+        ]
+      }
+    },
+    {
+      "url": "/api/agent/questions/batch",
+      "status": 422,
+      "body": {
+        "detail": [
+          {
+            "type": "missing",
+            "loc": [
+              "query",
+              "ids"
+            ],
+            "msg": "Field required",
+            "input": null
+          }
+        ]
+      }
+    },
+    {
+      "url": "/api/agent/questions/batch?ids=7,7",
+      "status": 400,
+      "body": {
+        "detail": "题目 ID 不能重复"
+      }
+    },
+    {
+      "url": "/api/agent/questions?page_size=101",
+      "status": 422,
+      "body": {
+        "detail": [
+          {
+            "type": "less_than_equal",
+            "loc": [
+              "query",
+              "page_size"
+            ],
+            "msg": "Input should be less than or equal to 100",
+            "input": "101",
+            "ctx": {
+              "le": 100
+            }
+          }
+        ]
+      }
+    },
+    {
+      "url": "/api/agent/questions?profile=wrong",
+      "status": 422,
+      "body": {
+        "detail": [
+          {
+            "type": "literal_error",
+            "loc": [
+              "query",
+              "profile"
+            ],
+            "msg": "Input should be 'candidate', 'teaching' or 'evidence'",
+            "input": "wrong",
+            "ctx": {
+              "expected": "'candidate', 'teaching' or 'evidence'"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "url": "/api/agent/questions?include_answers=wrong",
+      "status": 422,
+      "body": {
+        "detail": [
+          {
+            "type": "bool_parsing",
+            "loc": [
+              "query",
+              "include_answers"
+            ],
+            "msg": "Input should be a valid boolean, unable to interpret input",
+            "input": "wrong"
+          }
+        ]
+      }
+    },
+    {
+      "url": "/api/agent/knowledge-points?limit=0",
+      "status": 422,
+      "body": {
+        "detail": [
+          {
+            "type": "greater_than_equal",
+            "loc": [
+              "query",
+              "limit"
+            ],
+            "msg": "Input should be greater than or equal to 1",
+            "input": "0",
+            "ctx": {
+              "ge": 1
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

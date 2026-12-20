@@ -1,4 +1,4 @@
-/* Synthetic questions only. Loaded into the actual app by test_preview_browser.py. */
+/* Synthetic questions only. The historical browser fixture runner is at Git commit 9ffe3ee. */
 window.MathBankBrowserChecks = {
     async settle() {
         await document.fonts.ready;

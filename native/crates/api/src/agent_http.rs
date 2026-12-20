@@ -515,11 +515,7 @@ fn get(project: &Project, active: &str, url: &str) -> Result<Value> {
 mod tests {
     use super::*;
     use base64::{engine::general_purpose::STANDARD, Engine};
-    use std::{
-        fs,
-        io::Write,
-        process::{Command, Stdio},
-    };
+    use std::fs;
 
     fn fixture() -> (tempfile::TempDir, Project) {
         let tmp = tempfile::tempdir().unwrap();
@@ -607,69 +603,41 @@ mod tests {
     }
 
     #[test]
-    fn frozen_python_route_replay_if_requested() {
-        // Python is a development-only comparator, not a packaged dependency.
-        let Some(frozen) = std::env::var_os("MATHBANK_P10_AGENT_P0_SOURCE") else {
-            return;
-        };
-        let interpreter =
-            std::env::var_os("MATHBANK_P10_AGENT_TEST_PYTHON").unwrap_or_else(|| "python".into());
-        let (tmp, project) = fixture();
-        let probe = tmp.path().join("probe.py");
-        fs::write(
-            &probe,
-            include_str!("../../../validation/p10_agent_probe.py"),
-        )
-        .unwrap();
-        let urls = [
-            "/api/agent/capabilities",
-            "/api/agent/knowledge-points?q=%231136&version_code=a",
-            "/api/agent/questions?q=%25_&knowledge_point_codes=1136",
-            "/api/agent/questions?source=100%25_&profile=teaching&include_seq_num=false",
-            "/api/agent/questions?q=missing&related_to=9",
-            "/api/agent/questions/batch?ids=7,999,5&include_answers=false",
-            "/api/agent/questions/7?profile=evidence&version_code=b",
-            "/api/agent/assets?ids=7,999&include_local_paths=true",
-            "/api/agent/questions/7/assets",
-            "/api/agent/questions/999/assets",
-            "/api/agent/questions/999",
-            "/api/agent/questions/bad",
-            "/api/agent/questions/batch",
-            "/api/agent/questions/batch?ids=7,7",
-            "/api/agent/questions?page_size=101",
-            "/api/agent/questions?profile=wrong",
-            "/api/agent/questions?include_answers=wrong",
-            "/api/agent/knowledge-points?limit=0",
-        ];
-        let mut command = Command::new(interpreter);
-        command
-            .args(["-I", "-B", "-X", "utf8"])
-            .arg(probe)
-            .arg(frozen)
-            .arg(project.root())
-            .arg("B")
-            .current_dir(tmp.path())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command.spawn().unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(&serde_json::to_vec(&urls).unwrap())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let reference: Vec<(u16, Value)> = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(reference.len(), urls.len());
-        for (url, expected) in urls.into_iter().zip(reference) {
-            let actual = dispatch(&project, "B", url);
-            assert_eq!(actual, expected, "{url}");
+    fn matches_frozen_agent_http_contract() {
+        // Captured from the historical ASGI router on the same two-question
+        // fixture. Compare the exact status and body on normal cargo test;
+        // neither the old implementation nor an interpreter is needed.
+        #[derive(serde::Deserialize)]
+        struct Snapshot {
+            oracle_revision: String,
+            probe_revision: String,
+            cases: Vec<Case>,
         }
+        #[derive(serde::Deserialize)]
+        struct Case {
+            url: String,
+            status: u16,
+            body: Value,
+        }
+        let snapshot: Snapshot = serde_json::from_str(include_str!(
+            "../tests/support/p10_agent_frozen_routes.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            snapshot.oracle_revision,
+            "7522ac3aa20f3cfe58eec81697a5934f3568fe8a"
+        );
+        assert_eq!(
+            snapshot.probe_revision,
+            "9ffe3ee54430db0b7055ddc6a61da27410180cff"
+        );
+        assert_eq!(snapshot.cases.len(), 18);
+        let (_tmp, project) = fixture();
+        let raw = fs::read(project.database()).unwrap();
+        for Case { url, status, body } in snapshot.cases {
+            let actual = dispatch(&project, "B", &url);
+            assert_eq!(actual, (status, body), "{url}");
+        }
+        assert_eq!(fs::read(project.database()).unwrap(), raw);
     }
 }

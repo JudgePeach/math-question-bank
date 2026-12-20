@@ -896,7 +896,7 @@
         // Image references remain at their authored anchors; only the final cluster detaches.
         window.ImageLayoutTools = {
             // Physical caps for explicit choices; auto/right-side sizing stays
-            // contextual. Keep these profiles aligned with image_layout.py.
+            // contextual. Keep these profiles aligned with the preserved figure-layout contract.
             sizeProfilesCm: Object.freeze({
                 body: Object.freeze({
                     small: Object.freeze([5.0, 4.2]),

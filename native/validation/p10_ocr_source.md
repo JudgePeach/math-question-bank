@@ -1,5 +1,7 @@
 # P10：OCR 原图的本地核对，不是 OCR
 
+> **历史阶段证据。** 本文保留记录时的范围和命令。Python 驱动、旧启动器及相关测试只在[固定历史工作树](README.md#历史-python-报告)复验，不是当前 `main` 可执行的命令，也不表示已迁移。当前入口见[原生验证索引](README.md)。
+
 冻结比较器为 `7522ac3aa20f3cfe58eec81697a5934f3568fe8a` 的 `main.py::ocr_formula`。旧接口用配置后的图文模型识字，返回 `status: success`、`latex`、`confidence`、`provider`、裁边转码后的 `image_path`、图形/版式和核验信息。P7 的明确原生模型入口也不等于离线识别。新入口不制造这些字段的成功结果，不接管旧 `/api/ocr`，也不自动切换到 P7。
 
 Windows 上未找到已安装的 Tesseract。系统的 Windows.Media.Ocr 可枚举中文识别组件，但 [Microsoft 文档要求桌面应用具有包身份](https://learn.microsoft.com/en-us/uwp/api/windows.media.ocr)，此裸便携程序没有。没有安装、修改系统设置、添加语言数据、捆绑模型或调用远程服务。后续要支持离线识字，须分别确定可支持的发行方式和图像、正文、公式、图形和多栏的明确界限。

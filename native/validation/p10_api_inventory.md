@@ -1,5 +1,7 @@
 # P10 API 逐方法对照
 
+> **历史阶段证据。** 本文保留记录时的范围和命令。Python 驱动、旧启动器及相关测试只在[固定历史工作树](README.md#历史-python-报告)复验，不是当前 `main` 可执行的命令，也不表示已迁移。当前入口见[原生验证索引](README.md)。
+
 审计截点：Windows 隔离工作树 f1f9a7f。冻结 P0 p0-_aapvdwd/routes.json，Python 7522ac3aa20f3cfe58eec81697a5934f3568fe8a。
 
 **截点没有 Axum HTTP。** native/crates/api/src/lib.rs 的 Listener::resolve 只解析地址。Library::dispatch 是 Rust IPC 分派；native/client/src/bridge.rs::start/send 仍启动并检查 sidecar.py，缺口由 Python ASGI 提供；网页原 HTTP 仍由 FastAPI 服务。以下“同址”不是 HTTP 验收。

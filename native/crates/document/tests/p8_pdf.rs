@@ -133,10 +133,11 @@ mod sdk {
         );
     }
 
-    /// Driven only by native/validation/p8_pdf_fidelity.py. The independent Python
-    /// oracle decodes the returned PNGs and compares every sample and text box.
+    /// Exchange requests and replies with an independently prepared synthetic
+    /// PDF fixture. The original cross-engine driver is archived at 9ffe3ee;
+    /// this opt-in exchange alone does not assert cross-engine parity.
     #[test]
-    #[ignore = "run the isolated p8_pdf_fidelity.py cross-engine oracle"]
+    #[ignore = "requires a separately prepared synthetic PDF cross-engine fixture"]
     fn synthetic_cross_engine_exchange() {
         let d = PathBuf::from(std::env::var_os("MATHBANK_P8_PDF_SYNTHETIC").unwrap());
         assert!(

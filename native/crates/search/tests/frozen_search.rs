@@ -1,4 +1,5 @@
-//! Shared fixtures replayed against the fixed Python oracle by upstream_search_oracle.py.
+//! Shared SQL and expectations from the fixed historical search oracle.
+//! The archived capture harness is in 9ffe3ee; Rust runs these fixtures directly.
 use mathbank_search::{reader, web};
 use mathbank_storage::schema::DDL;
 use rusqlite::Connection;

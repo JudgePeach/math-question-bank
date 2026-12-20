@@ -1,5 +1,7 @@
 # P8 PDF: opt-in native PDF evidence and independent visual review
 
+> **历史阶段证据。** 本文保留记录时的范围和命令。Python 驱动、旧启动器及相关测试只在[固定历史工作树](README.md#历史-python-报告)复验，不是当前 `main` 可执行的命令，也不表示已迁移。当前入口见[原生验证索引](README.md)。
+
 The existing cloud PDF upload remains unchanged. These lab routes use a matched
 MuPDF native SDK/library; the Python wheel is a convenient **development SDK and
 test oracle**, not a Python call from Rust. Do not enable in a distribution

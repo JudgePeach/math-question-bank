@@ -2,7 +2,6 @@
 resolver = "2"
 members = ["crates/*", "desktop", "client", "validation/documents"]
 default-members = ["crates/*"]
-exclude = ["crates/python_bridge"]
 
 [workspace.package]
 edition = "2021"
