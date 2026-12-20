@@ -1,0 +1,158 @@
+// Test-only observer. Creates its own debuggee; it cannot attach to another
+// process. DEBUG_PROCESS delivers start events before short-lived children run.
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+
+public static class WindowsSmokeProcessTrace
+{
+    const uint DebugProcess = 1, Continue = 0x10002, ExceptionNotHandled = 0x80010001;
+    const uint InitialBreakpoint = 0x80000003;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Startup
+    {
+        public uint cb;
+        public IntPtr reserved, desktop, title;
+        public uint x, y, xSize, ySize, xChars, yChars, fill, flags;
+        public ushort show, reservedSize;
+        public IntPtr reservedBytes, input, output, error;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ProcessInfo
+    {
+        public IntPtr process, thread;
+        public uint pid, tid;
+    }
+
+    // Win64 DEBUG_EVENT: three DWORDs, pointer alignment, then its union.
+    [StructLayout(LayoutKind.Explicit, Size = 176)]
+    struct DebugEvent
+    {
+        [FieldOffset(0)] public uint kind;
+        [FieldOffset(4)] public uint pid;
+        [FieldOffset(8)] public uint tid;
+        [FieldOffset(16)] public uint code;
+        [FieldOffset(16)] public IntPtr imageFile;
+        [FieldOffset(24)] public IntPtr process;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateProcessW(string exe, StringBuilder cmd, IntPtr processSecurity,
+        IntPtr threadSecurity, bool inherit, uint flags, IntPtr environment, string directory,
+        ref Startup startup, out ProcessInfo process);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DebugSetProcessKillOnExit(bool kill);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool WaitForDebugEvent(out DebugEvent info, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool ContinueDebugEvent(uint pid, uint tid, uint status);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetStdHandle(int which);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder path, ref uint size);
+
+    static readonly Regex Forbidden = new Regex(
+        @"^(python|pypy|uvicorn|mathbank_python|node|pip)|^py(w)?\.exe$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    static void Require(bool ok, string operation)
+    {
+        if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error(), operation);
+    }
+
+    // Apply the Windows argv backslash/quote rules even to names with spaces.
+    static string Quote(string word)
+    {
+        return "\"" + Regex.Replace(word, "(\\\\*)(\"|$)", delegate (Match match) {
+            return match.Groups[1].Value + match.Groups[1].Value +
+                (match.Groups[2].Value.Length == 0 ? "" : "\\\"");
+        }) + "\"";
+    }
+
+    public static int Run(string exe, string directory, string[] args, string events, bool gui)
+    {
+        if (IntPtr.Size != 8 || !Path.IsPathRooted(exe) || !Path.IsPathRooted(directory))
+            throw new InvalidOperationException("Expected the Windows x64 smoke harness");
+        var root = new Startup();
+        root.cb = (uint)Marshal.SizeOf(typeof(Startup));
+        if (!gui)
+        {
+            root.flags = 0x100; // STARTF_USESTDHANDLES, capture the check command's JSON.
+            root.input = GetStdHandle(-10);
+            root.output = GetStdHandle(-11);
+            root.error = GetStdHandle(-12);
+        }
+        var cmd = new StringBuilder(Quote(exe));
+        foreach (var arg in args) cmd.Append(" ").Append(Quote(arg));
+        var active = new HashSet<uint>();
+        var initial = new HashSet<uint>();
+        var image = new StringBuilder(32768);
+        var limit = Stopwatch.StartNew();
+        bool sawRoot = false;
+        int? code = null;
+        using (var writer = new StreamWriter(new FileStream(events, FileMode.CreateNew, FileAccess.Write, FileShare.Read),
+            new UTF8Encoding(false)))
+        {
+            writer.AutoFlush = true;
+            ProcessInfo child;
+            Require(CreateProcessW(exe, cmd, IntPtr.Zero, IntPtr.Zero, !gui, DebugProcess,
+                IntPtr.Zero, directory, ref root, out child), "CreateProcessW");
+            CloseHandle(child.thread);
+            CloseHandle(child.process);
+            Require(DebugSetProcessKillOnExit(true), "DebugSetProcessKillOnExit");
+            while (active.Count > 0 || !code.HasValue)
+            {
+                if (limit.ElapsedMilliseconds >= 80000) throw new TimeoutException("process trace timeout");
+                DebugEvent ev;
+                if (!WaitForDebugEvent(out ev, 200))
+                {
+                    if (Marshal.GetLastWin32Error() == 121) continue; // ERROR_SEM_TIMEOUT
+                    Require(false, "WaitForDebugEvent");
+                }
+                uint status = Continue;
+                if (ev.kind == 3) // CREATE_PROCESS_DEBUG_EVENT
+                {
+                    if (ev.imageFile != IntPtr.Zero) CloseHandle(ev.imageFile);
+                    uint n = (uint)image.Capacity;
+                    image.Length = 0;
+                    Require(QueryFullProcessImageNameW(ev.process, 0, image, ref n), "query test child image");
+                    var name = Path.GetFileName(image.ToString());
+                    if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || name.IndexOf('\t') >= 0)
+                        throw new InvalidOperationException("Unknown test process image");
+                    if (!active.Add(ev.pid)) throw new InvalidOperationException("Duplicate start event");
+                    bool isRoot = ev.pid == child.pid;
+                    if (isRoot)
+                    {
+                        if (sawRoot || !String.Equals(image.ToString(), exe, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException("Unexpected test root image");
+                        sawRoot = true;
+                    }
+                    writer.WriteLine((isRoot ? "root" : "child") + "\t" + ev.pid + "\t" + name);
+                    if (Forbidden.IsMatch(name)) throw new InvalidOperationException("Forbidden test descendant: " + name);
+                }
+                else if (ev.kind == 5) // EXIT_PROCESS_DEBUG_EVENT
+                {
+                    if (!active.Remove(ev.pid)) throw new InvalidOperationException("Unobserved test process exit");
+                    initial.Remove(ev.pid);
+                    if (ev.pid == child.pid) code = unchecked((int)ev.code);
+                }
+                else if (ev.kind == 6 && ev.imageFile != IntPtr.Zero) CloseHandle(ev.imageFile);
+                else if (ev.kind == 1 && (ev.code != InitialBreakpoint || !initial.Add(ev.pid)))
+                    status = ExceptionNotHandled;
+                Require(ContinueDebugEvent(ev.pid, ev.tid, status), "ContinueDebugEvent");
+            }
+            if (!sawRoot) throw new InvalidOperationException("No test root launch observed");
+            writer.WriteLine("complete\t" + code.Value);
+            return code.Value;
+        }
+    }
+}

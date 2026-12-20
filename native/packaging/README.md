@@ -43,7 +43,7 @@ node native/packaging/candidate.mjs inspect-binary --target <目标> <可执行�
 
 ## Windows 10/11：无 Python 的隔离验收
 
-验收应先复验候选，并只运行中文、空格临时路径下的复制件。给进程最小 Windows 路径、独立 APPDATA/TEMP，不传 Python、Node、旧项目目录或 API 配置。以 `--check --new-library <绝对路径>` 首次建空库，再以 `--check --library <同一目录>` 重开，核对 schema 16、运行状态及 3.1.1；无库时用 --check 不写入，建库后用 --check 验证默认便携路径；无关已有目录必须拒绝且字节不变。采样进程树不能等同完整 ETW 追踪，不要据此代替干净系统实测。
+验收应先复验候选，并只运行中文、空格临时路径下的复制件。给进程一个空的 PATH 目录及独立 APPDATA/TEMP，不传 Python、Node、旧项目目录或 API 配置。以 `--check --new-library <绝对路径>` 首次建空库，再以 `--check --library <同一目录>` 重开，核对 schema 16、运行状态及 3.1.1；无库时用 --check 不写入，建库后用 --check 验证默认便携路径；无关已有目录必须拒绝且字节不变。烟测跟踪自身创建的桌面进程和子进程启动事件，连迅速退出的解释器也会被拒绝；它先以独立的无害 `py.exe` 测试替身校验观测。Windows 仍可能搜索 System32，宿主上的启动器不会被修改。这个结果不代表宿主没有 Python，不代替干净系统或 ETW 验收。
 
 发行门还须在干净的两代 Windows VM 各做一次从同哈希 exe 的真实无参数双击和重开：WebView2 缺失分开记录、不得静默安装；默认只在 exe 旁创建新 `MathBank-data`、系统上原有用户库与凭据不变；ASCII、中文空格、只读介质及错误目录分别检查。核对窗口实际可用、题库图片/公式、关闭后无残留进程；用进程创建审计/ETW 单独排除 Python/本地服务，不靠一次命令行自检断言 GUI/进程树全通过。可选导出工具缺失应明确报不可用，不能退回 Python。未经授权不连真实模型，不安装发行运行库、不覆盖旧应用。
 
