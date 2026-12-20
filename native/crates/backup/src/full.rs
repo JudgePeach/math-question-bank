@@ -455,8 +455,18 @@ fn checked(path: &Path, root: &Path, restore: bool) -> Result<Value> {
     )
 }
 pub fn verify(path: &Path) -> Result<Value> {
-    let staging = tempfile::tempdir()?;
-    checked(path, staging.path(), false)
+    verify_in(path, &std::env::temp_dir())
+}
+
+fn verify_in(path: &Path, temp_parent: &Path) -> Result<Value> {
+    let staging = tempfile::tempdir_in(temp_parent)?;
+    // A system temporary path can have a symlink above our private directory
+    // (for example macOS /var). SQLite's NOFOLLOW rejects such ancestors.
+    // Resolve only the private staging root we just created. The archive,
+    // member paths and database still undergo the same no-link checks.
+    files::directory(staging.path())?;
+    let root = Project::open(staging.path()).map_err(|_| Failure::Invalid)?;
+    checked(path, root.root(), false)
 }
 
 /// No live target is accepted. A fresh sibling is staged and checked first.
@@ -481,4 +491,37 @@ pub fn restore_copy(archive: &Path, container: &Project) -> Result<Value> {
     files::sync_directory(&parent)?;
     result["lab"] = name.into();
     Ok(result)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn verify_uses_a_private_canonical_root_below_a_system_temp_alias() {
+        let lab = tempfile::tempdir().unwrap();
+        let project =
+            mathbank_storage::native_library::create(&lab.path().join("synthetic")).unwrap();
+        let writer = mathbank_storage::writer::Writer::open_native(&project).unwrap();
+        let archive = project.root().join("synthetic.zip");
+        let created = create(&project, &archive, false).unwrap();
+        let original = fs::read(&archive).unwrap();
+        let real = project.root().join("real-temp");
+        let alias = project.root().join("system-temp-alias");
+        fs::create_dir(&real).unwrap();
+        symlink(&real, &alias).unwrap();
+
+        let old_staging = tempfile::tempdir_in(&alias).unwrap();
+        assert!(matches!(
+            checked(&archive, old_staging.path(), false),
+            Err(Failure::Database(_))
+        ));
+        drop(old_staging);
+
+        assert_eq!(verify_in(&archive, &alias).unwrap(), created);
+        assert_eq!(fs::read_dir(&real).unwrap().count(), 0);
+        assert_eq!(fs::read(&archive).unwrap(), original);
+        drop(writer);
+    }
 }
