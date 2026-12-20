@@ -7231,7 +7231,8 @@
             q.saved = true;
             const knowledge = card?.querySelector('.card-knowledge-points');
             if (knowledge) {
-                if (knowledge.querySelector('.mb-kp-picker')) window.dismissPointPicker?.('import');
+                const toggle = knowledge.querySelector('.mb-kp-card-heading > button');
+                if (toggle?.getAttribute('aria-expanded') === 'true') window.dismissPointPicker?.('import');
                 knowledge.querySelectorAll('.mb-kp-card-heading > button, .mb-kp-card-rows :is(button, select)')
                     .forEach(control => { control.disabled = true; });
             }

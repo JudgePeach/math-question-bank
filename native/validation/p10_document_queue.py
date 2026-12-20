@@ -214,7 +214,8 @@ def one_save(page):
       const picker=card.querySelector('.mb-kp-card-heading > button');
       if(!picker||picker.disabled)return false;
       picker.click();
-      if(!card.querySelector('.mb-kp-picker[aria-label]:not([hidden])'))return false;
+      const panel=document.getElementById(picker.getAttribute('aria-controls'));
+      if(!panel||panel.hidden||picker.getAttribute('aria-expanded')!=='true')return false;
       window.fixtureLoseSave=true;
       card.querySelector('.card-save-btn').click();return true;
     })()""")
@@ -375,8 +376,9 @@ def phase_two(page, witness, docs):
     assert stat(page)==2
     wait(lambda: evaluate(page, """(() => {
       const card=document.getElementById('parsed-card-0');
-      return card.querySelector('.mb-kp-card-heading > button')?.disabled &&
-        !card.querySelector('.mb-kp-picker:not([hidden])');
+      const picker=card.querySelector('.mb-kp-card-heading > button');
+      const panel=document.getElementById(picker?.getAttribute('aria-controls'));
+      return picker?.disabled && picker.getAttribute('aria-expanded')==='false' && !panel;
     })()"""))
     after=js_json(page,receipts[FIRST])
     assert after["body"]["saved_cards"]["0"]==saved["id"],after
