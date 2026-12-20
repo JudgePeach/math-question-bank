@@ -25,6 +25,49 @@ pub(crate) fn startup_stage(stage: &str) {
     }
 }
 
+#[cfg(windows)]
+fn trace_webview_owner(window: &WebviewWindow, expected: PathBuf) {
+    use webview2_com::{take_pwstr, Microsoft::Web::WebView2::Win32::ICoreWebView2Environment7};
+    use windows_core::{Interface, PWSTR};
+
+    if !startup_trace_enabled() {
+        return;
+    }
+    let result = window.with_webview(move |webview| {
+        let evidence = (|| -> windows_core::Result<(u32, bool)> {
+            let mut pid = 0;
+            let mut folder = PWSTR::null();
+            // These are read-only properties queried on the WebView's UI
+            // thread. WebView2 allocates the folder string; take_pwstr frees it.
+            unsafe {
+                webview
+                    .controller()
+                    .CoreWebView2()?
+                    .BrowserProcessId(&mut pid)?;
+                webview
+                    .environment()
+                    .cast::<ICoreWebView2Environment7>()?
+                    .UserDataFolder(&mut folder)?;
+            }
+            let actual = dunce::canonicalize(take_pwstr(folder));
+            let matches = dunce::canonicalize(&expected)
+                .ok()
+                .zip(actual.ok())
+                .is_some_and(|(expected, actual)| expected == actual);
+            Ok((pid, matches))
+        })();
+        match evidence {
+            Ok((pid, matches)) => {
+                eprintln!("MathBank startup: WebView2 owner {pid} profile-match {matches}")
+            }
+            Err(error) => eprintln!("MathBank startup: WebView2 owner unavailable: {error}"),
+        }
+    });
+    if let Err(error) = result {
+        eprintln!("MathBank startup: WebView2 owner dispatch failed: {error}");
+    }
+}
+
 fn local(url: &tauri::Url) -> bool {
     matches!(
         (url.scheme(), url.host_str()),
@@ -371,12 +414,16 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
                         }
                     })
             } else {
-                builder.on_page_load(|window, event| {
+                #[cfg(windows)]
+                let expected_profile = profile.clone();
+                builder.on_page_load(move |window, event| {
                     if matches!(event.event(), tauri::webview::PageLoadEvent::Finished)
                         && local(event.url())
                     {
                         startup_stage("local page finished loading");
                         let _ = window.show();
+                        #[cfg(windows)]
+                        trace_webview_owner(&window, expected_profile.clone());
                     }
                 })
             };

@@ -85,10 +85,20 @@ function verifyTrace(events, expectedExit, gui = false) {
     assert.deepEqual(rows.pop(), ['complete', String(expectedExit)], 'incomplete process start trace');
     assert(!rows.some(row => runtimeChild.test(row[2] ?? '')), 'unexpected runtime in process start trace');
     if (gui) {
-        assert(rows.some(row => row[0] === 'child' && /^msedgewebview2\.exe$/i.test(row[2])),
-            'WebView2 startup was not observed in the test process tree');
+        const ownership = rows.filter(row => row[0] === 'browser');
+        assert.equal(ownership.length, 1, 'one verified WebView2 browser identity');
+        const [_, pid, mode] = ownership[0];
+        assert(/^(traced|brokered)$/.test(mode), 'browser attribution method');
+        if (mode === 'traced') {
+            assert(rows.some(row => row[0] === 'child' && row[1] === pid && /^msedgewebview2\.exe$/i.test(row[2])),
+                'reported WebView2 was not observed in the test process tree');
+        } else {
+            assert(rows.some(row => row[0] === 'broker-tree' && row[1] === pid),
+                'system-brokered WebView2 descendants were not inspected');
+        }
         assert.deepEqual(rows.filter(row => /^(visible|close)$/.test(row[0])),
             [['visible', roots[0][1]], ['close', roots[0][1]]], 'owned visible window and close request');
+        return mode;
     }
 }
 
@@ -155,7 +165,7 @@ function gui(exe, cwd, env, observer, events, phase) {
     requireObserver(result, events, 'desktop GUI observer');
     const evidence = result.status === 0 ? '' : recentTrace(events);
     assert.equal(result.status, 0, (result.stderr || 'desktop exit code') + '\n' + evidence);
-    verifyTrace(events, 0, true);
+    return verifyTrace(events, 0, true);
 }
 
 async function main() {
@@ -204,14 +214,16 @@ async function main() {
         await mkdir(portable);
         const portableApp = join(portable, 'MathBank.exe');
         await copyFile(binary, portableApp, constants.COPYFILE_EXCL);
-        gui(portableApp, portable, env, observer, eventFile(), 'first launch');
-        gui(portableApp, portable, env, observer, eventFile(), 'reopen');
+        const browserAttribution = [
+            gui(portableApp, portable, env, observer, eventFile(), 'first launch'),
+            gui(portableApp, portable, env, observer, eventFile(), 'reopen'),
+        ];
         assert((await lstat(join(portable, 'MathBank-data', 'math_question_bank.db'))).isFile());
         check(portableApp, portable, env, observer, [], eventFile());
         assert.deepEqual(await readdir(env.PATH), []);
         assert.equal(await hash(candidate), digest);
         console.log(JSON.stringify({ sha256: digest, restrictedPath: true, startupAndReopen: true,
-            unrelatedFolderRefused: true, ownedWebView2: true, descendantStartTrace: true,
+            unrelatedFolderRefused: true, ownedWebView2: true, browserAttribution, descendantStartTrace: true,
             forbiddenCanaryRejected: true, systemRuntimeAbsenceClaim: false,
             installerRun: false, cleanMachineClaim: false }));
     } finally {

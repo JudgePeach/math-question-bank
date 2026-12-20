@@ -26,3 +26,7 @@ base64 = "0.22"
 tempfile.workspace = true
 dunce = "1"
 rfd = "0.15"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
