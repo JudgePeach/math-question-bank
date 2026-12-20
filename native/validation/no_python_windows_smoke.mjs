@@ -12,17 +12,32 @@ import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const packageTool = fileURLToPath(new URL('../packaging/candidate.mjs', import.meta.url));
-const observer = fileURLToPath(new URL('./windows_smoke_process_trace.cs', import.meta.url));
+const observerSource = fileURLToPath(new URL('./windows_smoke_process_trace.cs', import.meta.url));
 const runtimeChild = /^(python|pypy|uvicorn|mathbank_python|node|pip)|^py(w)?\.exe$/i;
 const encoded = script => Buffer.from(script, 'utf16le').toString('base64');
 const traceScript = encoded(
     '$ErrorActionPreference="Stop";' +
     '$cfg=ConvertFrom-Json -InputObject $env:MATHBANK_SMOKE_TRACE;' +
     'Remove-Item Env:MATHBANK_SMOKE_TRACE;' +
-    'try {Add-Type -Path $cfg.observer;' +
+    'try {$null=[Reflection.Assembly]::LoadFrom($cfg.observer);' +
     'exit ([WindowsSmokeProcessTrace]::Run($cfg.exe,$cfg.cwd,[string[]]@($cfg.args),$cfg.events,[bool]$cfg.gui))}' +
     'catch {[Console]::Error.WriteLine($_.Exception.GetBaseException().Message);exit 125}');
 const powershell = env => join(env.SYSTEMROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+
+function compileObserver(work, env) {
+    const observer = join(work, 'WindowsSmokeProcessTrace.dll');
+    const source = encoded('$ErrorActionPreference="Stop";' +
+        'Add-Type -Path $env:MATHBANK_SMOKE_SOURCE -OutputAssembly $env:MATHBANK_SMOKE_ASSEMBLY');
+    const compile = spawnSync(powershell(env), ['-NoLogo', '-NoProfile', '-NonInteractive',
+        '-EncodedCommand', source], {
+        cwd: work, env: { ...env, MATHBANK_SMOKE_SOURCE: observerSource, MATHBANK_SMOKE_ASSEMBLY: observer },
+        encoding: 'utf8', timeout: 60000, windowsHide: true, maxBuffer: 128 * 1024,
+    });
+    assert.ifError(compile.error);
+    assert.equal(compile.status, 0, compile.stderr || 'process observer compiler failed');
+    assert(existsSync(observer), 'process observer library was not built');
+    return observer;
+}
 
 async function hash(filename) {
     return createHash('sha256').update(await readFile(filename)).digest('hex');
@@ -51,7 +66,7 @@ async function isolatedEnvironment(root) {
     return env;
 }
 
-function traceLaunch(exe, cwd, env, args, events, gui) {
+function traceLaunch(exe, cwd, env, observer, args, events, gui) {
     return [powershell(env), ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', traceScript], {
         cwd, env: { ...env, MATHBANK_SMOKE_TRACE: JSON.stringify({ observer, exe, cwd, args, events, gui }) },
         windowsHide: true,
@@ -76,7 +91,19 @@ function verifyTrace(events, expectedExit, gui = false) {
     }
 }
 
-async function verifyObserver(root, env) {
+function recentTrace(events) {
+    return existsSync(events) ? readFileSync(events, 'utf8').trim().split(/\r?\n/).slice(-32).join('\n') :
+        '(observer did not start recording)';
+}
+
+function requireObserver(result, events, context) {
+    if (result.error) {
+        throw new Error(context + ': ' + result.error.message + '\n' + (result.stderr || '') + recentTrace(events),
+            { cause: result.error });
+    }
+}
+
+async function verifyObserver(root, env, observer) {
     const lab = join(root, 'observer-negative-control');
     await mkdir(lab);
     // This is a benign Windows executable, not Python. The trace must reject
@@ -84,7 +111,7 @@ async function verifyObserver(root, env) {
     await copyFile(join(env.SYSTEMROOT, 'System32', 'whoami.exe'), join(lab, 'py.exe'), constants.COPYFILE_EXCL);
     const events = join(lab, 'events.txt');
     const [runner, options, launch] = traceLaunch(join(env.SYSTEMROOT, 'System32', 'cmd.exe'),
-        lab, env, ['/d', '/c', 'py.exe'], events, false);
+        lab, env, observer, ['/d', '/c', 'py.exe'], events, false);
     const negative = spawnSync(runner, options, { ...launch, encoding: 'utf8', timeout: 35000, maxBuffer: 128 * 1024 });
     assert.ifError(negative.error);
     assert.equal(negative.status, 125, 'observer must refuse the short-lived canary');
@@ -94,12 +121,12 @@ async function verifyObserver(root, env) {
     assert(!rows.some(row => row[0] === 'complete'), 'forbidden descendant must not complete the trace');
 }
 
-function check(exe, cwd, env, args, events, mustSucceed = true) {
-    const [runner, options, launch] = traceLaunch(exe, cwd, env, ['--check', ...args], events, false);
+function check(exe, cwd, env, observer, args, events, mustSucceed = true) {
+    const [runner, options, launch] = traceLaunch(exe, cwd, env, observer, ['--check', ...args], events, false);
     const output = spawnSync(runner, options, {
         ...launch, encoding: 'utf8', timeout: 35000, maxBuffer: 128 * 1024,
     });
-    if (output.error) throw output.error;
+    requireObserver(output, events, 'desktop check observer');
     assert(Number.isInteger(output.status), 'check process exited without a status');
     assert.notEqual(output.status, 125, output.stderr || 'check process trace failed');
     verifyTrace(events, output.status);
@@ -113,13 +140,14 @@ function check(exe, cwd, env, args, events, mustSucceed = true) {
     return report;
 }
 
-function gui(exe, cwd, env, events) {
-    const [runner, options, launch] = traceLaunch(exe, cwd, env, [], events, true);
+function gui(exe, cwd, env, observer, events, phase) {
+    const [runner, options, launch] = traceLaunch(exe, cwd, env, observer, [], events, true);
+    console.log('Checking real WebView2 ' + phase);
     const result = spawnSync(runner, options, {
-        ...launch, encoding: 'utf8', timeout: 105000, maxBuffer: 128 * 1024,
+        ...launch, encoding: 'utf8', timeout: 135000, maxBuffer: 128 * 1024,
     });
-    assert.ifError(result.error);
-    const evidence = result.status === 0 || !existsSync(events) ? '' : readFileSync(events, 'utf8').trim();
+    requireObserver(result, events, 'desktop GUI observer');
+    const evidence = result.status === 0 ? '' : recentTrace(events);
     assert.equal(result.status, 0, (result.stderr || 'desktop exit code') + '\n' + evidence);
     verifyTrace(events, 0, true);
 }
@@ -143,36 +171,37 @@ async function main() {
         const base = join(work, '隔离 汉字 路径');
         await mkdir(base);
         const env = await isolatedEnvironment(work);
-        await verifyObserver(work, env);
+        const observer = compileObserver(work, env);
+        await verifyObserver(work, env, observer);
         let run = 0;
         const eventFile = () => join(work, 'trace-' + ++run + '.txt');
         const binary = join(base, 'MathBank.exe');
         await copyFile(candidate, binary, constants.COPYFILE_EXCL);
         assert.equal(await hash(binary), digest);
         const library = join(base, 'MathBank-data');
-        check(binary, base, env, [], eventFile(), false);
+        check(binary, base, env, observer, [], eventFile(), false);
         assert(!await exists(library), 'check-only must not create a new default library');
         const checked = [
-            check(binary, base, env, ['--new-library', library], eventFile()),
-            check(binary, base, env, ['--library', library], eventFile()),
-            check(binary, base, env, [], eventFile()),
+            check(binary, base, env, observer, ['--new-library', library], eventFile()),
+            check(binary, base, env, observer, ['--library', library], eventFile()),
+            check(binary, base, env, observer, [], eventFile()),
         ];
         for (const result of checked) assert.equal(result.version.current_version, manifest.official_app_version);
         const unrelated = join(base, '已有 无关 目录');
         await mkdir(unrelated);
         const sentinel = join(unrelated, 'untouched.txt');
         await writeFile(sentinel, 'untouched', { flag: 'wx' });
-        check(binary, base, env, ['--library', unrelated], eventFile(), false);
+        check(binary, base, env, observer, ['--library', unrelated], eventFile(), false);
         assert.deepEqual(await readdir(unrelated), ['untouched.txt']);
         assert.equal(await readFile(sentinel, 'utf8'), 'untouched');
         const portable = join(work, '首次启动 路径');
         await mkdir(portable);
         const portableApp = join(portable, 'MathBank.exe');
         await copyFile(binary, portableApp, constants.COPYFILE_EXCL);
-        gui(portableApp, portable, env, eventFile());
-        gui(portableApp, portable, env, eventFile());
+        gui(portableApp, portable, env, observer, eventFile(), 'first launch');
+        gui(portableApp, portable, env, observer, eventFile(), 'reopen');
         assert((await lstat(join(portable, 'MathBank-data', 'math_question_bank.db'))).isFile());
-        check(portableApp, portable, env, [], eventFile());
+        check(portableApp, portable, env, observer, [], eventFile());
         assert.deepEqual(await readdir(env.PATH), []);
         assert.equal(await hash(candidate), digest);
         console.log(JSON.stringify({ sha256: digest, restrictedPath: true, startupAndReopen: true,

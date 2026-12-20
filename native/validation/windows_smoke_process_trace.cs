@@ -70,6 +70,11 @@ public static class WindowsSmokeProcessTrace
     static extern int GetWindowTextW(IntPtr window, StringBuilder title, int length);
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool PostMessageW(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+    [DllImport("user32.dll")]
+    static extern IntPtr GetProcessWindowStation();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool GetUserObjectInformationW(IntPtr handle, int kind, StringBuilder value,
+        uint bytes, out uint needed);
 
     static readonly Regex Forbidden = new Regex(
         @"^(python|pypy|uvicorn|mathbank_python|node|pip)|^py(w)?\.exe$",
@@ -131,6 +136,17 @@ public static class WindowsSmokeProcessTrace
             new UTF8Encoding(false)))
         {
             writer.AutoFlush = true;
+            if (gui)
+            {
+                var station = new StringBuilder(128);
+                uint needed;
+                var haveName = GetUserObjectInformationW(GetProcessWindowStation(), 2,
+                    station, (uint)station.Capacity * 2, out needed);
+                writer.WriteLine("desktop\t" + (haveName && station.ToString() == "WinSta0" ?
+                    "interactive-station" : "noninteractive-or-unknown") + "\tsession-" +
+                    Process.GetCurrentProcess().SessionId);
+            }
+            writer.WriteLine("observer\tlaunch");
             ProcessInfo child;
             Require(CreateProcessW(exe, cmd, IntPtr.Zero, IntPtr.Zero, !gui, DebugProcess,
                 IntPtr.Zero, directory, ref root, out child), "CreateProcessW");
