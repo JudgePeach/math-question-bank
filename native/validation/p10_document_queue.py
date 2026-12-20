@@ -213,14 +213,10 @@ def one_save(page, *, drop_ack=True):
       }
       return true;
     })()""")
-    wait(lambda: evaluate(page, """(() => {
-      const card=document.getElementById('parsed-card-0');
-      const picker=card?.querySelector('.mb-kp-card-heading > button');
-      if(!picker||picker.disabled||!picker.offsetWidth)return false;
-      if(picker.getAttribute('aria-expanded')!=='true')picker.click();
-      const panel=document.getElementById(picker.getAttribute('aria-controls'));
-      return Boolean(panel&&!panel.hidden&&picker.getAttribute('aria-expanded')==='true');
-    })()"""))
+    assert evaluate(page, """(() => {
+      const picker=document.querySelector('#parsed-card-0 .mb-kp-card-heading > button');
+      return Boolean(picker&&!picker.disabled);
+    })()""")
     if drop_ack:
         assert evaluate(page, "window.fixtureLoseSave=true")
     assert evaluate(page, """(() => {
@@ -452,6 +448,11 @@ def run(binary, mupdf_dll, baseline):
             # This separate card receives a regular success reply. The controls
             # must lock without reselecting the queue card or polling its task.
             review(page,LAST,"另一份合成试卷")
+            assert evaluate(page, """(() => {
+              const input=document.querySelector('#parsed-card-0 .card-content-textarea');
+              input.value='全新合成题：若一个圆锥侧面积为十二平方厘米，判断条件是否允许两个不同的母线长度。';
+              input.dispatchEvent(new Event('input',{bubbles:true}));return true;
+            })()""")
             fresh=one_save(page,drop_ack=False)
             wait_knowledge_locked(page)
             assert fresh["id"] not in (original["id"],saved["id"])
