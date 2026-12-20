@@ -58,6 +58,7 @@ async function isolatedEnvironment(root) {
     env.PATH = join(root, 'empty-path');
     await mkdir(env.PATH);
     env.PATHEXT = '.COM;.EXE;.BAT;.CMD';
+    env.MATHBANK_STARTUP_TRACE = '1';
     for (const key of ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TMP', 'TEMP']) {
         env[key] = join(root, 'isolated-' + key.toLowerCase());
         await mkdir(env[key]);
@@ -137,6 +138,11 @@ function check(exe, cwd, env, observer, args, events, mustSucceed = true) {
     assert.equal(output.status, 0, 'isolated desktop check failed');
     const report = JSON.parse(output.stdout);
     assert.equal(report.health?.ready, true, 'isolated library health');
+    if (args[0] === '--new-library') {
+        const diagnostic = output.stderr.split(/\r?\n/).find(line => line.startsWith('MathBank startup: WebView2 loader:'));
+        assert(diagnostic, 'no runtime loader diagnostic from the actual candidate');
+        console.log(diagnostic);
+    }
     return report;
 }
 

@@ -304,7 +304,9 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
             finish
         ])
         .setup(move |app| {
+            crate::startup_stage("Tauri setup callback");
             let state = app_service.root().state();
+            let profile = state.join("webview");
             let (w, h, max) = fs::read(state.join("window.json"))
                 .ok()
                 .and_then(|v| serde_json::from_slice::<(u32, u32, bool)>(&v).ok())
@@ -321,7 +323,7 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
                     .inner_size(w.clamp(840, 3840) as f64, h.clamp(580, 2160) as f64)
                     .min_inner_size(840., 580.)
                     .maximized(max)
-                    .data_directory(state.join("webview"))
+                    .data_directory(profile.clone())
                     .disable_drag_drop_handler()
                     .on_navigation(local)
                     .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
@@ -361,11 +363,20 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
                     if matches!(event.event(), tauri::webview::PageLoadEvent::Finished)
                         && local(event.url())
                     {
+                        crate::startup_stage("local page finished loading");
                         let _ = window.show();
                     }
                 })
             };
+            if crate::startup_trace_enabled() {
+                eprintln!(
+                    "MathBank startup: building WebView with profile within library: {}, path length: {}",
+                    profile.starts_with(app_service.root().root()),
+                    profile.as_os_str().len()
+                );
+            }
             let window = builder.build()?;
+            crate::startup_stage("WebView window built");
             let handle = window.clone();
             window.on_window_event(move |event| {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
