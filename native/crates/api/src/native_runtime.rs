@@ -240,18 +240,7 @@ impl Runtime {
             ("GET" | "HEAD", "/api/version") => json_reply(200, self.version()),
             ("GET", "/api/desktop/busy") => json_reply(200, json!({"busy":self.busy()})),
             ("GET", "/api/storage/status") => {
-                let configured = self
-                    .library
-                    .project()
-                    .state()
-                    .join("tiered_storage")
-                    .join("config.json")
-                    .exists();
-                json_reply(
-                    200,
-                    json!({"enabled":false,"configured":configured,
-                    "error": configured.then_some("外置资料仅支持停服维护，原配置未改动")}),
-                )
+                json_reply(200, self.library.external_storage_status())
             }
             ("POST", "/api/heartbeat") => json_reply(
                 200,

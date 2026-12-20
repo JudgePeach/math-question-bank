@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -149,7 +150,10 @@ def run(desktop, cli, libraries, edge):
         # SDK DLL is for local QA only; never published from this test.
         stage = Path(temp) / "program"
         stage.mkdir()
-        desktop, cli = [Path(shutil.copy2(binary, stage / binary.name)) for binary in (desktop, cli)]
+        # MathBank.exe and mathbank.exe are the same filename on Windows.
+        # Keep distinct roles even when the packaged desktop uses that name.
+        desktop, cli = [Path(shutil.copy2(binary, stage / (label + binary.suffix)))
+                        for binary,label in ((desktop,"desktop-program"),(cli,"cli-program"))]
         if libraries is not None:
             shutil.copy2(libraries.absolute() / "mupdfcpp64.dll", stage)
         env = dict(os.environ)
@@ -210,6 +214,30 @@ def run(desktop, cli, libraries, edge):
             assert "frame-ancestors 'none'" in headers["content-security-policy"]
             call("GET","/static/js/client.js",200)
             call("GET","/static/.env",404)
+            icons = {
+                "/favicon.ico":("favicon.ico","image/x-icon"),
+                "/favicon.svg":("favicon.svg","image/svg+xml"),
+                "/apple-touch-icon.png":("apple-touch-icon.png","image/png"),
+                "/apple-touch-icon-precomposed.png":("apple-touch-icon.png","image/png"),
+            }
+            frozen = "7522ac3aa20f3cfe58eec81697a5934f3568fe8a"
+            root = Path(__file__).resolve().parents[2]
+            for uri, (icon, kind) in icons.items():
+                icon_bytes = subprocess.check_output(["git","show",f"{frozen}:static/{icon}"],cwd=root)
+                asset, meta = call("GET",uri,200)
+                # A Windows Git checkout may use CRLF in the textual SVG; the
+                # frozen Git blob is LF. Binary assets still compare bytewise.
+                if icon.endswith(".svg"):
+                    asset = asset.replace(b"\r\n",b"\n")
+                assert asset == icon_bytes and meta["content-type"] == kind, (
+                    uri, meta["content-type"], len(asset), len(icon_bytes)
+                )
+                assert meta["cache-control"] == "no-cache, no-store, must-revalidate"
+                assert meta["pragma"] == "no-cache" and meta["expires"] == "0"
+                assert call("HEAD",uri,405)[1]["allow"] == "GET"
+            assert call("GET","/api/storage/status",200)[0] == {
+                "enabled":False,"configured":False,"error":None
+            }
             call("GET","/api/questions",403,headers={"Host":"wrong.invalid"})
             call("GET","/api/questions",403,headers={"Sec-Fetch-Site":"cross-site"})
             call("POST","/api/format/fractions",403,{"text":"safe"})
@@ -291,9 +319,33 @@ def run(desktop, cli, libraries, edge):
             call("GET",legacy_project,404)
             call("GET",legacy_project+"/source",404)
             call("POST","/api/upload/docx-task",501)
+            # A detached synthetic catalog in this throwaway library. The
+            # status route must not initialize a catalog, write WAL or hydrate.
+            tiered = path/".system_generated"/"tiered_storage"
+            tiered.mkdir()
+            config = tiered/"config.json"
+            config.write_text(json.dumps({"enabled":True,"volume_uuid":str(uuid4()),"cache_seconds":90}),encoding="utf8")
+            assert call("GET","/api/storage/status",200)[0]["error"] == "TieredStorageError"
+            assert list(tiered.iterdir()) == [config], "read-only status initialized a missing catalog"
+            catalog = tiered/"catalog.sqlite"
+            database = sqlite3.connect(catalog)
+            try:
+                database.executescript("""CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT);
+                    INSERT INTO meta VALUES('schema','1');
+                    CREATE TABLE entries(path TEXT PRIMARY KEY,state TEXT);
+                    INSERT INTO entries VALUES('synthetic-private-path','retired'),('other-fixture','backed');""")
+            finally:
+                database.close()
+            before = catalog.read_bytes()
+            storage,_=call("GET","/api/storage/status",200)
+            assert storage == {"enabled":True,"external_connected":False,"last_error":None,
+                               "catalog_counts":{"retired":1,"backed":1},"cache_seconds":90,"automatic_eviction":False}
+            assert catalog.read_bytes() == before and set(tiered.iterdir()) == {config,catalog}
             share_upload_gate(port,token,launch_id)
             call("POST","/api/shutdown",409,headers={"X-MathBank-Launch-Id":"stale"})
-            call("POST","/api/shutdown",200,headers={"X-MathBank-Launch-Id":launch_id})
+            assert call("POST","/api/shutdown",200,headers={"X-MathBank-Launch-Id":launch_id})[0] == {
+                "status":"success","message":"题库系统正在关闭中..."
+            }
             assert process.wait(timeout=15) == 0
             print(json.dumps({"requests": len(checked), "scope":"synthetic isolated Axum actual socket",
                               "desktop_schema":16,"browser":edge is not None,"version":version["current_version"]}))

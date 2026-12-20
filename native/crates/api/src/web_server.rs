@@ -198,8 +198,19 @@ async fn request(State(s): State<Server>, req: Request) -> Response {
         if s.runtime.busy() || s.share_upload_slots.available_permits() != SHARE_UPLOAD_SLOTS {
             return error(409, "处理未结束，请查询任务后再关闭。");
         }
-        let _ = s.stop.send(true);
-        return api_response(json_reply(200, json!({"status":"success"})));
+        let first = s.stop.send_if_modified(|stop| {
+            let changed = !*stop;
+            *stop = true;
+            changed
+        });
+        return api_response(json_reply(
+            200,
+            if first {
+                json!({"status":"success","message":"题库系统正在关闭中..."})
+            } else {
+                json!({"status":"already_stopping","message":"题库系统已在关闭中..."})
+            },
+        ));
     }
     if matches!(method, "GET" | "HEAD") && matches!(path, "/" | "/index.html") {
         let mut result = index(&s);
@@ -209,6 +220,22 @@ async fn request(State(s): State<Server>, req: Request) -> Response {
         return result;
     }
     if !is_api(path) && matches!(method, "GET" | "HEAD") {
+        let alias_icon = matches!(
+            path,
+            "/favicon.ico"
+                | "/favicon.svg"
+                | "/apple-touch-icon.png"
+                | "/apple-touch-icon-precomposed.png"
+        );
+        if method == "HEAD" && alias_icon {
+            // The old app registered GET explicitly for these four aliases.
+            let mut result = error(405, "Method Not Allowed");
+            result
+                .headers_mut()
+                .insert(header::ALLOW, HeaderValue::from_static("GET"));
+            *result.body_mut() = Body::empty();
+            return result;
+        }
         let name = match path {
             "/favicon.ico" | "/favicon.svg" | "/apple-touch-icon.png" => &path[1..],
             "/apple-touch-icon-precomposed.png" => "apple-touch-icon.png",
@@ -234,6 +261,18 @@ async fn request(State(s): State<Server>, req: Request) -> Response {
                 "cross-origin-resource-policy",
                 HeaderValue::from_static("same-origin"),
             );
+            if alias_icon {
+                result.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("no-cache, no-store, must-revalidate"),
+                );
+                result
+                    .headers_mut()
+                    .insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+                result
+                    .headers_mut()
+                    .insert(header::EXPIRES, HeaderValue::from_static("0"));
+            }
             return result;
         }
         return error(404, "Not Found");

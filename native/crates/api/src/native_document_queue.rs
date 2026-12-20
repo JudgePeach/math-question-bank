@@ -6,6 +6,8 @@ use mathbank_core::files;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{io, path::Path, path::PathBuf};
 use uuid::Uuid;
+#[path = "native_document_queue_recovery.rs"]
+mod recovery;
 
 const PREFIX: &str = "/api/native-document-queue/";
 const STORAGE: &str = "native-document-queue";
@@ -16,14 +18,17 @@ const RECEIPT_LIMIT: u64 = 8 << 10;
 const RESULT_LIMIT: u64 = 8 << 20;
 
 #[derive(Clone, Copy)]
-enum Action {
+enum Action<'a> {
     Receive,
     Status,
     Run,
     Source,
+    Recoveries,
+    Recover,
+    RecoveryReceipt(&'a str),
 }
 
-fn route<'a>(method: &str, path: &'a str) -> Option<(Action, &'a str)> {
+fn route<'a>(method: &str, path: &'a str) -> Option<(Action<'a>, &'a str)> {
     let tail = path.trim_end_matches('/').strip_prefix(PREFIX)?;
     let (id, operation) = tail.split_once('/').unwrap_or((tail, ""));
     let action = match (method, operation) {
@@ -31,6 +36,9 @@ fn route<'a>(method: &str, path: &'a str) -> Option<(Action, &'a str)> {
         ("GET", "") => Action::Status,
         ("POST", "run") => Action::Run,
         ("GET", "source") => Action::Source,
+        ("GET", "recover-pages") => Action::Recoveries,
+        ("POST", "recover-pages") => Action::Recover,
+        ("GET", _) => Action::RecoveryReceipt(operation.strip_prefix("recover-pages/")?),
         _ => return None,
     };
     Some((action, id))
@@ -451,7 +459,8 @@ pub(super) fn respond(library: &Library, method: &str, path: &str, form: Form) -
         return Ok(private_reply(200, receive(library, id, form)?));
     }
     if !form.files.is_empty()
-        || !(form.data.is_null() || form.data.as_object().is_some_and(|o| o.is_empty()))
+        || (!matches!(action, Action::Recover)
+            && !(form.data.is_null() || form.data.as_object().is_some_and(|o| o.is_empty())))
     {
         return Err(invalid());
     }
@@ -459,6 +468,9 @@ pub(super) fn respond(library: &Library, method: &str, path: &str, form: Form) -
     check_directory(&library.project, &dir)?;
     let receipt = load_receipt(&dir, id)?.ok_or_else(missing_receipt)?;
     match action {
+        Action::Recoveries | Action::Recover | Action::RecoveryReceipt(_) => {
+            recovery::respond(library, &dir, &receipt, action, form.data)
+        }
         Action::Run => Ok(private_reply(200, run(library, &dir, &receipt)?)),
         Action::Status => {
             let active = library.document_queue.lock().map_err(|_| failed())?;

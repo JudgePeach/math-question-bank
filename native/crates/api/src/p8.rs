@@ -3,7 +3,13 @@
 use super::*;
 use mathbank_document::imports::{self, Format};
 use std::collections::BTreeMap;
+#[path = "ocr_source_preflight.rs"]
+mod ocr_source_preflight;
+
 pub(super) fn handles(method: &str, path: &str) -> bool {
+    if ocr_source_preflight::handles(method, path) {
+        return true;
+    }
     method == "POST"
         && matches!(
             path.trim_end_matches('/'),
@@ -83,6 +89,9 @@ fn legacy_source(form: Form, format: Format, limit: usize) -> Result<Value> {
 }
 pub(super) fn respond(library: &Library, method: &str, url: &str, form: Form) -> Result<Response> {
     let path = url.split('?').next().unwrap_or("").trim_end_matches('/');
+    if ocr_source_preflight::handles(method, path) {
+        return ocr_source_preflight::respond(library, method, path, form);
+    }
     if !handles(method, path) {
         return Err(error(404, "未找到本地资源"));
     }

@@ -189,6 +189,14 @@ impl Library {
         mathbank_assets::tiered::maintain(&mathbank_assets::Assets::from(&self.project), action)
             .map_err(|e| error(503, &e.to_string()))
     }
+    pub(crate) fn external_storage_status(&self) -> Value {
+        // The application and CLI use this same gate around cache updates.
+        // Keep their local sidecar activity out of the read-only snapshot.
+        let Ok(_gate) = self.lifecycle.lock() else {
+            return json!({"enabled":false,"configured":true,"error":"TieredStorageError"});
+        };
+        mathbank_assets::tiered::status(&mathbank_assets::Assets::from(&self.project))
+    }
     pub(crate) fn metadata(&self) -> Result<Value> {
         match fs::read(self.project.custom_metadata()) {
             Ok(bytes) => serde_json::from_slice::<Value>(&bytes)

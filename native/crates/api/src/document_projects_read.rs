@@ -1,6 +1,7 @@
 //! Narrow Windows-only access to previously retained local document projects.
 //! These GETs never create lock files, hydrate cold storage, touch a manifest,
-//! load runtime/task content, or run a provider.
+//! load runtime/task content, or run a provider. Detail projects an already
+//! saved draft or its original baseline under the established historical lock.
 use super::*;
 use mathbank_core::files;
 
@@ -76,10 +77,16 @@ pub(super) fn respond(library: &Library, method: &str, path: &str) -> Result<Res
                 }
             })
         }
-        Route::Detail(id) if id_valid(id) => reply(
-            501,
-            "仅支持历史工程列表与本地原件下载；实时任务及工作稿仍不可在此打开。",
-        ),
+        Route::Detail(id) if id_valid(id) => {
+            windows::detail(&library.project, id).map_or_else(windows::reply, |detail| {
+                let mut result = Response::json(200, detail);
+                result.headers.extend([
+                    ("cache-control".into(), "private, no-store".into()),
+                    ("x-content-type-options".into(), "nosniff".into()),
+                ]);
+                result
+            })
+        }
         _ => reply(400, INVALID_ID),
     })
 }
@@ -108,6 +115,9 @@ mod windows {
     pub(super) fn source(_: &Project, _: &str) -> std::result::Result<(String, Vec<u8>), ()> {
         Err(())
     }
+    pub(super) fn detail(_: &Project, _: &str) -> std::result::Result<Value, ()> {
+        Err(())
+    }
     pub(super) fn reply(_: ()) -> Response {
         super::reply(409, SAFE_FAILURE)
     }
@@ -120,6 +130,7 @@ mod windows {
     use mathbank_document::DocumentPaths;
     use serde::{de::Error as _, Deserialize, Deserializer};
     use std::{
+        cell::Cell,
         fs::{File, OpenOptions},
         io,
         os::windows::fs::OpenOptionsExt,
@@ -129,6 +140,9 @@ mod windows {
 
     const MANIFEST_CAP: u64 = 2 << 20;
     const SOURCE_CAP: u64 = 64 << 20;
+    const DRAFT_CAP: u64 = 32 << 20;
+    const MAX_DRAFT_ROWS: usize = 10_000;
+    const MAX_STRUCTURAL_ITEMS: usize = 250_000;
     const RESULTS: usize = 100;
     const MAX_ENTRIES: usize = 10_000;
     const MAX_ASSETS: usize = 5000;
@@ -298,20 +312,23 @@ mod windows {
     impl<'de> Deserialize<'de> for Strict {
         fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
             use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor};
-            struct At(u8);
-            impl<'de> DeserializeSeed<'de> for At {
+            #[derive(Clone, Copy)]
+            struct At<'a>(u8, &'a Cell<usize>);
+            impl<'de> DeserializeSeed<'de> for At<'_> {
                 type Value = Value;
                 fn deserialize<D: Deserializer<'de>>(
                     self,
                     d: D,
                 ) -> std::result::Result<Value, D::Error> {
-                    if self.0 > 32 {
-                        return Err(D::Error::custom("project JSON nesting"));
+                    let left = self.1.get();
+                    if self.0 > 32 || left == 0 {
+                        return Err(D::Error::custom("project JSON limit"));
                     }
+                    self.1.set(left - 1);
                     d.deserialize_any(self)
                 }
             }
-            impl<'de> Visitor<'de> for At {
+            impl<'de> Visitor<'de> for At<'_> {
                 type Value = Value;
                 fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                     f.write_str("bounded project JSON")
@@ -345,7 +362,7 @@ mod windows {
                     mut a: A,
                 ) -> std::result::Result<Value, A::Error> {
                     let mut out = Vec::new();
-                    while let Some(v) = a.next_element_seed(At(self.0 + 1))? {
+                    while let Some(v) = a.next_element_seed(At(self.0 + 1, self.1))? {
                         out.push(v);
                     }
                     Ok(out.into())
@@ -363,12 +380,14 @@ mod windows {
                         {
                             return Err(A::Error::custom("unsafe project key"));
                         }
-                        out.insert(key, a.next_value_seed(At(self.0 + 1))?);
+                        out.insert(key, a.next_value_seed(At(self.0 + 1, self.1))?);
                     }
                     Ok(out.into())
                 }
             }
-            At(0).deserialize(d).map(Self)
+            At(0, &Cell::new(MAX_STRUCTURAL_ITEMS))
+                .deserialize(d)
+                .map(Self)
         }
     }
 
@@ -478,7 +497,9 @@ mod windows {
         }
         for (key, receipt) in v["task_parts"].as_object().ok_or(Failure::Unsafe)? {
             if !TASK_PARTS.contains(&key.as_str())
-                || !valid_receipt(receipt, |s| receipt_name(s, "task"))
+                // Frozen sync_task stores the task header as task-*.json but
+                // the individually bounded parts as stage-*.json.
+                || !valid_receipt(receipt, |s| receipt_name(s, "stage"))
             {
                 return Err(Failure::Unsafe);
             }
@@ -507,6 +528,323 @@ mod windows {
         m["updated_at"] = v["last_used"].clone();
         m["retention_days"] = 7.into();
         m
+    }
+
+    fn read_saved_draft(lease: &Lease, receipt: &Value, kind: &str) -> Read<Value> {
+        let name = receipt["file"]
+            .as_str()
+            .filter(|value| receipt_name(value, kind))
+            .ok_or(Failure::Unsafe)?;
+        let size = receipt["bytes"]
+            .as_u64()
+            .filter(|bytes| (1..=DRAFT_CAP).contains(bytes))
+            .ok_or(Failure::Unsafe)?;
+        let bytes = lease.read(name, size)?;
+        if bytes.len() as u64 != size || receipt["sha256"] != hash(&bytes) {
+            return Err(Failure::Unsafe);
+        }
+        let Strict(value) = serde_json::from_slice(&bytes).map_err(|_| Failure::Unsafe)?;
+        Ok(value)
+    }
+
+    fn strings(target: &mut Value, row: &Value, keys: &[&str]) -> Read<()> {
+        for &key in keys {
+            if let Some(value) = row.get(key) {
+                if !value.is_null() && !value.is_string() {
+                    return Err(Failure::Unsafe);
+                }
+                target[key] = value.clone();
+            }
+        }
+        Ok(())
+    }
+
+    fn asset_url(url: &Value, registered: &HashSet<&str>) -> bool {
+        url.as_str()
+            .is_some_and(|s| valid_asset(s) && registered.contains(s))
+    }
+
+    fn asset_strings(value: &Value, registered: &HashSet<&str>, cap: usize) -> Read<Value> {
+        let value = value
+            .as_array()
+            .filter(|list| list.len() <= cap)
+            .ok_or(Failure::Unsafe)?;
+        if !value.iter().all(|url| asset_url(url, registered)) {
+            return Err(Failure::Unsafe);
+        }
+        Ok(json!(value))
+    }
+
+    fn project_tikz(rows: &Value, registered: &HashSet<&str>) -> Read<Value> {
+        let rows = rows
+            .as_array()
+            .filter(|list| list.len() <= 100)
+            .ok_or(Failure::Unsafe)?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            if !row.is_object() || !asset_url(&row["image_path"], registered) {
+                return Err(Failure::Unsafe);
+            }
+            let mut next = json!({"image_path": row["image_path"]});
+            strings(&mut next, row, &["id", "tikz_code", "instruction"])?;
+            if let Some(path) = row.get("reference_image_path") {
+                if !path.is_null() && path != "" && !asset_url(path, registered) {
+                    return Err(Failure::Unsafe);
+                }
+                next["reference_image_path"] = path.clone();
+            }
+            out.push(next);
+        }
+        Ok(json!(out))
+    }
+
+    fn project_question(row: &Value, registered: &HashSet<&str>) -> Read<Value> {
+        if !row["content"].is_string() || !row.is_object() {
+            return Err(Failure::Unsafe);
+        }
+        let mut next = json!({});
+        strings(
+            &mut next,
+            row,
+            &[
+                "content",
+                "answer_markdown",
+                "review",
+                "source",
+                "question_type",
+                "difficulty",
+                "category_compulsory",
+                "category_chapter",
+                "category_knowledge",
+                "figure_align",
+                "figure_size",
+                "tikz_code",
+                "project_card_id",
+                "source_item_id",
+                "import_item_id",
+            ],
+        )?;
+        for key in [
+            "saved",
+            "modifiedAfterSave",
+            "document_import_selected",
+            "document_import_fields_saved",
+            "document_import_source_edited",
+            "figure_align_custom",
+        ] {
+            if let Some(value) = row.get(key) {
+                if !value.is_boolean() && !value.is_null() {
+                    return Err(Failure::Unsafe);
+                }
+                next[key] = value.clone();
+            }
+        }
+        for key in [
+            "source_number",
+            "saved_id",
+            "savedQuestionId",
+            "related_question_id",
+        ] {
+            if let Some(value) = row.get(key) {
+                if !value.is_string()
+                    && !value.is_null()
+                    && !value.as_u64().is_some_and(|n| n <= 9_007_199_254_740_991)
+                {
+                    return Err(Failure::Unsafe);
+                }
+                next[key] = value.clone();
+            }
+        }
+        if let Some(value) = row.get("image_paths").filter(|v| !v.is_null()) {
+            next["image_paths"] = asset_strings(value, registered, 500)?;
+        }
+        if let Some(value) = row.get("tikz_reference_image_path") {
+            if !value.is_null() && value != "" && !asset_url(value, registered) {
+                return Err(Failure::Unsafe);
+            }
+            next["tikz_reference_image_path"] = value.clone();
+        }
+        for key in ["content_tikz_assets", "answer_tikz_assets"] {
+            if let Some(value) = row.get(key).filter(|v| !v.is_null()) {
+                next[key] = project_tikz(value, registered)?;
+            }
+        }
+        if let Some(value) = row.get("image_layouts").filter(|v| !v.is_null()) {
+            let entries = value
+                .as_object()
+                .filter(|m| m.len() <= 200)
+                .ok_or(Failure::Unsafe)?;
+            let mut layouts = json!({});
+            for (path, layout) in entries {
+                if !valid_asset(path) || !registered.contains(path.as_str()) || !layout.is_object()
+                {
+                    return Err(Failure::Unsafe);
+                }
+                let mut next = json!({});
+                strings(&mut next, layout, &["align", "size"])?;
+                layouts[path] = next;
+            }
+            next["image_layouts"] = layouts;
+        }
+        // Only display-safe pedagogical selectors, never entire metadata or
+        // saved request/report objects nested inside a card.
+        for key in ["tags", "sub_knowledge", "referenced_images"] {
+            if let Some(value) = row.get(key) {
+                if !value.is_null()
+                    && !value.is_string()
+                    && !value
+                        .as_array()
+                        .is_some_and(|rows| rows.len() <= 500 && rows.iter().all(Value::is_string))
+                {
+                    return Err(Failure::Unsafe);
+                }
+                next[key] = value.clone();
+            }
+        }
+        if let Some(value) = row.get("knowledge_points").filter(|v| !v.is_null()) {
+            let values = value
+                .as_array()
+                .filter(|rows| rows.len() <= 500)
+                .ok_or(Failure::Unsafe)?;
+            let mut points = Vec::with_capacity(values.len());
+            for item in values {
+                if item.is_string() {
+                    points.push(item.clone());
+                    continue;
+                }
+                if !item.is_object() {
+                    return Err(Failure::Unsafe);
+                }
+                let mut point = json!({});
+                strings(
+                    &mut point,
+                    item,
+                    &[
+                        "code",
+                        "name",
+                        "role",
+                        "status",
+                        "source",
+                        "version_code",
+                        "compulsory",
+                        "chapter",
+                        "knowledge",
+                    ],
+                )?;
+                points.push(point);
+            }
+            next["knowledge_points"] = json!(points);
+        }
+        Ok(next)
+    }
+
+    fn page_number(value: &Value) -> Read<u64> {
+        value
+            .as_u64()
+            .filter(|n| (1..=1_000_000).contains(n))
+            .ok_or(Failure::Unsafe)
+    }
+
+    fn project_draft(draft: &Value, manifest: &Value) -> Read<Value> {
+        let registered: HashSet<&str> = manifest["temp_assets"]
+            .as_array()
+            .ok_or(Failure::Unsafe)?
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        if registered.len() > MAX_ASSETS {
+            return Err(Failure::Unsafe);
+        }
+        let pages = |key: &str| -> Read<&[Value]> {
+            match draft.get(key) {
+                None | Some(Value::Null) => Ok(&[]),
+                Some(value) => value
+                    .as_array()
+                    .filter(|v| v.len() <= MAX_DRAFT_ROWS)
+                    .map(Vec::as_slice)
+                    .ok_or(Failure::Unsafe),
+            }
+        };
+        let title = match draft.get("paperTitle") {
+            None => &manifest["title"],
+            Some(v) => v,
+        };
+        if !title.as_str().is_some_and(|s| s.chars().count() <= 1000) || !draft.is_object() {
+            return Err(Failure::Unsafe);
+        }
+        let questions = draft["questions"]
+            .as_array()
+            .filter(|list| list.len() <= MAX_DRAFT_ROWS)
+            .ok_or(Failure::Unsafe)?
+            .iter()
+            .map(|row| project_question(row, &registered))
+            .collect::<Read<Vec<_>>>()?;
+        let mut numbers = HashSet::new();
+        for value in pages("pageNumbers")? {
+            if !numbers.insert(page_number(value)?) {
+                return Err(Failure::Unsafe);
+            }
+        }
+        numbers.clear();
+        let edits = pages("page_edits")?
+            .iter()
+            .map(|row| {
+                let number = page_number(&row["page_number"])?;
+                let markdown = row["markdown"].as_str().ok_or(Failure::Unsafe)?;
+                if !numbers.insert(number) {
+                    return Err(Failure::Unsafe);
+                }
+                Ok(json!({"page_number":number, "markdown":markdown}))
+            })
+            .collect::<Read<Vec<_>>>()?;
+        let images = pages("pageImages")?;
+        if !images
+            .iter()
+            .all(|url| url.is_null() || url == "" || asset_url(url, &registered))
+        {
+            return Err(Failure::Unsafe);
+        }
+        Ok(
+            json!({"paperTitle":title, "questions":questions, "pageImages":images,
+                  "pageNumbers":pages("pageNumbers")?, "page_edits":edits}),
+        )
+    }
+
+    pub(super) fn detail(project: &Project, id: &str) -> Read<Value> {
+        let root = DocumentPaths::from(project).projects;
+        let _pins = pin(project.root(), &root)?;
+        // Match source: absent UUID is 404; missing or unsafe established
+        // lock files for a retained project are 409 rather than auto-created.
+        drop(pin(project.root(), &root.join(id))?);
+        let deadline = Instant::now() + WAIT;
+        let lease = Lease::acquire(project, &root, id, deadline)?;
+        let v = manifest(&lease, id)?;
+        let (kind, draft) = if !v["draft"].is_null() && v["revision"] != 0 {
+            ("saved", read_saved_draft(&lease, &v["draft"], "draft")?)
+        } else if !v["draft"].is_null() || v["revision"] != 0 {
+            return Err(Failure::Unsafe);
+        } else if !v["baseline"].is_null() {
+            (
+                "baseline",
+                read_saved_draft(&lease, &v["baseline"], "baseline")?,
+            )
+        } else {
+            ("empty", json!({"questions":[]}))
+        };
+        let mut result = metadata(&v);
+        let mut asset_budget = MAX_ASSETS;
+        result["total_bytes"] = v["total_bytes"]
+            .as_u64()
+            .ok_or(Failure::Unsafe)?
+            .checked_add(extra_bytes(project, &v, &mut asset_budget, deadline)?)
+            .ok_or(Failure::Unsafe)?
+            .into();
+        result["draft"] = project_draft(&draft, &v)?;
+        result["draft_origin"] = kind.into();
+        result["read_only"] = true.into();
+        result["can_resume"] = false.into();
+        result["recovery_warning"] = "仅投影已保留的题目与逐页稿；未读取后台任务、诊断或其他未验证字段，不会续期或写回原工程。".into();
+        Ok(result)
     }
 
     fn extra_bytes(

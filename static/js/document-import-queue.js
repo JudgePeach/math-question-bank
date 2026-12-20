@@ -145,6 +145,141 @@
         row.append(fields);
     }
 
+    function pageRecoveryPanel(job) {
+        const panel = document.createElement('details');
+        panel.className = 'space-y-2';
+        const summary = document.createElement('summary');
+        summary.textContent = '查看 PDF 选页恢复';
+        const content = document.createElement('div');
+        content.className = 'space-y-2';
+        const status = document.createElement('p');
+        status.setAttribute('role', 'status');
+        panel.append(summary, status, content);
+        const route = nativePath(job) + '/recover-pages';
+        const text = (tag, value) => {
+            const el = document.createElement(tag);
+            el.textContent = String(value);
+            return el;
+        };
+        const command = (label, run) => {
+            const button = text('button', label);
+            button.type = 'button';
+            button.className = 'glass-btn min-h-[44px] px-3 py-1.5';
+            button.onclick = async () => {
+                if (running || editing) return;
+                editing = true;
+                button.disabled = true;
+                try {
+                    if (navigator.locks) await lockQueue(run);
+                    else await run();
+                } catch (error) {
+                    status.textContent = error.message || '选页恢复未完成。';
+                } finally {
+                    editing = false;
+                    button.disabled = false;
+                }
+            };
+            return button;
+        };
+        let reading = false;
+        async function inspect() {
+            if (reading) return;
+            reading = true;
+            try {
+                status.textContent = '正在读取选页记录…';
+                const listing = await fetchDocumentImportJson(route);
+                if (!panel.isConnected) return;
+                content.replaceChildren();
+                const output = document.createElement('div');
+                function present(receipt) {
+                    output.replaceChildren();
+                    const pages = Array.isArray(receipt.page_numbers) ? receipt.page_numbers.join('、') : '';
+                    const phase = {pending:'等待结果', processing:'正在核对', interrupted:'处理已中断',
+                        recorded:'已登记，尚无完成回执', finished:'已有完成回执',
+                        completed:'候选已返回', partial:'只返回部分证据', error:'无法完成核对'};
+                    const result = receipt.result || {};
+                    const cards = Array.isArray(result.data) ? result.data : [];
+                    const phaseText = phase[receipt.result_status] || phase[receipt.status] || '查看原回执';
+                    output.append(text('p', '原件第 ' + pages + ' 页 · ' + phaseText));
+                    if (result.error || receipt.error) output.append(text('p', result.error || receipt.error));
+                    for (const card of cards.slice(0, 12)) {
+                        const pre = text('pre', String(card.content || ''));
+                        pre.className = 'max-h-48 overflow-auto whitespace-pre-wrap break-words';
+                        output.append(pre);
+                    }
+                    const references = result.diagnostics?.native_pdf_text_pages;
+                    if (Array.isArray(references)) for (const page of references.slice(0, 8)) {
+                        if (!Number.isInteger(page.page_number) || typeof page.text !== 'string') continue;
+                        const pre = text('pre', '原件第 ' + page.page_number + ' 页文字（非题卡）\n' + page.text);
+                        pre.className = 'max-h-48 overflow-auto whitespace-pre-wrap break-words';
+                        output.append(pre);
+                    }
+                    if (cards.length) output.append(text('p', '这是独立核对候选，原题卡和人工稿不变，不自动入库。'));
+                }
+                const checks = [];
+                const pages = Array.isArray(listing.eligible_pages) ? listing.eligible_pages : [];
+                const maxPages = Number.isInteger(listing.max_pages_per_request)
+                    ? Math.max(1, Math.min(8, listing.max_pages_per_request)) : 8;
+                for (const number of pages.filter(n => Number.isInteger(n) && n > 0).slice(0, 32)) {
+                    const input = document.createElement('input');
+                    input.type = 'checkbox';
+                    const label = document.createElement('label');
+                    label.className = 'mr-2 inline-flex items-center gap-1';
+                    label.append(input, document.createTextNode('第 ' + number + ' 页'));
+                    content.append(label);
+                    checks.push({input, number});
+                }
+                if (checks.length) {
+                    const start = command('重新核对所选页', async () => {
+                        const page_numbers = checks.filter(row => row.input.checked).map(row => row.number).sort((a,b) => a-b);
+                        if (!page_numbers.length) throw new Error('请先勾选要重新核对的页。');
+                        if (page_numbers.length > maxPages) throw new Error('一次最多可核对 ' + maxPages + ' 页。请减少勾选。');
+                        if (!window.confirm('用已保存的原件重新核对这些页？不会调用 AI、覆盖原题卡或写入题库。')) return;
+                        job.pageRecovery = {request_id:crypto.randomUUID(),page_numbers};
+                        await save(job, false);
+                        try {
+                            const receipt = await fetchDocumentImportJson(route, {
+                                method:'POST',
+                                headers:{'Content-Type':'application/json'},
+                                body:JSON.stringify(job.pageRecovery),
+                            }, MathBankTimeouts.UPLOAD_MS);
+                            present(receipt);
+                            status.textContent = '请求回执已保存；重新展开可再次查询。不影响题卡和入库状态。';
+                        } catch (error) {
+                            throw new Error((error.message || '未收到选页回执。') + ' 可重新展开查询同一请求；不会自动重发。');
+                        }
+                    });
+                    content.append(start);
+                }
+                const saved = Array.isArray(listing.recoveries) ? listing.recoveries : [];
+                const ids = new Set(saved.map(row => row.request_id).filter(id => typeof id === 'string'));
+                if (job.pageRecovery?.request_id) ids.add(job.pageRecovery.request_id);
+                for (const id of [...ids].slice(0, 32)) {
+                    const item = saved.find(row => row.request_id === id);
+                    const label = '查看选页回执' + (item?.page_numbers?.length ? '（' + item.page_numbers.join('、') + '）' : '');
+                    const b = text('button', label);
+                    b.type = 'button';
+                    b.className = 'glass-btn min-h-[44px] px-3 py-1.5';
+                    b.onclick = async () => {
+                        b.disabled = true;
+                        try { present(await fetchDocumentImportJson(route + '/' + encodeURIComponent(id))); }
+                        catch (error) { output.textContent = (error.message || '原选页回执暂未读到。') + ' 未重复请求。'; }
+                        finally { b.disabled = false; }
+                    };
+                    content.append(b);
+                }
+                content.append(output);
+                status.textContent = checks.length
+                    ? '仅可核对这份原件已标记的页，每次最多 ' + maxPages + ' 页；原有题卡和手改稿不变。'
+                    : '没有当前组件能重新核对的页。可保存原件人工核对。';
+            } catch (error) {
+                if (panel.isConnected) status.textContent = error.message || '暂不可读取选页恢复记录。';
+            } finally { reading = false; }
+        }
+        panel.addEventListener('toggle', () => { if (panel.open) inspect(); });
+        return panel;
+    }
+
     function render() {
         const list = element('documentQueueList');
         if (!list) return;
@@ -203,6 +338,29 @@
                 job.message = '下一次开始队列时，只重试已保留的本地原件。';
                 await save(job);
             });
+            const textPages = native && job.kind === 'pdf' ? job.task?.diagnostics?.native_pdf_text_pages : null;
+            if (Array.isArray(textPages) && textPages.length) {
+                const review = document.createElement('details');
+                review.className = 'space-y-2';
+                const summary = document.createElement('summary');
+                summary.textContent = '核对 PDF 页文字（不是题卡）';
+                const guide = document.createElement('p');
+                guide.textContent = '仅为 PDF 文字层原文。图、公式形状、双栏错序与扫描页可能未包含，请与原件逐页核对。';
+                review.append(summary, guide);
+                for (const page of textPages.slice(0, 32)) {
+                    if (!Number.isInteger(page.page_number) || typeof page.text !== 'string') continue;
+                    const header = document.createElement('p');
+                    header.textContent = '原件第 ' + page.page_number + ' 页';
+                    const excerpt = document.createElement('pre');
+                    excerpt.className = 'max-h-48 overflow-auto whitespace-pre-wrap break-words';
+                    excerpt.textContent = page.text;
+                    review.append(header, excerpt);
+                }
+                row.append(review);
+            }
+            if (native && job.kind === 'pdf' && job.taskId && job.task?.status === 'partial') {
+                row.append(pageRecoveryPanel(job));
+            }
             if (native && job.taskId) queueButton(actions, '保存原件', async () => {
                 const response = await fetch(nativePath(job) + '/source');
                 if (!response.ok) throw new Error('暂时无法读取此任务的原件。');
@@ -470,7 +628,7 @@
         files.onchange = event => { add(event.target.files); event.target.value = ''; };
         if (native) {
             const note = element('documentQueuePanel').querySelector('summary + p');
-            if (note) note.textContent = '逐卷本地处理，不调用 AI；重开可找回队列和已接收原件。PDF 仅支持经核对的本地文字子集，并需要可用的 PDF 组件。';
+            if (note) note.textContent = '逐卷本地处理，不调用 AI。重开可找回队列和已接收原件；配置了 PDF 组件才可读取部分原页文字，不替代人工核对。';
         }
         element('documentQueueStart').onclick = start;
         element('documentQueuePause').onclick = () => { stopRequested = true; render(); };

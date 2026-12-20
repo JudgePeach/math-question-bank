@@ -112,6 +112,196 @@
         lab.append(el('p','仅在本次打开期间有效。不会自动重试，也不会在失败后切换引擎重发。'));
         recovery(lab);standardsPanel(lab);settings.prepend(lab);
     }
+    function ocrSourcePanel() {
+        if (!window.__mathbankNativeOnly) return;
+        const pane = document.getElementById('importInputPane');
+        if (!pane) return;
+        const panel = el('details', '', 'import-config-card shrink-0 space-y-2 p-3 text-xs');
+        panel.id = 'nativeOcrSourceReview';
+        const picker = el('input');
+        picker.type = 'file';
+        picker.accept = '.png,.jpg,.jpeg,image/png,image/jpeg';
+        picker.setAttribute('aria-label', '待核对的原图');
+        const preview = el('img', '', 'max-h-72 max-w-full object-contain');
+        preview.alt = '所选原图';
+        preview.hidden = true;
+        const status = el('p', '', 'break-words');
+        status.setAttribute('role', 'status');
+        const button = (text, fn) => {
+            const node = el('button', text, 'glass-btn mr-2 px-2 py-1');
+            node.type = 'button';
+            node.onclick = fn;
+            return node;
+        };
+        let pictureUrl, review, busy = false;
+        const check = button('核对原图（不保留）', () => run(false));
+        const keep = button('保留逐字节原图', () => run(true));
+        const retrieve = button('另存保留的原图', download);
+        const labels = () => {
+            check.disabled = busy || !picker.files[0];
+            keep.disabled = retrieve.disabled = busy;
+            keep.hidden = !review || review.original_retained;
+            retrieve.hidden = !review?.original_retained;
+        };
+        const reset = () => {
+            if (pictureUrl) URL.revokeObjectURL(pictureUrl);
+            pictureUrl = review = undefined;
+            preview.removeAttribute('src');
+            preview.hidden = true;
+            status.textContent = '';
+            labels();
+        };
+        picker.onchange = reset;
+        async function run(retain) {
+            const file = picker.files[0];
+            const expected = review?.source_sha256;
+            if (!file || busy || (retain && !expected)) return;
+            if (retain && !window.confirm('在当前试用库保留这张原图的完整字节，供之后另存？不会识字、发送给模型或写入题库。')) return;
+            if (!retain) reset();
+            busy = true;
+            labels();
+            try {
+                const candidate = await get('/api/import/ocr-source', form(retain
+                    ? {file, retain_original: 'true', expected_source_sha256: expected}
+                    : {file}));
+                if (picker.files[0] !== file) return;
+                if (candidate.recognized !== false || candidate.purpose !== 'ocr_source_preflight'
+                    || !/^[0-9a-f]{64}$/.test(candidate.source_sha256)
+                    || !['png', 'jpg'].includes(candidate.format)) throw Error('原图核对回执不完整。');
+                review = candidate;
+                status.textContent = '已核验 ' + candidate.format.toUpperCase() + ' · ' +
+                    candidate.width + ' × ' + candidate.height + '；' +
+                    (candidate.original_retained ? '原图已按完整字节保留。' : '未写入文件。') +
+                    '未识字或复原公式。SHA-256：' + candidate.source_sha256;
+                if (!pictureUrl) {
+                    const type = candidate.format === 'png' ? 'image/png' : 'image/jpeg';
+                    pictureUrl = URL.createObjectURL(new Blob([file], {type}));
+                    preview.src = pictureUrl;
+                    preview.hidden = false;
+                }
+            } catch (e) {
+                if (picker.files[0] === file) status.textContent = String(e.message || e);
+            } finally {
+                busy = false;
+                labels();
+            }
+        }
+        async function download() {
+            const saved = review;
+            const expected = saved ? '/api/import/ocr-source/' + saved.source_sha256 : '';
+            if (busy || !saved?.original_retained || saved.source_url !== expected) return;
+            busy = true;
+            labels();
+            try {
+                const res = await window.MathBankClient.fetch(expected);
+                if (!res.ok) throw Error('无法读取已保留的原图。');
+                if (review !== saved) return;
+                await window.MathBankClient.save(await res.blob(), 'OCR-原图.' + saved.format);
+            } catch (e) {
+                if (review === saved) status.textContent = String(e.message || e);
+            } finally {
+                busy = false;
+                labels();
+            }
+        }
+        panel.append(el('summary', 'OCR 原图本地核对（不识字）', 'font-semibold cursor-pointer'),
+            el('p', '只读静态 PNG/JPEG，人工看图核对；不自动识字、裁切或入库。保留完整原件需要单独确认。'),
+            picker, check, keep, retrieve, status, preview);
+        pane.prepend(panel);
+        labels();
+    }
+    async function historicProjects() {
+        if (!window.__mathbankNativeOnly) return;
+        const pane = document.getElementById('importInputPane');
+        if (!pane) return;
+        const caps = await get('/api/native-capabilities');
+        if (caps.legacy_document_project_source_read !== true) return;
+        const panel = el('details', '', 'import-config-card shrink-0 space-y-2 p-3 text-xs');
+        panel.id = 'nativeHistoricProjectRecovery';
+        const rows = el('div', '', 'space-y-2');
+        const detail = el('div', '', 'space-y-2');
+        const status = el('p', '', 'break-words');
+        status.setAttribute('role', 'status');
+        const summary = el('summary', '历史 PDF 工程（只读找回）', 'font-semibold cursor-pointer');
+        const refresh = el('button', '刷新历史工程', 'glass-btn px-2 py-1');
+        refresh.type = 'button';
+        let listed = false;
+        let sequence = 0;
+        const base = id => '/api/document-projects/' + encodeURIComponent(id);
+        const button = (text, run) => {
+            const b = el('button', text, 'glass-btn px-2 py-1');
+            b.type = 'button';
+            b.onclick = async () => {
+                b.disabled = true;
+                try { await run(); }
+                catch (error) { status.textContent = String(error.message || error); }
+                finally { b.disabled = false; }
+            };
+            return b;
+        };
+        async function open(id) {
+            const request = ++sequence;
+            detail.replaceChildren();
+            status.textContent = '正在读取历史校对稿…';
+            const value = await get(base(id));
+            if (request !== sequence) return;
+            if (value.read_only !== true || !value.draft) throw Error('未返回可核验的只读校对稿。');
+            const draft = value.draft;
+            const cards = Array.isArray(draft.questions) ? draft.questions : [];
+            const pages = Array.isArray(draft.page_edits) ? draft.page_edits : [];
+            const label = value.draft_origin === 'saved' ? '手动保存的校对稿' :
+                value.draft_origin === 'baseline' ? '当时的基准稿' : '无历史稿件';
+            const description = el('p', label + ' · ' + cards.length + ' 道题 · ' + pages.length + ' 页逐页稿');
+            const excerpts = cards.slice(0, 8).map((q, idx) => {
+                const answer = String(q.answer_markdown || '').slice(0, 1600);
+                return '题 ' + (idx + 1) + '\n' + String(q.content || '').slice(0, 1600) +
+                    (answer ? '\n答案与解析：' + answer : '');
+            });
+            for (const pg of pages.slice(0, 8)) {
+                excerpts.push('页 ' + String(pg.page_number || '') + '\n' + String(pg.markdown || '').slice(0, 1600));
+            }
+            const text = el('pre', excerpts.join('\n\n'), 'max-h-80 overflow-auto whitespace-pre-wrap break-words');
+            detail.append(description, text,
+                button('保存 PDF 原件', async () => {
+                    const response = await window.fetch(base(id) + '/source');
+                    if (!response.ok) throw Error('暂时无法读回已校验的 PDF 原件。');
+                    await window.MathBankClient.save(await response.blob(), String(value.filename || 'document.pdf'));
+                }),
+                button('保存只读核对稿（JSON）', () => window.MathBankClient.save(
+                    new Blob([JSON.stringify(value, null, 2)], {type:'application/json'}), '历史PDF工程只读稿.json'
+                )));
+            status.textContent = '只显示核对摘要；可保存全部已核验字段，不包含旧任务或完整项目归档。未修改原工程、当前草稿或题库。';
+        }
+        async function load() {
+            ++sequence;
+            rows.replaceChildren();
+            detail.replaceChildren();
+            status.textContent = '正在读取历史工程列表…';
+            const result = await get('/api/document-projects');
+            const projects = (Array.isArray(result.projects) ? result.projects : []).filter(p =>
+                /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(p.project_id));
+            for (const project of projects) {
+                const row = el('div', '', 'py-1 break-words');
+                row.append(el('span', String(project.title || project.filename || '未命名 PDF') + '　'),
+                    button('查看只读稿', () => open(project.project_id)));
+                rows.append(row);
+            }
+            listed = true;
+            status.textContent = projects.length ? '选择要找回的工程。' : '没有可安全读取的历史 PDF 工程。';
+        }
+        refresh.onclick = async () => {
+            refresh.disabled = true;
+            try { await load(); }
+            catch (error) { status.textContent = String(error.message || error); }
+            finally { refresh.disabled = false; }
+        };
+        panel.addEventListener('toggle', () => {
+            if (panel.open && !listed && !refresh.disabled) refresh.click();
+        });
+        panel.append(summary, el('p', '查看当时保存的题卡和逐页稿，或保存原件。不会续期、续跑或入库。'),
+            refresh, status, rows, detail);
+        pane.append(panel);
+    }
     function previewPanel() {
         const pane = document.getElementById('importInputPane'); if (!pane) return;
         const d=el('details','','import-config-card p-3 space-y-2 text-xs');
@@ -270,6 +460,7 @@
             notice.id='nativeCompatibilityNote';
             about.append(notice);
         }
-        controls();wordInput=previewPanel();
+        controls();wordInput=previewPanel();ocrSourcePanel();
+        historicProjects().catch(()=>{}); // Optional panel; no capability means normal workspace only.
     });
 })();

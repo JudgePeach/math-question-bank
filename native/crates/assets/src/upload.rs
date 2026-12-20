@@ -35,12 +35,30 @@ pub struct Raster {
 }
 /// Share archives retain the exact raster bytes after a full bounded decode.
 pub fn validate_raster(raw: &[u8], policy: &Policy) -> Result<(), Failure> {
-    decode(raw, policy, policy.normalized_image_bytes as usize).map(|_| ())
+    decode(
+        raw,
+        policy.normalized_image_bytes as usize,
+        u64::from(policy.image_pixels),
+    )
+    .map(|_| ())
+}
+/// Fully decode and orient an image for source inspection without re-encoding or publishing it.
+pub fn inspect_dimensions(
+    raw: &[u8],
+    policy: &Policy,
+    max_pixels: u64,
+) -> Result<(u32, u32), Failure> {
+    let (image, _) = decode(
+        raw,
+        policy.image_upload_bytes as usize,
+        max_pixels.min(u64::from(policy.image_pixels)),
+    )?;
+    Ok((image.width(), image.height()))
 }
 fn decode(
     raw: &[u8],
-    policy: &Policy,
     limit: usize,
+    max_pixels: u64,
 ) -> Result<(DynamicImage, ImageFormat), Failure> {
     if raw.len() > limit {
         return Err(Failure::TooLarge);
@@ -57,7 +75,7 @@ fn decode(
     }
     let mut decoder = input.into_decoder().map_err(|_| Failure::Invalid)?;
     let (w, h) = decoder.dimensions();
-    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > policy.image_pixels.into() {
+    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > max_pixels {
         return Err(Failure::Dimensions);
     }
     let orientation = decoder.orientation().map_err(|_| Failure::Invalid)?;
@@ -66,7 +84,11 @@ fn decode(
     Ok((image, format))
 }
 pub fn normalize(raw: &[u8], policy: &Policy) -> Result<Raster, Failure> {
-    let (image, format) = decode(raw, policy, policy.image_upload_bytes as usize)?;
+    let (image, format) = decode(
+        raw,
+        policy.image_upload_bytes as usize,
+        u64::from(policy.image_pixels),
+    )?;
     let (width, height) = (image.width(), image.height());
     let mut output = Cursor::new(Vec::new());
     let extension = if format == ImageFormat::Jpeg && !image.color().has_alpha() {

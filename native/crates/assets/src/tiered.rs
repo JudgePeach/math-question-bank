@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{self, Seek, Write},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -188,6 +188,121 @@ fn index(a: &Assets, check: bool) -> Result<Connection> {
         ensure(db.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))? == "ok")?;
     }
     Ok(db)
+}
+
+/// Report only what can be verified without creating files or running a
+/// maintenance job. Windows may read a saved catalog; it cannot resolve a Mac
+/// volume. A live/unfinished SQLite journal isn't interpreted as a snapshot.
+pub fn status(a: &Assets) -> Value {
+    observed_status(a, &Mac)
+}
+
+fn observed_status(a: &Assets, disk: &impl Disk) -> Value {
+    let disabled = |configured| json!({"enabled":false,"configured":configured,"error":null});
+    let damaged = || json!({"enabled":false,"configured":true,"error":"TieredStorageError"});
+    let read = (|| {
+        files::descend(local_root(a)?, &a.tiered, false)?;
+        files::read(&a.tiered.join("config.json"), 64 << 10).map_err(Failure::from)
+    })();
+    let data = match read {
+        Ok(data) => data,
+        Err(Failure::File(e)) if e.kind() == io::ErrorKind::NotFound => return disabled(false),
+        Err(_) => return damaged(),
+    };
+    let Ok(config) = serde_json::from_slice::<Value>(&data) else {
+        return damaged();
+    };
+    match config.get("enabled") {
+        None if config.is_object() => return disabled(true),
+        Some(Value::Bool(false)) => return disabled(true),
+        Some(Value::Bool(true)) => {}
+        _ => return damaged(),
+    }
+    if !config["volume_uuid"]
+        .as_str()
+        .is_some_and(|s| s.len() == 36 && Uuid::parse_str(s).is_ok())
+    {
+        return damaged();
+    }
+    if config.get("directory").is_some_and(|dir| {
+        dir.as_str().is_none_or(|s| {
+            s.contains(['\\', ':', '\0'])
+                || s.split('/').any(|part| matches!(part, "" | "." | ".."))
+        })
+    }) {
+        return damaged();
+    }
+    let grace = match config.get("cache_seconds") {
+        None => 3600,
+        Some(v) => {
+            let Some(grace) = v.as_i64().or_else(|| v.as_str()?.parse::<i64>().ok()) else {
+                return damaged();
+            };
+            grace.max(60)
+        }
+    };
+    let counts = match observed_catalog(&a.tiered) {
+        Ok(counts) => counts,
+        Err(_) => return damaged(),
+    };
+    let connected = Volume::open(disk, &config).is_ok();
+    json!({"enabled":true,"external_connected":connected,"catalog_counts":counts,
+        "last_error":null,"cache_seconds":grace,"automatic_eviction":false})
+}
+
+fn observed_catalog(dir: &Path) -> Result<Value> {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        match fs::symlink_metadata(dir.join(format!("catalog.sqlite{suffix}"))) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            _ => return Err(Failure::Invalid),
+        }
+    }
+    let path = dir.join("catalog.sqlite");
+    let mut file = files::open(&path)?;
+    ensure(file.metadata()?.len() <= 32 << 20)?;
+    let mut header = [0; 20];
+    file.read_exact(&mut header)?;
+    ensure(&header[..16] == b"SQLite format 3\0" && header[18..] == [1, 1])?;
+    // Escaping the locally chosen path keeps URI query syntax out of file names.
+    let path = path.to_str().ok_or(Failure::Invalid)?.replace('\\', "/");
+    let mut uri = String::from("file:");
+    if !path.starts_with('/') {
+        uri.push('/');
+    }
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || b"/:._-~".contains(&b) {
+            uri.push(char::from(b));
+        } else {
+            use std::fmt::Write as _;
+            write!(&mut uri, "%{b:02X}").map_err(|_| Failure::Invalid)?;
+        }
+    }
+    uri.push_str("?mode=ro&immutable=1");
+    let db = Connection::open_with_flags(
+        uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    db.execute_batch("PRAGMA trusted_schema=OFF;PRAGMA query_only=ON;")?;
+    ensure(
+        db.query_row("SELECT value FROM meta WHERE key='schema'", [], |row| {
+            row.get::<_, String>(0)
+        })? == "1",
+    )?;
+    let mut statement = db.prepare("SELECT state,count(*) FROM entries GROUP BY state LIMIT 5")?;
+    let mut rows = statement.query([])?;
+    let mut result = serde_json::Map::new();
+    while let Some(row) = rows.next()? {
+        let state: String = row.get(0)?;
+        ensure(matches!(
+            state.as_str(),
+            "excluded" | "backed" | "retained" | "retired"
+        ))?;
+        let count = u64::try_from(row.get::<_, i64>(1)?).map_err(|_| Failure::Invalid)?;
+        result.insert(state, count.into());
+    }
+    Ok(Value::Object(result))
 }
 pub(crate) fn touch(a: &Assets, path: &Path) -> Result<()> {
     if !a.tiered.join("config.json").try_exists()? {
@@ -606,6 +721,39 @@ mod tests {
         assert_eq!(initialize(&a, &disk, VOLUME).unwrap()["excluded"], 1);
         assert!(initialize(&a, &disk, VOLUME).is_err());
         (dir, a, disk)
+    }
+    #[test]
+    fn status_reads_only_a_complete_snapshot_and_never_creates_catalog_files() {
+        let (_dir, a, disk) = setup();
+        let config = a.tiered.join("config.json");
+        let catalog = a.tiered.join("catalog.sqlite");
+        let snapshot = fs::read(&catalog).unwrap();
+        assert_eq!(
+            observed_status(&a, &disk),
+            json!({"enabled":true,"external_connected":true,"catalog_counts":{"excluded":1},
+                "last_error":null,"cache_seconds":3600,"automatic_eviction":false})
+        );
+        disk.online.set(false);
+        assert_eq!(observed_status(&a, &disk)["external_connected"], false);
+        assert_eq!(fs::read(&catalog).unwrap(), snapshot);
+        for suffix in ["-wal", "-shm", "-journal"] {
+            assert!(!a.tiered.join(format!("catalog.sqlite{suffix}")).exists());
+        }
+        let journal = a.tiered.join("catalog.sqlite-wal");
+        fs::write(&journal, b"unchanged").unwrap();
+        assert_eq!(observed_status(&a, &disk)["error"], "TieredStorageError");
+        assert_eq!(fs::read(&journal).unwrap(), b"unchanged");
+        assert_eq!(fs::read(&catalog).unwrap(), snapshot);
+        fs::write(&config, r#"{"enabled":false}"#).unwrap();
+        assert_eq!(
+            observed_status(&a, &disk),
+            json!({"enabled":false,"configured":true,"error":null})
+        );
+        fs::remove_file(config).unwrap();
+        assert_eq!(
+            observed_status(&a, &disk),
+            json!({"enabled":false,"configured":false,"error":null})
+        );
     }
     #[test]
     fn excluded_baseline_and_cold_files_survive_disconnect_and_disable() {

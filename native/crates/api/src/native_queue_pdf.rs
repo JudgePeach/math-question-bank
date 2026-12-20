@@ -5,12 +5,27 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use mathbank_core::files;
 use std::{collections::BTreeMap, path::Path};
 
+#[cfg(windows)]
+#[path = "native_queue_pdf_poppler.rs"]
+mod poppler;
+
+pub(crate) fn local_text_tool_opted_in() -> bool {
+    #[cfg(windows)]
+    {
+        poppler::configured()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 const MAX_PAGES: usize = 32; // Same as the evidence engine.
 const MAX_SOURCE: usize = 16 << 20;
 const MAX_CARDS: usize = 200;
 const MAX_LINE: usize = 512;
 
-fn page_selection(input: &str) -> Option<Option<Vec<u32>>> {
+pub(super) fn page_selection(input: &str) -> Option<Option<Vec<u32>>> {
     let input = input.trim();
     if input.is_empty() {
         return Some(None);
@@ -275,10 +290,10 @@ pub(super) fn process(
             "原生批量队列仅支持本地文字优先；所选策略不会改用其他策略、OCR 或模型，原件已保留。",
         ));
     }
-    if !mathbank_document::pdf::AVAILABLE {
+    if !mathbank_document::pdf::AVAILABLE && !local_text_tool_opted_in() {
         return Ok(failure(
             "MUPDF_UNAVAILABLE",
-            "此便携构建未启用本地 PDF 组件。未生成题卡或调用模型，原件已保留。",
+            "未启用本地 PDF 组件。原件已保留，不生成题卡；Windows 可另行配置可信现装 Poppler，仅提取供核对的文字。",
         ));
     }
     let Some(indices) = page_selection(page_range) else {
@@ -292,6 +307,19 @@ pub(super) fn process(
             "PDF_INVALID_SOURCE",
             "不是可读取的 PDF 原件，或超过 16 MiB 本地核对上限。原件已保留。",
         ));
+    }
+    #[cfg(windows)]
+    if !mathbank_document::pdf::AVAILABLE {
+        let scratch = library.project.state().join("native-poppler");
+        if files::descend(library.project.root(), &scratch, true).is_err() {
+            return Ok(failure(
+                "PDF_POPPLER_LOCAL_COPY_FAILED",
+                "无法建立本地临时核对区；已保留原件，未生成题卡。",
+            ));
+        }
+        let mut report = poppler::process(bytes, indices, &scratch);
+        report["diagnostics"]["document_sha256"] = json!(hash(bytes));
+        return Ok(report);
     }
     let cache = library.project.state().join("native_pdf_cache");
     if files::descend(library.project.root(), &cache, true).is_err() {
