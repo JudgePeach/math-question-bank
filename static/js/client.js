@@ -11,7 +11,9 @@
             setTimeout(() => URL.revokeObjectURL(url), 60000);
             return true;
         }
-        window.MathBankClient = Object.freeze({ desktop: false, fetch: http, save });
+        window.MathBankClient = Object.freeze({
+            desktop: false, fetch: window.__mathbankNativeOnly ? request : http, save
+        });
         return;
     }
     function encode(bytes) {
@@ -86,7 +88,7 @@
         let req = new Request(input, init);
         const url = new URL(req.url);
         if (url.origin !== location.origin) {
-            if (url.protocol === 'blob:' || url.protocol === 'data:') return http(req);
+            if (!invoke || url.protocol === 'blob:' || url.protocol === 'data:') return http(req);
             throw new TypeError('桌面版只接受本地请求');
         }
         if (!/^\/(?:api\/|healthz$|static\/uploads\/)/.test(url.pathname)) return http(req);
@@ -95,13 +97,15 @@
         if (signal.aborted) throw aborted();
         let path = url.pathname + url.search;
         const lab=window.MathBankNativeLab;
-        const ai=lab?.enabled('ai') && req.method==='POST' && /^\/api\/(?:ai\/(?:solve|draw_tikz|draw_tikz_from_image)|ocr|correct_tikz)$/.test(url.pathname);
-        const classify=lab?.enabled('classify') && req.method==='POST' && url.pathname==='/api/ai/classify';
-        const select=lab?.enabled('localSelect') && req.method==='POST' && url.pathname==='/api/paper/ai-select';
-        const aiSelect=lab?.enabled('aiSelect') && req.method==='POST' && url.pathname==='/api/paper/ai-select';
-        const paper=lab?.enabled('paper') && /^\/api\/paper\/export\//.test(url.pathname);
+        const native = window.__mathbankWriter === 'rust';
+        const post = native && req.method === 'POST';
+        const ai = post && /^\/api\/(?:ai\/(?:solve|draw_tikz|draw_tikz_from_image)|ocr|correct_tikz)$/.test(url.pathname);
+        const classify = post && url.pathname === '/api/ai/classify';
+        const aiSelect = post && url.pathname === '/api/paper/ai-select';
+        const paper = invoke && native && url.pathname.startsWith('/api/paper/export/');
         let id, live=false, cancelled=false;
         const solve = window.__mathbankNativeOnly && req.method === 'POST' && url.pathname === '/api/ai/solve';
+        if ((ai && !solve) || paper || classify || aiSelect) path = '/api/native-engine/' + path.slice(5);
         if(ai||classify||solve) {
             const form=await req.formData();id=form.get('client_request_id') || crypto.randomUUID();
             if(classify){
@@ -109,15 +113,21 @@
                 form.set('request_id',id);form.set('approve_model_request','true');form.set('text_only','true');
             } else form.set('client_request_id',id);live=url.pathname==='/api/ai/solve' && form.get('stream')==='true';
             const headers=new Headers(req.headers);headers.delete('content-type');
-            req=new Request(req.url,{method:req.method,body:form,headers,signal});
+            req=new Request(new URL(path,url),{method:req.method,body:form,headers,signal});
         }
         if(aiSelect){
-            if(!window.confirm('发送当前候选题目的文字到已配置模型筛选？不发送原图，不自动加入试卷，可能产生费用。'))throw aborted();
+            if(!window.confirm('将选题要求和本地筛选出的候选题文字发送给已配置的模型复核？不发送原图。选中题目会加入当前组卷，可能产生费用。'))throw aborted();
             const value=await req.json();id=crypto.randomUUID();value.request_id=id;value.allow_send_candidate_text=true;
-            req=new Request(req.url,{method:req.method,headers:req.headers,signal,body:JSON.stringify(value)});
+            req=new Request(new URL(path,url),{method:req.method,headers:req.headers,signal,body:JSON.stringify(value)});
         }
-        if(select) path='/api/paper/local-select';
-        if((ai&&!solve)||paper||classify||aiSelect) path='/api/native-engine/'+path.slice(5);
+        const remember = () => {
+            if (id) lab?.remember?.(id, aiSelect ? 'ai_select' : url.pathname.split('/').pop());
+        };
+        if (!invoke) {
+            if (signal.aborted) throw aborted();
+            remember();
+            return http(req);
+        }
         const cancel=()=>{ if(!id||cancelled) return;cancelled=true;
             invoke('request',{payload:{path:'/api/native-engine/ai/tasks/'+id+'/cancel',method:'POST',body:'',headers:{}}}).catch(()=>{});
         };
@@ -127,7 +137,7 @@
             headers: Object.fromEntries(req.headers.entries()) };
         let onAbort;
         try {
-            if(id) lab?.remember?.(id,url.pathname.split('/').pop());
+            remember();
             const done = invoke('request', { payload });
             if(live) return liveSolve(id,done,signal,cancel);
             const reply = await Promise.race([done, new Promise((_, reject) => {

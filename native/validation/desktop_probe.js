@@ -35,7 +35,8 @@ window.addEventListener('load', async () => {
         if (window.__mathbankWriter === 'rust') {
             step('native-offline-preview');
             const choices = document.querySelector('#nativeDocumentPreview');
-            assert(choices && window.MathBankNativeLab && !window.MathBankNativeLab.enabled('ai'));
+            assert(choices && window.MathBankNativeLab);
+            assert(!document.querySelector('#settings-tab-api [id^="nativeLab"]'));
             const sourceFile=new File(['# 试卷\n\n1. 计算 $x+1$。\n\n2. 求 $x^2$。'],'原件.md',{type:'text/markdown'});
             const transfer=new DataTransfer();transfer.items.add(sourceFile);
             const input=choices.querySelector('input[type=file]');input.files=transfer.files;
@@ -155,12 +156,9 @@ window.addEventListener('load', async () => {
             const local=await fetch('/api/paper/local-select',json({limit:1,reference_mode:'none',prompt:'选1道'}));
             assert(local.ok&&local.headers.get('x-mathbank-writer')==='rust');
             const chosen=await local.json();assert(chosen.count===1&&chosen.selection_reading.model_calls===0);
-            const box=document.querySelector('#nativeLabPaper');assert(box&&!box.checked);box.click();
-            const native=await fetch('/api/paper/export/tex',json(paper));
-            assert(native.ok&&native.headers.get('x-mathbank-writer')==='rust');
-            const id=native.headers.get('x-export-preflight-id');assert(id);
-            const data=new Uint8Array(await native.arrayBuffer());assert(data[0]===80&&data[1]===75);
-            const report=await fetch('/api/paper/export/preflight/'+id);assert(report.ok&&report.headers.get('x-mathbank-reader')==='rust');box.click();
+            assert(exportFile.headers.get('x-mathbank-writer')==='rust');
+            const preflight=exportFile.headers.get('x-export-preflight-id');assert(preflight);
+            const report=await fetch('/api/paper/export/preflight/'+preflight);assert(report.ok&&report.headers.get('x-mathbank-reader')==='rust');
         }
         step('cart');
         assert(window.isInCart(id));

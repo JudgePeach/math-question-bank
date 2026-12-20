@@ -1,9 +1,8 @@
-// Included by the desktop build only. All previews are opt-in and stay in the isolated lab.
+// Shared by the Rust desktop and local web UI. Opening a panel never starts a model job.
 (() => {
     'use strict';
     if (window.__mathbankWriter !== 'rust' ||
         !(window.MathBankClient?.desktop || window.__mathbankNativeOnly)) return;
-    const options = { ai: false, paper: false, classify:false, localSelect:false, aiSelect:false };
     const el = (tag, text, cls) => {
         const node = document.createElement(tag);
         if (text) node.textContent = text;
@@ -73,7 +72,11 @@
         const save=el('button','保存复核依据（JSON）','glass-btn px-2');save.type='button';save.hidden=true;
         let catalog, last, signature='', requestId='';
         save.onclick=()=>{if(last)window.MathBankClient.save(new Blob([JSON.stringify(last,null,2)],{type:'application/json'}),'课标复核依据.json');};
-        const sync=()=>{const r=receipts().find(row=>row.kind==='ai_select');if(r&&!task.value)task.value=r.id;};
+        const sync=()=>{
+            const r=receipts().find(row=>row.kind==='ai_select'||row.kind==='aiselect');
+            d.hidden=!r && !task.value;
+            if(r&&!task.value)task.value=r.id;
+        };
         sync();window.addEventListener('native-ai-receipts',sync);
         load.onclick=async()=>{load.disabled=true;try{
             catalog=await get('/api/native-engine/paper/standards');box.replaceChildren();
@@ -94,23 +97,15 @@
             }catch(e){msg.textContent=String(e.message||e)+'；不会自动重发。';}finally{send.disabled=false;}
         };d.append(task,load,box,send,msg,save);lab.append(d);
     }
-    function controls() {
+    function taskHistory() {
         const settings = document.getElementById('settings-tab-api');
         if (!settings) return;
-        const lab = el('fieldset', '', 'import-config-card p-3 space-y-2 text-xs');
-        lab.append(el('legend', '隔离试用库 · 原生引擎'));
-        for (const [key, title] of [['ai','用 Rust 试用解题、单题 OCR 与手动 TikZ（含图像的复核和校正须人工确认；模型可能计费）'],['classify','文字分类建议（只发送文字；不会审查插图，不自动写入）'],['localSelect','用本地规则筛选组卷候选（不调用 AI）'],['aiSelect','用模型复核本地组卷候选（文字模式，需逐次确认）'],['paper','用 Rust 试用试卷导出（高级版式仍需核对）']]) {
-            const label = el('label', '', 'block'); const b = el('input'); b.type = 'checkbox';
-            b.id='nativeLab'+(key[0].toUpperCase()+key.slice(1)); b.checked = options[key];
-            b.addEventListener('change', () => {
-                options[key] = b.checked;
-                const other=key==='aiSelect'?'localSelect':key==='localSelect'?'aiSelect':null;
-                if(other&&b.checked){options[other]=false;const node=document.getElementById('nativeLab'+other[0].toUpperCase()+other.slice(1));if(node)node.checked=false;}
-            });
-            label.append(b, document.createTextNode(' '+title)); lab.append(label);
+        if (!receipts().length) {
+            window.addEventListener('native-ai-receipts', taskHistory, { once: true });
+            return;
         }
-        lab.append(el('p','仅在本次打开期间有效。不会自动重试，也不会在失败后切换引擎重发。'));
-        recovery(lab);standardsPanel(lab);settings.prepend(lab);
+        recovery(settings);
+        standardsPanel(settings);
     }
     function ocrSourcePanel() {
         if (!window.__mathbankNativeOnly) return;
@@ -448,7 +443,7 @@
         };
     }
     let wordInput;
-    window.MathBankNativeLab=Object.freeze({enabled:key=>!!options[key],remember,
+    window.MathBankNativeLab=Object.freeze({remember,
         readSelectedWord:(file,title)=>wordInput?.readSelectedWord(file,title),
         clearSelectedWord:()=>wordInput?.clearSelectedWord()
     });
@@ -460,7 +455,7 @@
             notice.id='nativeCompatibilityNote';
             about.append(notice);
         }
-        controls();wordInput=previewPanel();ocrSourcePanel();
+        taskHistory();wordInput=previewPanel();ocrSourcePanel();
         historicProjects().catch(()=>{}); // Optional panel; no capability means normal workspace only.
     });
 })();

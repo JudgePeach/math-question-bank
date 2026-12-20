@@ -47,6 +47,7 @@
         keywordRules: [],
         aiSelectionPrompt: '',
         aiSelectionLimit: 5,
+        aiSelectionMethod: 'local',
         aiReferenceMode: 'recent_gaokao',
         aiReferenceKey: '',
         aiSelectionBusy: false,
@@ -1111,13 +1112,14 @@
                 </section>
                 <section id="paperAiDetails" class="paper-configuration-panel paper-ai-details paper-control-section" aria-labelledby="togglePaperAiBtn" ${window.PaperStore.isAiExpanded ? '' : 'hidden'}>
                     <div class="paper-ai-entry"><input type="text" id="paperAiPromptInput" aria-label="AI选题要求" value="${escapeHtml(window.PaperStore.aiSelectionPrompt || '')}" oninput="window.PaperStore.aiSelectionPrompt = this.value" onkeydown="if(event.key==='Enter'&&!event.isComposing) triggerAiPaperSelect()" class="glass-input" placeholder="例如：函数专题，兼顾基础、迁移与综合应用"><button type="button" id="paperAiSelectBtn" onclick="triggerAiPaperSelect()" aria-busy="${Boolean(window.PaperStore.aiSelectionBusy)}" ${window.PaperStore.aiSelectionBusy ? 'disabled' : ''} class="glass-btn-primary">${window.PaperStore.aiSelectionBusy ? '正在选题…' : '开始选题'}</button></div>
-                    <div class="paper-ai-options">
+                    <div class="paper-ai-options${window.__mathbankWriter === 'rust' ? ' paper-ai-native' : ''}">
+                        ${window.__mathbankWriter === 'rust' ? `<label>选题方式<select id="paperSelectionMethod" class="glass-select" onchange="window.PaperStore.aiSelectionMethod = this.value"><option value="local">本地筛选</option><option value="model" ${window.PaperStore.aiSelectionMethod === 'model' ? 'selected' : ''}>模型复核</option></select></label>` : ''}
                         <label>新增题量<input id="paperAiLimitInput" type="number" min="1" max="30" step="1" value="${escapeHtml(String(window.PaperStore.aiSelectionLimit))}" oninput="window.PaperStore.aiSelectionLimit = this.value" class="glass-input"></label>
                         <label>风格参考<select id="paperAiReferenceMode" onchange="updatePaperAiReferenceMode(this.value)" class="glass-select"><option value="recent_gaokao" ${window.PaperStore.aiReferenceMode === 'recent_gaokao' ? 'selected' : ''}>近年高考真题</option><option value="none" ${window.PaperStore.aiReferenceMode === 'none' ? 'selected' : ''}>按选题要求</option></select></label>
                         <label class="paper-ai-reference-field">参考试卷<select id="paperAiReferenceKey" onchange="window.PaperStore.aiReferenceKey = this.value" class="glass-select" ${window.PaperStore.aiReferenceMode === 'none' ? 'disabled' : ''}><option value="">自动参考近年真题</option></select></label>
                     </div>
                     <div class="paper-ai-reference-status"><span id="paperAiReferenceStatus" role="status"></span><button type="button" id="paperAiReferenceRetryBtn" onclick="loadPaperReferenceExams(true)" class="glass-btn" hidden>重新加载参考卷</button></div>
-                    <p class="paper-ai-help">在当前筛选范围内新增题目，保留已选题，自动参考相关课标要求。可在要求中说明已学进度；真题用于参考考查方式与难度梯度。明确题数优先，否则使用新增题量。</p>
+                    <p class="paper-ai-help">保留已选题，在当前范围内新增题目。默认在本地筛选。选择模型复核时，确认后才发送候选题文字。要求中写明的题数优先。</p>
                 </section>
             </div>`;
         const keywordInput = document.getElementById('paperFilterKeyword');
@@ -1373,6 +1375,7 @@
     function getPaperAiSelectionSignature() {
         return JSON.stringify({
             request: getPaperAiSelectionRequest(),
+            method: window.PaperStore.aiSelectionMethod,
             cart: getPaperCartSignature(),
             filters: window.PaperStore.filters,
             meta: window.PaperStore.meta,
@@ -1414,7 +1417,8 @@
         setPaperAiSelectionBusy(true);
         try {
             if (window.showToast) window.showToast('正在结合选题要求与库内参考遴选题目…', 'info');
-            const response = await fetch('/api/paper/ai-select', {
+            const local = window.__mathbankWriter === 'rust' && window.PaperStore.aiSelectionMethod !== 'model';
+            const response = await fetch(local ? '/api/paper/local-select' : '/api/paper/ai-select', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(request)
@@ -1464,7 +1468,11 @@
                 window.showToast(`已新增 ${addedCount} / ${effectiveLimit} 道题${suffix}`, limited ? 'warning' : 'success');
             }
         } catch (error) {
-            if (window.showToast) window.showToast(error.message || '智能选题请求异常，请重试。', 'error');
+            if (error.name === 'AbortError') {
+                window.showToast?.('已取消选题，试卷未改动。', 'info');
+                return;
+            }
+            if (window.showToast) window.showToast(error.message || '未收到选题结果，请先核对任务状态。', 'error');
         } finally {
             paperAiSelectionInFlight = false;
             setPaperAiSelectionBusy(false);

@@ -59,6 +59,8 @@ On the corresponding Mac, use `aarch64-apple-darwin` (Apple Silicon) or `x86_64-
 3. In **Exam builder**, choose questions, adjust layout and points, then check the A4 or separate A3 answer-sheet preview. Verify actual PDF and DOCX output independently. PDF generally needs local XeLaTeX; editable Word formulas generally need local Pandoc. Missing components are reported rather than installed by the app.
 4. In **Settings → Library sharing**, select, preview and import selected questions. A share ZIP is not a full backup and does not include saved exams. Importing the same package again needs separate confirmation. Check sources, images and permissions before sharing.
 
+Solving, single-image OCR, manual TikZ drawing, text classification and exam export use the native engine by default. The exam builder selects questions locally. For model review, choose **模型复核** under **选题方式**. Only after confirmation does the app send the selection criteria and candidate text to the configured model. Charges may apply. Cancelling sends nothing and adds no questions.
+
 The base portable candidate does not bundle MuPDF or Poppler. Retaining a PDF source, reading previously verified historical material and splitting a PDF into questions are different operations. Optional local tools only enable their stated subset; not all scanned pages, old jobs or formulas can be recovered. The local OCR image review displays and checks the image without recognizing text or redrawing it. Use model-assisted operations only through a supported, configured entry; unknown results are not resent. See [Scope and evidence](native/validation/p10_status.md).
 
 ## Optional local web server, CLI and backups

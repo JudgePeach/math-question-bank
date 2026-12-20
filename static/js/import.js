@@ -1875,9 +1875,10 @@
                 }
             })
             .catch(err => {
-                if (err.name === 'AbortError' || sequence !== classifyRequestSequence || !modal.dataset.classifyOpen) return false;
+                if (sequence !== classifyRequestSequence || !modal.dataset.classifyOpen) return false;
                 loading.classList.add('hidden');
                 if (!preserveResult) aiBtn.classList.remove('hidden');
+                if (err.name === 'AbortError') return false;
                 showToast(preserveResult ? '精细复核未完成，快速建议已保留：' + err : 'AI 分类出错: ' + err, 'error');
             })
             .finally(() => {
@@ -8518,6 +8519,9 @@
                     showToast('请输入绘图要求、添加参考图或填入 TikZ 源码。', 'error');
                     return;
                 }
+                if (window.__mathbankWriter === 'rust'
+                    && (tikzWorkbenchState.referenceFile || tikzWorkbenchState.referencePath)
+                    && !window.confirm('将参考图、题目上下文和绘图要求发送给已配置的绘图模型？可能产生费用。')) return;
                 setTikzWorkbenchBusy(true, 'AI 正在构造几何关系…');
                 try {
                     const formData = new FormData();

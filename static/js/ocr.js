@@ -1304,6 +1304,9 @@
             if (!file.type.startsWith('image/')) {
                 showToast('请上传有效的图片格式！', 'error'); return;
             }
+            if (window.__mathbankWriter === 'rust' && !window.confirm(
+                `将这张${target === 'content' ? '题干' : '答案'}图片发送给已配置的 OCR 模型识别？可能产生费用。`
+            )) return;
             const names = SingleOcrFigures.config(target);
             const get = key => document.getElementById(names[key]);
             const previous = target === 'content' ? contentOcrAbortController : answerOcrAbortController;

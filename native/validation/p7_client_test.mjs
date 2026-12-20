@@ -7,10 +7,10 @@ const src=fs.readFileSync(new URL('../../static/js/client.js',import.meta.url),'
 const origin='http://mathbank.test';
 const b64=x=>Buffer.from(typeof x==='string'?x:JSON.stringify(x),'utf8').toString('base64');
 const res=(status,body,headers={'content-type':'application/json'})=>({status,body:b64(body),headers});
-const calls=[];let fake,enabled=true;
-const w={__mathbankDesktop:true,__TAURI__:{core:{invoke:async (_, {payload:p})=>{
+const calls=[];let fake;
+const w={__mathbankDesktop:true,__mathbankWriter:'rust',__TAURI__:{core:{invoke:async (_, {payload:p})=>{
     calls.push(p);return fake(p);
-}}},fetch:()=>{throw Error('unexpected network')},MathBankNativeLab:{enabled:()=>enabled}};
+}}},fetch:()=>{throw Error('unexpected network')}};
 const document={createElement:()=>({}),head:{appendChild(){}},addEventListener(){},documentElement:{classList:{add(){}}}};
 vm.runInNewContext(src,{window:w,location:{origin},document,Request,URL,Headers,Response,Uint8Array,
     FormData,DOMException,Promise,ReadableStream,TextEncoder,atob,btoa,setTimeout,clearTimeout,crypto:webcrypto});
@@ -55,5 +55,58 @@ const c=await f(controller.signal);const drain=c.text();
 controller.abort();await assert.rejects(drain,e=>e.name==='AbortError');
 assert.equal(calls.filter(p=>p.path.endsWith('/cancel')).length,1);
 assert.equal(calls.filter(p=>p.path.endsWith('/solve')).length,1);
-calls.length=0;enabled=false;fake=async p=>{assert.equal(p.path,'/api/ai/solve');return res(200,'',{'content-type':'text/event-stream'});};await (await f()).text();assert.equal(calls.length,1);
-console.log('passed: early SSE before POST settles, terminal frame ordering, multipage 388 events, abort/one cancel, no resend, compatibility opt-out');
+w.__mathbankNativeOnly=true;
+calls.length=0;
+fake=async p=>has(p,'/events?after=') ? res(200,{events:[{sequence:1,data:{status:'done'}}]}) : res(200,'',{'content-type':'text/event-stream'});
+await (await f()).text();
+assert.deepEqual(calls.filter(p=>p.method==='POST').map(p=>p.path),['/api/ai/solve']);
+
+// Native desktop and browser share the same consent and routing rules.
+for(const desktop of [true,false]){
+    const jobs=[],requests=[];
+    const app={__mathbankNativeOnly:true,__mathbankWriter:'rust',__mathbankDesktop:desktop,
+        MathBankNativeLab:{remember:(id,kind)=>jobs.push({id,kind})},
+        fetch:async req=>{requests.push(req);return new Response('{}');},
+        __TAURI__:{core:{invoke:async (_, {payload:p})=>{
+            requests.push(new Request(origin+p.path,{method:p.method,headers:p.headers,body:Buffer.from(p.body,'base64')}));
+            return res(200,{});
+        }}}};
+    vm.runInNewContext(src,{window:app,location:{origin},document,Request,URL,Headers,Response,Uint8Array,
+        FormData,DOMException,Promise,ReadableStream,TextEncoder,atob,btoa,setTimeout,clearTimeout,crypto:webcrypto});
+    const post=(path,body)=>app.MathBankClient.fetch(origin+'/api/'+path,{method:'POST',body,
+        headers:{'X-Local-Token':'fixture',...(typeof body==='string'?{'Content-Type':'application/json'}:{})}});
+    const path=req=>new URL(req.url).pathname;
+    const form=new FormData();form.set('content','fixture');
+    assert.equal(requests.length,0);
+    await post('paper/local-select','{}');
+    assert.equal(path(requests[0]),'/api/paper/local-select');
+    assert.deepEqual(await requests[0].json(),{});
+    await post('paper/export/tex','{}');
+    assert.equal(path(requests[1]),desktop?'/api/native-engine/paper/export/tex':'/api/paper/export/tex');
+    app.confirm=()=>false;
+    await assert.rejects(post('paper/ai-select','{}'),{name:'AbortError'});
+    await assert.rejects(post('ai/classify',form),{name:'AbortError'});
+    assert.equal(requests.length,2);
+    assert.equal(jobs.length,0);
+    app.confirm=()=>true;
+    await post('paper/ai-select','{}');
+    const selection=await requests[2].json();
+    assert.equal(path(requests[2]),'/api/native-engine/paper/ai-select');
+    assert.equal(selection.allow_send_candidate_text,true);
+    assert.deepEqual(jobs[0],{id:selection.request_id,kind:'ai_select'});
+    await post('ai/classify',form);
+    assert.equal(path(requests[3]),'/api/native-engine/ai/classify');
+    const cls=await requests[3].formData();
+    assert.equal(cls.get('text_only'),'true');
+    assert.equal(cls.get('approve_model_request'),'true');
+    assert.equal(cls.get('request_id'),jobs[1].id);
+    for(const action of ['ocr','ai/draw_tikz','ai/draw_tikz_from_image','correct_tikz']){
+        await post(action,form);
+        assert.equal(path(requests.at(-1)),'/api/native-engine/'+action);
+        assert.equal((await requests.at(-1).formData()).get('client_request_id'),jobs.at(-1).id);
+    }
+    assert.equal(requests.length,8);
+    assert.equal(new Set(jobs.map(job=>job.id)).size,6);
+    assert(requests.every(req=>req.headers.get('X-Local-Token')==='fixture'));
+}
+console.log('passed: SSE ordering, abort/one cancel, native defaults, local selection, consent, request IDs and single dispatch over IPC and HTTP');
