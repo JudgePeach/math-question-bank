@@ -13,6 +13,18 @@ mod pdf_preview;
 type Service = Arc<Bridge>;
 type ExportFolder = Mutex<Option<PathBuf>>;
 
+// Explicit diagnostics for launch validation. No paths, secrets, or user data
+// are reported, and an ordinary desktop launch does not emit these messages.
+pub(crate) fn startup_trace_enabled() -> bool {
+    std::env::var_os("MATHBANK_STARTUP_TRACE").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
+pub(crate) fn startup_stage(stage: &str) {
+    if startup_trace_enabled() {
+        eprintln!("MathBank startup: {stage}");
+    }
+}
+
 fn local(url: &tauri::Url) -> bool {
     matches!(
         (url.scheme(), url.host_str()),
@@ -304,7 +316,7 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
             finish
         ])
         .setup(move |app| {
-            crate::startup_stage("Tauri setup callback");
+            startup_stage("Tauri setup callback");
             let state = app_service.root().state();
             let profile = state.join("webview");
             let (w, h, max) = fs::read(state.join("window.json"))
@@ -363,12 +375,12 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
                     if matches!(event.event(), tauri::webview::PageLoadEvent::Finished)
                         && local(event.url())
                     {
-                        crate::startup_stage("local page finished loading");
+                        startup_stage("local page finished loading");
                         let _ = window.show();
                     }
                 })
             };
-            if crate::startup_trace_enabled() {
+            if startup_trace_enabled() {
                 eprintln!(
                     "MathBank startup: building WebView with profile within library: {}, path length: {}",
                     profile.starts_with(app_service.root().root()),
@@ -376,7 +388,7 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
                 );
             }
             let window = builder.build()?;
-            crate::startup_stage("WebView window built");
+            startup_stage("WebView window built");
             let handle = window.clone();
             window.on_window_event(move |event| {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
