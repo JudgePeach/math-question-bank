@@ -59,6 +59,17 @@ public static class WindowsSmokeProcessTrace
     static extern IntPtr GetStdHandle(int which);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder path, ref uint size);
+    delegate bool WindowVisitor(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")]
+    static extern bool EnumWindows(WindowVisitor visitor, IntPtr data);
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetWindowTextW(IntPtr window, StringBuilder title, int length);
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool PostMessageW(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
 
     static readonly Regex Forbidden = new Regex(
         @"^(python|pypy|uvicorn|mathbank_python|node|pip)|^py(w)?\.exe$",
@@ -78,6 +89,22 @@ public static class WindowsSmokeProcessTrace
         }) + "\"";
     }
 
+    static IntPtr VisibleMathBankWindow(uint app)
+    {
+        IntPtr result = IntPtr.Zero;
+        EnumWindows(delegate (IntPtr window, IntPtr ignored) {
+            uint pid;
+            GetWindowThreadProcessId(window, out pid);
+            if (pid != app || !IsWindowVisible(window)) return true;
+            var title = new StringBuilder(128);
+            GetWindowTextW(window, title, title.Capacity);
+            if (!String.Equals(title.ToString(), "MathBank", StringComparison.Ordinal)) return true;
+            result = window;
+            return false;
+        }, IntPtr.Zero);
+        return result;
+    }
+
     public static int Run(string exe, string directory, string[] args, string events, bool gui)
     {
         if (IntPtr.Size != 8 || !Path.IsPathRooted(exe) || !Path.IsPathRooted(directory))
@@ -95,9 +122,10 @@ public static class WindowsSmokeProcessTrace
         foreach (var arg in args) cmd.Append(" ").Append(Quote(arg));
         var active = new HashSet<uint>();
         var initial = new HashSet<uint>();
+        var webview = new HashSet<uint>();
         var image = new StringBuilder(32768);
         var limit = Stopwatch.StartNew();
-        bool sawRoot = false;
+        bool sawRoot = false, closeRequested = false;
         int? code = null;
         using (var writer = new StreamWriter(new FileStream(events, FileMode.CreateNew, FileAccess.Write, FileShare.Read),
             new UTF8Encoding(false)))
@@ -111,7 +139,25 @@ public static class WindowsSmokeProcessTrace
             Require(DebugSetProcessKillOnExit(true), "DebugSetProcessKillOnExit");
             while (active.Count > 0 || !code.HasValue)
             {
-                if (limit.ElapsedMilliseconds >= 80000) throw new TimeoutException("process trace timeout");
+                if (gui && !closeRequested && webview.Count > 0 && active.Contains(child.pid))
+                {
+                    // Inspect the same desktop directly, not a global CIM
+                    // process snapshot or another PowerShell per poll.
+                    var window = VisibleMathBankWindow(child.pid);
+                    if (window != IntPtr.Zero)
+                    {
+                        writer.WriteLine("visible\t" + child.pid);
+                        uint owner;
+                        GetWindowThreadProcessId(window, out owner);
+                        if (owner != child.pid) throw new InvalidOperationException("Lost test window ownership");
+                        Require(PostMessageW(window, 0x10, IntPtr.Zero, IntPtr.Zero), "close owned MathBank window");
+                        writer.WriteLine("close\t" + child.pid);
+                        closeRequested = true;
+                    }
+                }
+                if (limit.ElapsedMilliseconds >= (gui ? 95000 : 30000))
+                    throw new TimeoutException(gui && !closeRequested ?
+                        "Did not see a visible MathBank window with live owned WebView2" : "process trace timeout");
                 DebugEvent ev;
                 if (!WaitForDebugEvent(out ev, 200))
                 {
@@ -137,12 +183,15 @@ public static class WindowsSmokeProcessTrace
                         sawRoot = true;
                     }
                     writer.WriteLine((isRoot ? "root" : "child") + "\t" + ev.pid + "\t" + name);
+                    if (!isRoot && String.Equals(name, "msedgewebview2.exe", StringComparison.OrdinalIgnoreCase))
+                        webview.Add(ev.pid);
                     if (Forbidden.IsMatch(name)) throw new InvalidOperationException("Forbidden test descendant: " + name);
                 }
                 else if (ev.kind == 5) // EXIT_PROCESS_DEBUG_EVENT
                 {
                     if (!active.Remove(ev.pid)) throw new InvalidOperationException("Unobserved test process exit");
                     initial.Remove(ev.pid);
+                    webview.Remove(ev.pid);
                     if (ev.pid == child.pid) code = unchecked((int)ev.code);
                 }
                 else if (ev.kind == 6 && ev.imageFile != IntPtr.Zero) CloseHandle(ev.imageFile);
@@ -151,6 +200,8 @@ public static class WindowsSmokeProcessTrace
                 Require(ContinueDebugEvent(ev.pid, ev.tid, status), "ContinueDebugEvent");
             }
             if (!sawRoot) throw new InvalidOperationException("No test root launch observed");
+            if (gui && !closeRequested)
+                throw new InvalidOperationException("Desktop exited before an owned WebView2 window was observed");
             writer.WriteLine("complete\t" + code.Value);
             return code.Value;
         }

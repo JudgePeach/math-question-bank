@@ -1,15 +1,14 @@
 // Validate an audited Windows candidate through the real desktop process, in an
 // isolated copy. Node is only the test runner, not on the application's PATH.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import {
     constants, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const packageTool = fileURLToPath(new URL('../packaging/candidate.mjs', import.meta.url));
@@ -32,17 +31,6 @@ async function exists(filename) {
     try { await lstat(filename); return true; }
     catch (error) { if (error.code !== 'ENOENT') throw error; return false; }
 }
-async function eventually(action, ms, context) {
-    const end = Date.now() + ms;
-    let last;
-    do {
-        try { const result = await action(); if (result) return result; }
-        catch (error) { last = error; }
-        await delay(150);
-    } while (Date.now() < end);
-    throw new Error(context, last ? { cause: last } : undefined);
-}
-
 async function isolatedEnvironment(root) {
     const ambient = Object.fromEntries(Object.entries(process.env).map(([k, v]) => [k.toUpperCase(), v]));
     const keep = ['SYSTEMROOT', 'WINDIR', 'COMSPEC', 'SYSTEMDRIVE', 'PROCESSOR_ARCHITECTURE',
@@ -76,11 +64,16 @@ function traceRows(text) {
 
 function verifyTrace(events, expectedExit, gui = false) {
     const rows = traceRows(readFileSync(events, 'utf8'));
-    assert.equal(rows.filter(row => row[0] === 'root' && /^MathBank\.exe$/i.test(row[2])).length, 1);
+    const roots = rows.filter(row => row[0] === 'root' && /^MathBank\.exe$/i.test(row[2]));
+    assert.equal(roots.length, 1);
     assert.deepEqual(rows.pop(), ['complete', String(expectedExit)], 'incomplete process start trace');
     assert(!rows.some(row => runtimeChild.test(row[2] ?? '')), 'unexpected runtime in process start trace');
-    if (gui) assert(rows.some(row => row[0] === 'child' && /^msedgewebview2\.exe$/i.test(row[2])),
-        'WebView2 startup was not observed in the test process tree');
+    if (gui) {
+        assert(rows.some(row => row[0] === 'child' && /^msedgewebview2\.exe$/i.test(row[2])),
+            'WebView2 startup was not observed in the test process tree');
+        assert.deepEqual(rows.filter(row => /^(visible|close)$/.test(row[0])),
+            [['visible', roots[0][1]], ['close', roots[0][1]]], 'owned visible window and close request');
+    }
 }
 
 async function verifyObserver(root, env) {
@@ -120,74 +113,15 @@ function check(exe, cwd, env, args, events, mustSucceed = true) {
     return report;
 }
 
-function probeOwnedWindow(pid, env, close = false) {
-    const exe = powershell(env);
-    assert(Number.isSafeInteger(pid) && pid > 0);
-    const source = '[Console]::OutputEncoding=[Text.Encoding]::UTF8;' +
-        '$ErrorActionPreference="Stop";$ProgressPreference="SilentlyContinue";' +
-        '$app=[Diagnostics.Process]::GetProcessById(' + pid + ');$app.Refresh();' +
-        '$all=@(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name);' +
-        '$set=[Collections.Generic.HashSet[int]]::new();[void]$set.Add(' + pid + ');' +
-        'do{$n=$set.Count;foreach($p in $all){if($set.Contains([int]$p.ParentProcessId))' +
-        '{[void]$set.Add([int]$p.ProcessId)}}}while($n -ne $set.Count);' +
-        '$rows=@($all|Where-Object {$set.Contains([int]$_.ProcessId)}|Select-Object ProcessId,Name);' +
-        '$native=[bool]($rows|Where-Object {$_.Name -eq "msedgewebview2.exe"}|Select-Object -First 1);' +
-        '$visible=($app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -eq "MathBank");' +
-        '$closing=$false;' +
-        (close ? 'if($visible -and $native){$app.Refresh();' +
-            'if($app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -eq "MathBank")' +
-            '{$closing=$app.CloseMainWindow()}};' : '') +
-        'ConvertTo-Json -Compress -InputObject @{rows=$rows;visible=$visible;closing=$closing;native=$native}';
-    return JSON.parse(execFileSync(exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand',
-        encoded(source)], {
-        env, encoding: 'utf8', timeout: 10000, windowsHide: true, maxBuffer: 32 * 1024,
-    }));
-}
-
-async function gui(exe, cwd, env, events) {
+function gui(exe, cwd, env, events) {
     const [runner, options, launch] = traceLaunch(exe, cwd, env, [], events, true);
-    const child = spawn(runner, options, { ...launch, stdio: ['ignore', 'ignore', 'pipe'] });
-    let traceError = '';
-    child.stderr.setEncoding('utf8').on('data', chunk => { traceError = (traceError + chunk).slice(-8192); });
-    let exited;
-    const done = new Promise(ok => {
-        child.once('exit', (code, signal) => { exited = { code, signal }; ok(exited); });
-        child.once('error', error => { exited = { error }; ok(exited); });
+    const result = spawnSync(runner, options, {
+        ...launch, encoding: 'utf8', timeout: 105000, maxBuffer: 128 * 1024,
     });
-    const observed = new Set();
-    let rootPid;
-    const remember = status => {
-        for (const row of status.rows) {
-            if (row.ProcessId !== rootPid) observed.add(row.Name.toLowerCase());
-        }
-    };
-    try {
-        await eventually(async () => {
-            if (exited) throw new Error(traceError || 'desktop exited before it became ready');
-            if (!rootPid) {
-                const rows = traceRows(await readFile(events, 'utf8'));
-                const row = rows.find(x => x[0] === 'root' && /^MathBank\.exe$/i.test(x[2]));
-                if (!row) return false;
-                rootPid = Number(row[1]);
-                assert(Number.isSafeInteger(rootPid) && rootPid > 0);
-            }
-            const state = probeOwnedWindow(rootPid, env);
-            remember(state);
-            return state.visible && state.native;
-        }, 50000, 'isolated desktop window with owned WebView2 did not appear');
-        assert(![...observed].some(name => runtimeChild.test(name)), 'unexpected runtime among test children');
-        const close = probeOwnedWindow(rootPid, env, true);
-        remember(close);
-        assert(close.closing, 'could not close the owned desktop window');
-        await eventually(() => exited, 15000, 'isolated desktop did not close normally');
-        assert.equal(exited.code, 0, traceError || 'desktop exit code');
-        verifyTrace(events, 0, true);
-        assert(![...observed].some(name => runtimeChild.test(name)), 'unexpected runtime among test children');
-    } finally {
-        // Killing only this trace helper also ends the debuggees it created.
-        if (!exited && child.pid) child.kill();
-        await done;
-    }
+    assert.ifError(result.error);
+    const evidence = result.status === 0 || !existsSync(events) ? '' : readFileSync(events, 'utf8').trim();
+    assert.equal(result.status, 0, (result.stderr || 'desktop exit code') + '\n' + evidence);
+    verifyTrace(events, 0, true);
 }
 
 async function main() {
@@ -235,8 +169,8 @@ async function main() {
         await mkdir(portable);
         const portableApp = join(portable, 'MathBank.exe');
         await copyFile(binary, portableApp, constants.COPYFILE_EXCL);
-        await gui(portableApp, portable, env, eventFile());
-        await gui(portableApp, portable, env, eventFile());
+        gui(portableApp, portable, env, eventFile());
+        gui(portableApp, portable, env, eventFile());
         assert((await lstat(join(portable, 'MathBank-data', 'math_question_bank.db'))).isFile());
         check(portableApp, portable, env, [], eventFile());
         assert.deepEqual(await readdir(env.PATH), []);
