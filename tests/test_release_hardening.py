@@ -985,15 +985,40 @@ def test_docx_relationship_metadata_is_allowed(tmp_path):
     build_release.assert_release_tree_clean(tmp_path, "macos")
 
 
+def _build_macos_fixture(staging, tmp_path):
+    """Windows cannot represent Unix execute bits in files made by chmod."""
+    from mathbank import mobile_components as mobile
+
+    executables = {"启动题库系统.command"} | {
+        f"{mobile.BUNDLE_PREFIX}/{target}/{mobile.binary_name(target)}"
+        for target in mobile.TARGETS["macos"]
+    }
+    from_file = zipfile.ZipInfo.from_file
+
+    def fixture_info(*args, **kwargs):
+        info = from_file(*args, **kwargs)
+        if info.create_system == 0 and info.filename in executables:
+            info.create_system = 3
+            info.external_attr = 0o100755 << 16
+        return info
+
+    # Only synthesize the Mac fixture's metadata. Keep production validation
+    # intact on every host, including the negative tests below.
+    with pytest.MonkeyPatch.context() as patch:
+        if sys.platform == "win32":
+            patch.setattr(zipfile.ZipInfo, "from_file", staticmethod(fixture_info))
+        return build_release._build_archive(
+            staging,
+            str(tmp_path / "MathBank-macOS"),
+            "macos",
+            "启动题库系统.command",
+        )
+
+
 def test_finished_archive_crc_manifest_and_sidecar(tmp_path):
     staging = tmp_path / "staging"
     _make_minimal_macos_tree(staging)
-    archive_path = build_release._build_archive(
-        staging,
-        str(tmp_path / "MathBank-macOS"),
-        "macos",
-        "启动题库系统.command",
-    )
+    archive_path = _build_macos_fixture(staging, tmp_path)
     checksum_path = Path(archive_path + ".sha256")
     assert checksum_path.is_file()
     assert checksum_path.read_text(encoding="utf-8").split()[0] == build_release.sha256_file(
@@ -1004,8 +1029,8 @@ def test_finished_archive_crc_manifest_and_sidecar(tmp_path):
         launcher = archive.getinfo("启动题库系统.command")
     assert {"main.py", "覆盖升级说明.txt", "RELEASE-MANIFEST.json"}.issubset(names)
     assert not any(name.startswith("MathBank-") for name in names)
-    if launcher.create_system == 3:
-        assert launcher.external_attr >> 16 & 0o111
+    assert launcher.create_system == 3
+    assert launcher.external_attr >> 16 & 0o111
 
 
 @pytest.mark.parametrize(
@@ -1022,12 +1047,7 @@ def test_finished_archive_rejects_documentation_and_test_artifacts(
 ):
     staging = tmp_path / "staging"
     _make_minimal_macos_tree(staging)
-    archive_path = build_release._build_archive(
-        staging,
-        str(tmp_path / "MathBank-macOS"),
-        "macos",
-        "启动题库系统.command",
-    )
+    archive_path = _build_macos_fixture(staging, tmp_path)
     with zipfile.ZipFile(archive_path, "a") as archive:
         archive.writestr(forbidden_path, b"must not ship")
 
@@ -1044,12 +1064,7 @@ def test_finished_archive_rejects_internal_tool_files_and_directories(
 ):
     staging = tmp_path / "staging"
     _make_minimal_macos_tree(staging)
-    archive_path = build_release._build_archive(
-        staging,
-        str(tmp_path / "MathBank-macOS"),
-        "macos",
-        "启动题库系统.command",
-    )
+    archive_path = _build_macos_fixture(staging, tmp_path)
     with zipfile.ZipFile(archive_path, "a") as archive:
         archive.writestr(forbidden_path, b"" if forbidden_path.endswith("/") else b"must not ship\n")
     # A CRC-valid, otherwise well-formed archive must fail the explicit package
@@ -1196,14 +1211,7 @@ def test_clean_directories_preserves_unrelated_dist_artifacts(tmp_path, monkeypa
 def test_finished_archive_rejects_crc_valid_member_tampering(tmp_path):
     staging = tmp_path / "staging"
     _make_minimal_macos_tree(staging)
-    archive_path = Path(
-        build_release._build_archive(
-            staging,
-            str(tmp_path / "MathBank-macOS"),
-            "macos",
-            "启动题库系统.command",
-        )
-    )
+    archive_path = Path(_build_macos_fixture(staging, tmp_path))
     rewritten = tmp_path / "tampered.zip"
     with zipfile.ZipFile(archive_path, "r") as source, zipfile.ZipFile(
         rewritten, "w", compression=zipfile.ZIP_DEFLATED
@@ -1225,17 +1233,18 @@ def test_finished_archive_rejects_crc_valid_member_tampering(tmp_path):
         )
 
 
-def test_finished_macos_archive_rejects_non_executable_launcher(tmp_path):
+@pytest.mark.parametrize(
+    "member,reason",
+    [
+        ("启动题库系统.command", "launcher is not executable"),
+        ("mathbank/resources/mobile-link/macos-arm64/MathBankPrivateNode", "component is not executable"),
+        ("mathbank/resources/mobile-link/macos-x86_64/MathBankPrivateNode", "component is not executable"),
+    ],
+)
+def test_finished_macos_archive_rejects_non_executable_member(tmp_path, member, reason):
     staging = tmp_path / "staging"
     _make_minimal_macos_tree(staging)
-    archive_path = Path(
-        build_release._build_archive(
-            staging,
-            str(tmp_path / "MathBank-macOS"),
-            "macos",
-            "启动题库系统.command",
-        )
-    )
+    archive_path = Path(_build_macos_fixture(staging, tmp_path))
     rewritten = tmp_path / "non-executable.zip"
     with zipfile.ZipFile(archive_path, "r") as source, zipfile.ZipFile(
         rewritten, "w", compression=zipfile.ZIP_DEFLATED
@@ -1245,12 +1254,12 @@ def test_finished_macos_archive_rejects_non_executable_launcher(tmp_path):
             info.compress_type = zipfile.ZIP_DEFLATED
             info.create_system = source_info.create_system
             info.external_attr = source_info.external_attr
-            if info.filename == "启动题库系统.command":
+            if info.filename == member:
                 info.create_system = 3
                 info.external_attr = 0o100644 << 16
             target.writestr(info, source.read(source_info.filename))
 
-    with pytest.raises(RuntimeError, match="launcher is not executable"):
+    with pytest.raises(RuntimeError, match=reason):
         build_release.verify_zip_archive(
             rewritten,
             {"RELEASE-MANIFEST.json", "main.py", "启动题库系统.command"},
@@ -1380,12 +1389,8 @@ def test_link_worker_is_required_checked_and_limited_to_selected_platform(tmp_pa
 def test_archive_blocks_phone_profile_and_wrong_worker(tmp_path, member):
     staged = tmp_path / "state"
     _make_minimal_macos_tree(staged)
-    build_release.write_release_manifest(staged, "macos")
-    path = tmp_path / "test.zip"
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for item in staged.rglob("*"):
-            if item.is_file():
-                archive.write(item, item.relative_to(staged).as_posix())
+    path = _build_macos_fixture(staged, tmp_path)
+    with zipfile.ZipFile(path, "a") as archive:
         archive.writestr(member, b"" if member.endswith("/") else b"extra")
     with pytest.raises(RuntimeError, match="MathBank Link|forbidden artifacts"):
         build_release.verify_zip_archive(path, {"main.py"})
