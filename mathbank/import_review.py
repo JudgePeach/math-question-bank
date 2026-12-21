@@ -14,7 +14,8 @@ WORD_FORMULA_EXTRACTION_REASON = "Word 原生公式提取存在疑点，请对�
 WORD_DRAWING_EXTRACTION_REASON = "Word 绘图或图片布局未能完整提取，请对照原页核对。"
 WORD_NUMBERING_EXTRACTION_REASON = "Word 自动编号未能完整还原，请对照原页核对。"
 _WORD_FORMULA_NOTICE = re.compile(r"\[(?:公式(?:结构)?|特殊字符)待核对(?:[：:][^\]\n]*)?\]")
-_WORD_FORMULA_WARNINGS = ("部分 Office 公式含暂未完整支持的结构", "MathType 公式包含无法识别的字符", "无法转换 Word 特殊字符：")
+_WORD_FORMULA_WARNINGS = ("部分 Office 公式含暂未完整支持的结构", "MathType 公式包含无法识别的字符", "无法转换 Word 特殊字符：",
+                          "原文含未能确定字形的特殊字符，已保留原位置。")
 
 
 def _word_document_owners(source, diagnostics, count, *, source_review_evidence=None,

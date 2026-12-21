@@ -65,11 +65,8 @@ def _assert_constants(metrics, formulas, *, content=False):
     assert all("\\" not in item["text"] for item in metrics["formulas"]), metrics
     constants = metrics["formulas"][:6]
     assert [item["text"] for item in constants] == ["i", "i", "e", "e", "i", "e"]
-    # The constants use KaTeX's upright glyphs; ordinary variables retain
-    # their separate italic mathematical glyphs in the actual browser.
-    assert all("KaTeX_Main" in item["font"] for item in constants[:4]), constants
+    assert all(item["font"].split(",")[0].strip('"') == "STIX Two Math" for item in constants), constants
     assert all(item["fontStyle"] == "normal" for item in constants[:4]), constants
-    assert all("KaTeX_Math" in item["font"] for item in constants[4:]), constants
     assert all(item["fontStyle"] == "italic" for item in constants[4:]), constants
     if content:
         assert metrics["tables"] == 1 and metrics["options"] == 4, metrics
@@ -157,10 +154,43 @@ def test_examzh_constants_in_editor_import_and_paper_keep_sources(browser, tmp_p
     """ % question_id)
     browser.command("wait", "--fn", f"document.querySelectorAll('#a4PaperPreviewSheet .katex').length === {len(CONTENT_FORMULAS)}")
     browser.settle()
-    _assert_constants(_metrics(browser, "#a4PaperPreviewSheet"), CONTENT_FORMULAS, content=True)
+    # The editable sheet prepends display style in paper.js, unlike the bank.
+    _assert_constants(_metrics(browser, "#a4PaperPreviewSheet"),
+                      [r"\displaystyle " + f for f in CONTENT_FORMULAS], content=True)
     assert browser.evaluate(f"PaperStore.questionsMap[{question_id}].content") == original["content"]
     assert browser.evaluate(f"PaperStore.questionsMap[{question_id}].answer_markdown") == ANSWER
     browser.command("screenshot", str(tmp_path / "examzh-constants-paper.png"))
     saved = browser.evaluate(f"fetch('/api/questions/{question_id}').then(r => r.json())")
     assert saved == original
     print(f"Exam-zh constant visual QA: {tmp_path}")
+
+
+def test_stix_glyphs_load_offline_without_replacing_special_katex_fonts(browser):
+    result = browser.evaluate(r"""(async () => {
+        const host = document.createElement("div");
+        document.body.append(host);
+        try {
+            const source = String.raw`ABC+h+\alpha+\mathrm{e}+8+\mathbf{AB}+\boldsymbol{\alpha}+\mathbb{R}+\left(\dfrac{a}{b}\right)`;
+            katex.render(source, host);
+            const styles = [".mathnormal", ".mathrm", ".mathbf", ".boldsymbol",
+                ".mathbb", ".delimsizing"].map(selector => {
+                const style = getComputedStyle(host.querySelector(".katex-html " + selector));
+                return [style.fontFamily.split(",")[0].replaceAll('"', ''), style.fontStyle, style.fontWeight];
+            });
+            host.getBoundingClientRect();
+            await document.fonts.ready;
+            return {styles, original: host.querySelector("annotation").textContent === source,
+                faces: [...document.fonts].filter(f => f.family.includes("STIX Two Math"))
+                    .map(f => f.status)};
+        } finally {
+            host.remove();
+        }
+    })()""")
+    assert result["original"]
+    assert result["faces"] == ["loaded"] * 4
+    assert result["styles"][:4] == [
+        ["STIX Two Math", "italic", "400"], ["STIX Two Math", "normal", "400"],
+        ["STIX Two Math", "normal", "700"], ["STIX Two Math", "italic", "700"],
+    ]
+    assert result["styles"][4][0] == "KaTeX_AMS"
+    assert result["styles"][5][0].startswith("KaTeX_Size")

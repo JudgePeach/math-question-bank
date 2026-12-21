@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import threading
 
+import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from PIL import Image
@@ -18,6 +19,28 @@ from mathbank.question_duplicate_service import (
     backfill_missing_fingerprints,
 )
 from mathbank.question_duplicates import build_question_fingerprint
+
+
+def test_readable_asset_fingerprints_do_not_hydrate_uploads(tmp_path, monkeypatch):
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    cold = tmp_path / "cold.png"
+    Image.new("RGB", (4, 4), "red").save(cold)
+
+    def hydrate(_path):
+        raise AssertionError("read-only duplicate check must not hydrate assets")
+
+    def read(path):
+        assert path == uploads.resolve() / "missing.png"
+        return cold
+
+    monkeypatch.setattr("mathbank.tiered_storage.hydrate", hydrate)
+    signatures = visible_image_signatures(
+        ["/static/uploads/missing.png"], uploads_dir=uploads,
+        url_prefix="static/uploads", readable_asset=read,
+    )
+    assert len(signatures) == 1 and len(signatures[0]) == 64
+    assert not list(uploads.iterdir())
 
 
 def _headers():
@@ -175,6 +198,43 @@ def test_save_time_recheck_requires_explicit_independent_override(client, db_ses
     assert db_session.query(QuestionFingerprint).count() == 2
 
 
+@pytest.mark.parametrize("stored_difficulty", ["", None])
+def test_confirmed_duplicate_update_preserves_unset_difficulty(client, db_session, stored_difficulty):
+    content = r"已知双曲线 $x^2-y^2=1$，两条渐近线的夹角是 ____。"
+    candidate = _create(client, content, question_type="fill_in_blank").json()["question"]
+    edited = _create(client, content, question_type="fill_in_blank").json()["question"]
+    db_session.get(Question, edited["id"]).difficulty = stored_difficulty
+    db_session.commit()
+
+    answer = r"两条渐近线互相垂直，夹角为 $\frac{\pi}{2}$。"
+    checked = _check(client, [{
+        "client_key": "edit",
+        "content": content,
+        "answer_markdown": answer,
+        "question_type": "fill_in_blank",
+        "exclude_id": edited["id"],
+    }])
+    assert checked.status_code == 200, checked.text
+    result = checked.json()["items"][0]
+    assert result["level"] == "exact"
+    assert [item["id"] for item in result["candidates"]] == [candidate["id"]]
+
+    updated = client.put(
+        f"/api/questions/{edited['id']}",
+        data=_question_payload(
+            content, question_type="fill_in_blank", answer_markdown=answer, difficulty="",
+            duplicate_snapshot_hash=result["snapshot_hash"], duplicate_override="independent",
+        ),
+        headers=_headers(),
+    )
+    assert updated.status_code == 200, updated.text
+    saved = client.get(f"/api/questions/{edited['id']}").json()
+    assert saved["difficulty"] == stored_difficulty
+    assert saved["answer_markdown"] == answer
+    assert db_session.query(Question).count() == 2
+    assert db_session.get(Question, candidate["id"]).answer_markdown == candidate["answer_markdown"]
+
+
 def test_stale_duplicate_snapshot_never_saves_changed_content(client, db_session):
     original = "快照原题 $x=1$。"
     checked = _check(
@@ -207,11 +267,8 @@ def test_missing_precheck_snapshot_keeps_legacy_and_degraded_saves_available(
 def test_fingerprint_generation_failure_does_not_block_question_save(
     client, db_session, monkeypatch
 ):
-    import main
-
     monkeypatch.setattr(
-        main,
-        "build_prepared_question_fingerprint",
+        "mathbank.question_write_api.build_prepared_question_fingerprint",
         lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("simulated")),
     )
 

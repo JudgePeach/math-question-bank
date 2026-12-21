@@ -15,6 +15,8 @@ from mathbank.ai_knowledge_points import (
 
 from collections import Counter
 from collections.abc import Callable, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
@@ -23,7 +25,8 @@ import re
 from typing import Any
 
 from mathbank.content_locks import (
-    _ANSWER_LABEL, _NUMBER, _formulas, _is_exam_administration,
+    _ANSWER_LABEL, _LEADING_SCORE, _NUMBER, _formulas, _is_exam_administration,
+    _plain_metadata_line, _section_declaration, _paper_metadata_ranges,
     _administrative_numeric_view, _page_footer_ranges, _preamble_instruction_ranges, _source_parts,
     lock_visible_math, reconcile_visible_math, strip_source_answer_label, _source_style_group_end,
     _is_choice_answer_blank, _next_math_span, _literal_math_scan_source,
@@ -147,21 +150,12 @@ def _word_diagnostic_reasons(diagnostics: Any) -> list[str]:
     return list(dict.fromkeys(reasons))
 
 
-def _plain_metadata_line(value: str) -> str:
-    value = value.strip()
-    value = re.sub(r"^#{1,6}[ \t]*", "", value)
-    value = re.sub(r"\\(?:textbf|textrm|textit)\{([^{}]*)\}", lambda m: m.group(1), value)
-    if value.startswith("**") and value.endswith("**"):
-        value = value[2:-2].strip()
-    return value
-
-
 def _is_exam_title(line: str) -> bool:
     """A narrow declared exam title, never an arbitrary mathematical heading."""
     if not 4 <= len(line) <= 140 or _TITLE_CONDITION.search(line):
         return False
-    return bool(re.fullmatch(r"[\u3400-\u9fffA-Za-z0-9 \t·•・.．—\-~～()（）]+", line) and (
-        re.search(r"数学(?:试题卷|试题|试卷|测试卷|考试|测试)$", line)
+    return bool(re.fullmatch(r"[\u3400-\u9fffA-Za-z0-9 \t·•・.．—\-－~～()（）]+", line) and (
+        re.search(r"数学(?:学科)?\s*(?:试题卷|试题|试卷|测试卷|考试|测试(?:试卷)?)$", line)
         or re.search(r"(?:19|20)\d{2}", line) and re.search(r"高[一二三123]|初[一二三123]|[一二三四五六七八九]年级", line)
         and re.search(r"一模|二模|三模|期中|期末|月考|联考|高考|中考|模拟", line)
         or re.fullmatch(r"[\u3400-\u9fff]{2,60}高考科目考试[\u3400-\u9fff]{2,30}适应性试卷[（(](?:19|20)\d{2}年\d{1,2}月[）)]", line)
@@ -172,63 +166,6 @@ def _is_exam_title(line: str) -> bool:
         or re.fullmatch(r"[\u3400-\u9fff]{2,30}市普通高中(?:19|20)\d{2}届高[一二三123]"
                         r"第[一二三四五六七八九十1-9]+次适应性考试", line)
     ))
-
-
-def _is_section_administration(annotation: str) -> bool:
-    """Consume only score/count/explicit response-format clauses completely.
-
-    Unknown parenthetical prose is shared question data, not harmless metadata.
-    This is a whitelist, so new synonyms for mathematical assumptions cannot
-    become eligible merely because they miss a keyword blacklist.
-    """
-    view = _administrative_numeric_view(annotation)
-    if view is None:
-        return False
-    compact = re.sub(r"[\s，,。；;、．]", "", view)
-    compact = re.sub(r"(?<!\d)\.|\.(?!\d)", "", compact)
-    score = r"\d+(?:\.\d+)?"
-    patterns = (
-        r"(?:(?:本|该)(?:题|小题|大题|部分|节))?共\d+小题",
-        r"每小题" + score + r"分",
-        r"(?:共|满分|总分)" + score + r"分",
-        r"(?:第)?\d+题(?:第[一二三四五六七八九十1234567890]+空" + score + r"分)+",
-        r"在每小题给出的(?:四个)?选项中(?:只有一项是?符合题目要求(?:的)?|只有一个是正确的|有多个选项是符合题目要求的|有多项符合题目要求)",
-        r"全部选对(?:的)?得" + score + r"分",
-        r"(?:有)?选错(?:的)?得" + score + r"分",
-        r"部分选对(?:的)?得部分分",
-        r"(?:选对一部分|部分选对)(?:的)?得" + score + r"分",
-        r"(?:解答(?:时)?(?:应|必须)|请)(?:写出|写出必要的)文字说明证明过程或演算步骤",
-        r"把答案填在题中的横线上",
-    )
-    cursor = 0
-    while cursor < len(compact):
-        matches = [re.match(pattern, compact[cursor:]) for pattern in patterns]
-        ends = [match.end() for match in matches if match]
-        if not ends:
-            return False
-        cursor += max(ends)
-    return bool(compact)
-
-
-def _section_declaration(line: str):
-    match = re.fullmatch(r"(?:[一二三四五六七八九十]+[、.．][ \t]*)?"
-        r"(单项选择题|单选题|多项选择题|多选题|选择题|填空题|解答题|参考答案|答案与解析|试题解析|参考解析)"
-        r"(.*)", line)
-    if not match:
-        return None
-    tail = match.group(2).strip()
-    if not tail or tail in {":", "："}:
-        return match.group(1), ""
-    if tail.startswith(("（", "(")):
-        close = "）" if tail[0] == "（" else ")"
-        if not tail.endswith(close):
-            return None
-        annotation = tail[1:-1]
-    elif tail.startswith((":", "：")):
-        annotation = tail[1:].strip()
-    else:
-        return None
-    return (match.group(1), annotation) if _is_section_administration(annotation) else None
 
 
 def _explicit_section_type(context: str) -> str | None:
@@ -243,7 +180,7 @@ def _explicit_section_type(context: str) -> str | None:
             label, annotation = declaration
             if label in labels:
                 result = labels[label]
-            elif label == "选择题" and re.search(r"只有一项|只有一个", annotation):
+            elif label == "选择题" and re.search(r"只有一项|只有一个|选出符合题目要求的一项", annotation):
                 result = "single_choice"
             elif label == "选择题" and re.search(r"有多个|有多项", annotation):
                 result = "multi_choice"
@@ -258,10 +195,32 @@ def _declared_title_pair(first: str, second: str) -> bool:
         r"[\u3400-\u9fff·]{2,40}(?:中学|[一二三四五六七八九十]+中|学校|高中|市|区|县|十校)"
         r"[ \t]*(?:19|20)\d{2}(?:[—\-~～](?:19|20)\d{2})?学年"
         r"(?:第[一二三]学期|[上下]学期)?(?:高考)?(?:期中|期末|月考|联考|模拟)(?:考试|测试)?", first)
-    explicit_course = re.fullmatch(r"(?:高[一二三123]|初[一二三123]|[一二三四五六七八九]年级)?[ \t]*数[ \t]*学"
+    dated_exam = re.fullmatch(
+        r"[\u3400-\u9fff]{0,30}(?:19|20)\d{2}(?:[－—\-~～](?:19|20)\d{2})?(?:第[一二三]学期)?学年"
+        r"(?:第[一二三]学期|[上下]学期)?[\u3400-\u9fff0-9]{0,28}"
+        r"(?:考试|联考|质量监控|质量评估试题|质量检测|阶段性测试|素养测试|调研测试卷|期末调测)", re.sub(r"[ \t]", "", first))
+    explicit_course = re.fullmatch(r"(?:(?:高[一二三123]|初[一二三123])(?:年级)?|[一二三四五六七八九]年级)?[ \t]*数[ \t]*学(?:学科)?"
         r"(?:[ \t]*试[ \t]*题[ \t]*卷|[ \t]*试[ \t]*题|试卷|测试卷)?(?:[ \t]*全[ \t]*解析)?", second)
     # The already-declared date/grade/mock title also admits a separate 数 学 line.
-    return bool(explicit_course and (school_exam or _is_exam_title(first)))
+    return bool(explicit_course and (school_exam or dated_exam or _is_exam_title(first)))
+
+
+def _paper_header_line(line: str) -> bool:
+    """Bounded exam credits or logistics, never an arbitrary first paragraph."""
+    if len(line) > 160:
+        return False
+    compact = re.sub(r"[ \t　]", "", line)
+    if re.fullmatch(r"本试卷共\d+页[，,]\d+小题[，,]满分\d+分[。.．]?|"
+                    r"（本试卷满分共?\d+分[，,]考试时间[：:]?\d+分钟）|"
+                    r"(?:19|20)\d{2}(?:年(?:1[012]|0?[1-9])月|\.(?:0[1-9]|1[012]))", compact):
+        return True
+    if _TITLE_CONDITION.search(line) or re.search(r"题干|下列|证明|答案|说明|假设|取值", line):
+        return False
+    return bool(re.fullmatch(
+        r"(?:(?:[命审磨出]题(?:人|学校)?|校对|审核人?|[审校]稿)[：:][\u3400-\u9fff、（）]{2,32}){1,5}", compact)
+        or re.fullmatch(r"[\u3400-\u9fff]{2,24}(?:研究院|中学|学校)命制", compact)
+        or re.fullmatch(r"[\u3400-\u9fffA-Za-z0-9 ]{2,40}(?:联考|考试|模拟卷)[ \t　]+"
+                        r"[\u3400-\u9fffA-Za-z]{2,18}整理", line))
 
 
 def _metadata_extra(source: str, start: int, end: int, *, before_questions: bool,
@@ -285,16 +244,24 @@ def _metadata_extra(source: str, start: int, end: int, *, before_questions: bool
             image = re.fullmatch(r"!\[\]\(([^\n)]+)\)", line)
             if image and image.group(1) in empty_assets:
                 continue
+            if (index < len(lines) and not _TITLE_CONDITION.search(line + lines[index])
+                    and re.fullmatch(r"[\u3400-\u9fffA-Za-z0-9 ]{2,40}(?:联考|考试|模拟卷)", line)
+                    and re.fullmatch(r"[\u3400-\u9fffA-Za-z]{2,18}整理", lines[index])):
+                index += 1
+                continue
             if index < len(lines) and _declared_title_pair(line, lines[index]):
                 index += 1
                 continue
+        if re.fullmatch(r"(?:非?选择题部分|第(?:I{1,2}|[ⅠⅡ])卷)", line):
+            continue
         heading = _section_declaration(line)
         if heading:
             continue
         if re.match(r"(?:[一二三四五六七八九十]+[、.．][ \t]*)?(?:单项选择题|单选题|多项选择题|多选题|选择题|填空题|解答题)", line):
             return False, "unowned_section_statement"
-        if before_questions and (line in {"注意事项：", "注意事项:", "注意事项", "考试说明：", "考试说明:"}
-                                 or _is_exam_title(line)):
+        if before_questions and (line in {"注意事项：", "注意事项:", "注意事项", "考试说明：", "考试说明:",
+                                         "考生须知：", "考生须知:", "考生注意：", "答题须知：", "选择题部分", "第I卷", "第Ⅰ卷"}
+                                 or _is_exam_title(line) or _paper_header_line(line)):
             continue
         if before_questions and _is_exam_administration(line):
             continue
@@ -354,7 +321,8 @@ def _atomic_ranges(source: str) -> tuple[list[tuple[int, int]], list[str]]:
             blanks.append((start, end))
         cursor = end
     ranges.extend(blanks)
-    protected = [*literal, *[(f.start, f.end) for f in _formulas(source)], *blanks]
+    protected = [*literal, *[(f.start, f.end) for f in _formulas(source)], *blanks,
+                 *_paper_metadata_ranges(source)]
     for match in re.finditer(r"\$|\\[()\[\]]", source):
         if _inside(match.start(), protected):
             continue
@@ -395,6 +363,16 @@ def _visible_heading_census(source: str, atomic: list[tuple[int, int]]) -> int:
     for match in re.finditer(r"(?<!\\)\\(?:geqslant|leqslant|geq|leq|ge|le|gt|lt|neq|ne)(?![A-Za-z])"
                              r"[ \t]*(?P<value>" + scalar + r")[ \t]*$", numeric_view, re.M):
         value_spans.append(match.span("value"))
+    for match in re.finditer(r"(?:[≥≤=<>]|(?:个数|最[大小]值|取值|值)[为是]|[不]?大于|[不]?小于)"
+                             r"[ \t]*(?P<value>" + scalar + r")[ \t]*$", numeric_view, re.M):
+        value_spans.append(match.span("value"))
+    for match in re.finditer(r"图(?P<number>\d{1,3}、)图\d{1,3}所示", numeric_view):
+        value_spans.append(match.span("number"))
+    # Explicit method/definition counters must form a pair, both line-initial.
+    for label in ("解法", "定义"):
+        cases = list(re.finditer(r"^[ \t]*" + label + r"([12][:：])(?=[\u3400-\u9fff])", numeric_view, re.M))
+        if len(cases) == 2 and [m[1][0] for m in cases] == ["1", "2"]:
+            value_spans.extend(m.span(1) for m in cases)
 
     def known_numeric_value(match):
         return any(max(start, match.start()) < min(end, match.end()) for start, end in value_spans)
@@ -454,6 +432,8 @@ def _visible_heading_census(source: str, atomic: list[tuple[int, int]]) -> int:
 
 
 def _remove_source_heading(value: str) -> str:
+    for start, end in reversed(_page_footer_ranges(value)):
+        value = value[:start] + value[end:]
     offset = len(value) - len(value.lstrip())
     match = _NUMBER.match(value.lstrip())
     return value[offset + match.end():] if match else value
@@ -462,6 +442,10 @@ def _remove_source_heading(value: str) -> str:
 def _canonical_body(raw: str) -> tuple[str, str, list[str], bool]:
     """Return source-derived body/explicit correct answer, or abstain."""
     body = _remove_source_heading(raw)
+    if _NUMBER.match(raw.lstrip()) and (score := _LEADING_SCORE.match(body)):
+        body = body[score.end():].lstrip()
+        if not body:
+            return "", "", ["empty_question_after_score"], False
     protected = _protected_ranges(body)
     # Filled objective blanks and inline textual answers need the full parser.
     for match in re.finditer(r"答案(?:为|是|[：:])|[（(][ \t]*[A-D][ \t]*[）)]", body):
@@ -626,6 +610,32 @@ def normalize_source_fillin(value: str, normalizer: Callable[[str], str] | None)
     return normalize_fillin_placeholder_clusters(result)
 
 
+def _distribution_table(text: str) -> bool:
+    """Distinguish one worked probability distribution from a table of answer keys."""
+    if len(text) > 25000 or text.count(r"\begin{") != text.count(r"\end{"):
+        return False
+    tables = re.findall(r"\\begin\{(?:tabular\*?|tabularx|longtable|tblr|longtblr|talltblr)\}|<table\b", text)
+    if tables != [r"\begin{tabular}"] or text.count(r"\end{tabular}") != 1:
+        return False
+    before, _, tail = text.partition(r"\begin{tabular}")
+    table, _, after = tail.partition(r"\end{tabular}")
+    if not (re.search(r"分布列(?:为|如下)?[：:]?\s*$", before) and "期望" in after):
+        return False
+    header = re.match(r"\{\|?(?:[clr]\|?){3,16}\}", table)
+    if not header:
+        return False
+    width = len(re.findall("[clr]", header[0]))
+    rows = [r.strip().split("&") for r in table[header.end():].replace(r"\hline", "").split(r"\\")
+            if r.strip()]
+    if len(rows) != 2 or any(len(r) != width for r in rows):
+        return False
+    cells = [[cell.strip().removeprefix("$").removesuffix("$").strip() for cell in r] for r in rows]
+    return bool(re.fullmatch(r"[A-Z]|\\(?:xi|eta|zeta)", cells[0][0]) and cells[1][0] == "P"
+                and all(re.fullmatch(r"-?\d{1,6}", c) for c in cells[0][1:])
+                and all(re.fullmatch(r"(?:0(?:\.\d+)?|1|\\[dt]?frac\{\d+\}\{[1-9]\d*\})", c)
+                        for c in cells[1][1:]))
+
+
 def _inspect_source_structure(source: str, reasons: list[str], *,
                               empty_assets=frozenset(), inspect_ineligible: bool = False) -> dict:
     """Inspect text roles without certifying the extraction that produced them."""
@@ -674,7 +684,7 @@ def _inspect_source_structure(source: str, reasons: list[str], *,
             else:
                 plan["document_metadata"].append({"start": part.source_start, "end": part.source_end,
                                                    "text": part.text, "kind": reason})
-                if re.search(r"选择题|单选题|多选题|填空题|解答题", part.text):
+                if re.search(r"选择题|单选题|多选题|填空题|解答题|答题[：:]", part.text):
                     section_context = part.text.strip()
         elif part.field == "placeholder":
             reasons.append("placeholder_question")
@@ -687,11 +697,21 @@ def _inspect_source_structure(source: str, reasons: list[str], *,
         if answer.field != "answer_markdown":
             continue
         table_names = "|".join(re.escape(name) for name in sorted(_TABLE_ENVIRONMENTS))
-        if re.search(r"\\begin\{(?:" + table_names + r")\}|<table\b", answer.text):
+        if (re.search(r"\\begin\{(?:" + table_names + r")\}|<table\b", answer.text)
+                and not _distribution_table(answer.text)):
             reasons.append("answer_table_requires_whole_source")
         excluded = _protected_ranges(answer.text)
-        numbers = [m for m in re.finditer(r"(?<![\d.])\d{1,3}[.．、][ \t]*(?!\d)", answer.text)
-                   if not _inside(m.start(), excluded)]
+        numbers = []
+        for m in re.finditer(r"(?<![\d.])\d{1,3}[.．、][ \t]*(?!\d)", answer.text):
+            if _inside(m.start(), excluded):
+                continue
+            # A scalar conclusion followed by a printed score is not a
+            # second question. Do not consume any following answer text.
+            if (answer.text[:m.start()].endswith(("最大值为", "最小值为"))
+                    and re.fullmatch(r"\d{1,3}[.．][ \t]*", m[0])
+                    and re.match(r"[ 　\t]*…{2,}\d{1,3}\s*分[ 　\t]*(?:\n|$)", answer.text[m.end():])):
+                continue
+            numbers.append(m)
         if len(numbers) > 1:
             reasons.append("compressed_or_ambiguous_answer_numbers")
         if answer.owner is not None:
@@ -765,8 +785,31 @@ def _inspect_source_structure(source: str, reasons: list[str], *,
     return plan
 
 
+_INSPECTION = ContextVar("source_structure_inspection", default=None)
+
+
+@contextmanager
+def reuse_source_structure(source: str):
+    """Share only the pure full-text inspection within one synchronous PDF plan.
+
+    Certificates, asset hashes and projections still go through all checks.
+    Projection callers assign ids and offsets, so no mutable result is shared.
+    """
+    token = _INSPECTION.set((source, {}))
+    try:
+        yield
+    finally:
+        _INSPECTION.reset(token)
+
+
 def inspect_source_structure(source: str, *, inspect_ineligible: bool = True) -> dict:
     """Format-neutral structure only. This function never issues a source certificate."""
+    current = _INSPECTION.get()
+    if current and inspect_ineligible is True and source == current[0] and isinstance(source, str):
+        cache = current[1]
+        if "result" not in cache:
+            cache["result"] = _inspect_source_structure(source, [], inspect_ineligible=True)
+        return deepcopy(cache["result"])
     return _inspect_source_structure(source, [], inspect_ineligible=inspect_ineligible)
 
 

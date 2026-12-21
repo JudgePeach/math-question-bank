@@ -20,7 +20,8 @@ from mathbank.database import SessionLocal,Question,engine
 assert Path(engine.url.database).resolve().parent==Path.cwd()
 assert not Path('.env').exists()
 assert (MAX_PDF_BYTES,MAX_SINGLE_IMAGE_BYTES,MAX_IMAGE_PIXELS,MAX_TEX_BYTES)==(64*1048576,12*1048576,60000000,8*1048576)
-assert main.MAX_PDF_TASK_PAGES==120 and main.PDF_OCR_CAPACITY.total==6
+from mathbank.document_pdf_worker import LIMITS
+assert LIMITS.pdf_pages==120 and main.PDF_OCR_CAPACITY.total==6
 assert main.PDF_OCR_SEMAPHORE is main.PDF_OCR_CAPACITY.auxiliary
 assert main.PDF_CLOUD_ONLY is True
 main.get_current_curriculum=lambda: {'必修一':{'函数':['函数值']}}

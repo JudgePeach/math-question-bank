@@ -42,7 +42,7 @@ _LOCAL_REASONS = frozenset({
 _GROUP_FIELDS = (
     "id", "source_numbers", "question_ids", "owned_ranges", "context_ranges",
     "source_range", "page_numbers", "figure_ids", "route", "reasons", "scope_sha256",
-    "source_basis", "native_reliable",
+    "source_basis", "native_reliable", "retain_transcribed_answer", "retain_review_draft",
 )
 
 
@@ -193,6 +193,12 @@ def _context_accepted(page: dict, source_basis: str) -> bool:
         return page.get("snapshot_eligible") is True
     return (page.get("origin") in {"joint_vision", "regional_vision"}
             and "no_verified_visual_transcript_witness" not in page.get("reasons", []))
+
+
+def _can_keep_review_draft(page):
+    """Never certify this page. The draft retains all layout/review issues."""
+    return (page.get("snapshot_eligible") is True or page.get("aligned_draft_needs_review") is True
+            or page.get("layout_draft_needs_review") is True)
 
 
 def _figure_owners(source: str, layout: dict, page_indices: set[int], questions: list[dict]):
@@ -460,6 +466,7 @@ def _build_pdf_plan(
             from mathbank.pdf_source_metadata import prepare_pdf_transcription_group as prepare_group
     except ImportError:
         return original("pdf_group_certificate_interface_unavailable")
+    clean_answer_chars = clean_stem_chars = 0
     for members in bundles:
         owned = _ranges([bounds for i in members for bounds in owned_by_question[i]], source)
         qids = [identifiers[i] for i in members]
@@ -472,6 +479,32 @@ def _build_pdf_plan(
             "figure_ids": [figure["id"] for figure in figures if set(members).intersection(figure["owners"])],
             "route": "split", "reasons": reasons, "scope_sha256": _sha(_json([qids, owned, contexts]))}
         group.update(source_basis=source_basis, native_reliable=False)
+        # A layout warning on a stem must not cause several pages of a
+        # separately numbered answer to be generated again. Also keep a
+        # physically aligned draft when only its formula check is pending.
+        # This does not make the draft eligible for a metadata certificate.
+        if (source_basis == "first_pass_transcription" and inspection.get("eligible")
+                and reasons == ["pdf_snapshot_page_requires_review"] and len(members) == 1
+                and all("transcribed_markdown" in page for page in source_pages)):
+            q = questions[members[0]]
+            answer = q.get("answer_source_range")
+            if (answer and q["answer_markdown"] and owned == [q["source_range"], answer]
+                    and q["raw_answer"].lstrip().startswith(f'{q["source_number"]}．')):
+                answer_pages = [p for p in question_pages[members[0]]
+                                if _visible_intersection(source, p["range"], answer)]
+                if answer_pages and all(_can_keep_review_draft(p) for p in answer_pages):
+                    group["retain_transcribed_answer"] = True
+                    if all(_page_accepted(p, source_basis) for p in answer_pages):
+                        clean_answer_chars += answer[1]-answer[0]
+                    if all(_can_keep_review_draft(p) for p in question_pages[members[0]]):
+                        group["retain_review_draft"] = True
+                        # An answer on an uncertain page does not invalidate
+                        # a separately numbered, independently witnessed stem.
+                        stem = q["source_range"]
+                        stem_pages = [p for p in question_pages[members[0]]
+                                      if _visible_intersection(source, p["range"], stem)]
+                        if stem_pages and all(_page_accepted(p,source_basis) for p in stem_pages):
+                            clean_stem_chars += stem[1] - stem[0]
         if not reasons:
             try:
                 group["_source_metadata_plan"] = prepare_group(source, diagnostics,
@@ -494,7 +527,21 @@ def _build_pdf_plan(
         return original("native_reuse_below_character_policy")
     total_owned = sum(right - left for group in plan["groups"] for left, right in group["owned_ranges"])
     plan["reuse_policy"]["metadata_source_fraction"] = reused / total_owned
-    if len(native) != len(plan["groups"]) and reused / total_owned < min_metadata_source_fraction:
+    # Count only witnessed characters kept out of body generation. A marked
+    # page can otherwise force the model to retype the entire teacher edition
+    # even when the independently bound answers cover most of the document.
+    # Drafts awaiting page review never contribute to the threshold.
+    if (len(questions) < 6 or any(g["route"] != "metadata" and not g.get("retain_review_draft")
+                                  for g in plan["groups"])):
+        clean_stem_chars = 0  # a genuine split must return the full question
+    if clean_answer_chars:
+        plan["reuse_policy"]["retained_answer_characters"] = clean_answer_chars
+    if clean_stem_chars:
+        plan["reuse_policy"]["retained_stem_characters"] = clean_stem_chars
+    preserved = (reused + clean_answer_chars + clean_stem_chars) / total_owned
+    if clean_answer_chars or clean_stem_chars:
+        plan["reuse_policy"]["preserved_source_fraction"] = preserved
+    if len(native) != len(plan["groups"]) and preserved < min_metadata_source_fraction:
         return original("metadata_reuse_below_mixed_character_fraction_policy")
     plan["mode"] = "whole_metadata" if len(native) == len(plan["groups"]) else "hybrid"
     plan["native_reliable"] = source_basis == "native_pdf"

@@ -1519,6 +1519,8 @@ class WordExamBuilder:
                 width=Inches(width),
                 height=Inches(height),
             )
+            from .vector_figures import attach_word_vector
+            attach_word_vector(run, shape, path)
             inline = shape._inline
             cx = inline.extent.cx
             cy = inline.extent.cy
@@ -1818,9 +1820,11 @@ class WordExamBuilder:
                     max_height=max_height,
                 )
             if height is None:
-                run.add_picture(str(path), width=Inches(width))
+                shape = run.add_picture(str(path), width=Inches(width))
             else:
-                run.add_picture(str(path), width=Inches(width), height=Inches(height))
+                shape = run.add_picture(str(path), width=Inches(width), height=Inches(height))
+            from .vector_figures import attach_word_vector
+            attach_word_vector(run, shape, path)
         except Exception:
             self.diagnostics.missing_images += 1
             self.diagnostics.warnings.append(f"插图无法写入：{path.name}")
@@ -2087,6 +2091,21 @@ class WordExamBuilder:
         spacer = parent.add_paragraph() if parent is not None else self.doc.add_paragraph()
         spacer.paragraph_format.space_after = Pt(1)
 
+    def add_answer(self, item: PreparedQuestion, number: int | None = None) -> None:
+        p = self.doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(6)
+        p.paragraph_format.space_after = Pt(6)
+        run = p.add_run(f"{number}. " if number is not None else "【答案与解析】")
+        _set_run_font(run, BODY_FONT_SIZE, bold=True)
+        if item.answer.strip():
+            self._add_content_blocks(
+                p, item.answer, images=item.answer_images,
+                image_layouts=item.question.get("image_layouts"),
+            )
+        else:
+            run = p.add_run("暂无答案与解析。")
+            _set_run_font(run, SMALL_FONT_SIZE, color=RGBColor(127, 127, 127))
+
     def add_answers(self, questions: list[PreparedQuestion], numbers: list[int], title: str) -> None:
         p = self.doc.add_paragraph()
         p.paragraph_format.page_break_before = True
@@ -2097,20 +2116,7 @@ class WordExamBuilder:
         run = p.add_run(f"{title} 参考答案与解析")
         _set_run_font(run, 16, bold=True, cjk_font=CJK_HEADING_FONT)
         for item, number in zip(questions, numbers):
-            p = self.doc.add_paragraph()
-            p.paragraph_format.space_before = Pt(6)
-            p.paragraph_format.space_after = Pt(2)
-            p.paragraph_format.keep_with_next = True
-            run = p.add_run(f"{number}. ")
-            _set_run_font(run, BODY_FONT_SIZE, bold=True)
-            if item.answer.strip():
-                self._add_content_blocks(
-                    p, item.answer, images=item.answer_images,
-                    image_layouts=item.question.get("image_layouts"),
-                )
-            else:
-                run = p.add_run("暂无答案与解析。")
-                _set_run_font(run, SMALL_FONT_SIZE, color=RGBColor(127, 127, 127))
+            self.add_answer(item, number)
 
     def save_bytes(self) -> bytes:
         properties = self.doc.core_properties
@@ -2123,13 +2129,18 @@ class WordExamBuilder:
         return output.getvalue()
 
 
-def create_word_bundle_zip(title: str, main_docx_bytes: bytes, ans_docx_bytes: bytes) -> bytes:
+def answer_docx_suffix(answer_mode: str | None) -> str:
+    return "_参考答案与解析" if answer_mode == "answers_only" else "_含答案与解析"
+
+
+def create_word_bundle_zip(title: str, main_docx_bytes: bytes, ans_docx_bytes: bytes, *,
+                           answer_mode: str | None = None) -> bytes:
     """Create an in-memory ZIP package containing the clean exam DOCX and the answers DOCX."""
     safe_title = re.sub(r'[/\\?%*:|"<>]', "_", title.strip()) or "试卷"
     zip_buffer = BytesIO()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(f"{safe_title}.docx", main_docx_bytes)
-        zf.writestr(f"{safe_title}_含答案与解析.docx", ans_docx_bytes)
+        zf.writestr(f"{safe_title}{answer_docx_suffix(answer_mode)}.docx", ans_docx_bytes)
         for filename, data in content_source_export_files().items():
             zf.writestr(filename, data)
     return zip_buffer.getvalue()
@@ -2268,8 +2279,17 @@ def _resolve_image_paths(values: Iterable[str], uploads_dir: str | Path | None) 
     return paths
 
 
-def _prepare_question(item: dict, uploads_dir: str | Path | None) -> PreparedQuestion:
+def _prepare_question(item: dict, uploads_dir: str | Path | None, *, answers_only=False) -> PreparedQuestion:
     question = dict(item.get("question", {}) or {})
+    answer = question.get("answer_markdown", "") or ""
+    answer_clean = re.sub(r"\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}", "", answer).strip()
+    answer_images = [match.group("path") for match in IMAGE_PATTERN.finditer(answer_clean)]
+    if answers_only:
+        return PreparedQuestion(
+            question=question, score=int(item.get("score", 5)), stem="", choices=[], images=[],
+            answer=answer_clean, answer_images=_resolve_image_paths(answer_images, uploads_dir),
+            solution_space=0,
+        )
     question["content"] = strip_source_attribution_comment(question.get("content", "") or "")
     content, _ = split_image_anchors(question.get("content", "") or "")
     choices: list[str] = []
@@ -2287,10 +2307,7 @@ def _prepare_question(item: dict, uploads_dir: str | Path | None) -> PreparedQue
                 stem_lines.append(line)
         stem = "\n".join(stem_lines).strip()
     stem = re.sub(r"\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}", "", stem).strip()
-    answer = question.get("answer_markdown", "") or ""
-    answer_clean = re.sub(r"\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}", "", answer).strip()
     content_images = [match.group("path") for match in IMAGE_PATTERN.finditer(question["content"])]
-    answer_images = [match.group("path") for match in IMAGE_PATTERN.finditer(answer_clean)]
     # image_paths also contains answer assets. Only unreferenced legacy assets
     # may fall back to detached question figures; answer-only assets must not.
     content_image_names = {Path(path).name for _, _, path in image_reference_spans(
@@ -2336,16 +2353,22 @@ def build_word_document(
     uploads_dir: str | Path | None = None,
     question_types: list | None = None,
     section_order: list | None = None,
+    answer_mode: str | None = None,
 ) -> tuple[bytes, dict]:
     """Build an A4 editable DOCX and return bytes plus conversion diagnostics."""
-    prepared = [_prepare_question(item, uploads_dir) for item in questions_data]
+    # Older callers requested an answer appendix after a complete student copy.
+    answers_only = include_answers and answer_mode == "answers_only"
+    inline_answers = include_answers and answer_mode == "with_questions"
+    prepared = [_prepare_question(item, uploads_dir, answers_only=answers_only) for item in questions_data]
     diagnostics = WordExportDiagnostics(answer_card_omitted=(paper_type == "exam_19"))
     if diagnostics.answer_card_omitted:
         diagnostics.warnings.append("Word 版本仅导出试卷正文，不包含答题卡。")
 
     formula_sources: list[str] = []
     for item in prepared:
-        formula_sources.extend((item.stem, item.answer, *item.choices))
+        formula_sources.extend((item.stem, *item.choices))
+        if include_answers:
+            formula_sources.append(item.answer)
     table_formula_sources: list[str] = []
     for source in formula_sources:
         table_formula_sources.extend(_word_formula_sources(source))
@@ -2359,12 +2382,13 @@ def build_word_document(
 
     builder = WordExamBuilder(omml_map, diagnostics)
     total_score = sum(item.score for item in prepared)
+    layout = "quiz" if answers_only else paper_type
     builder.add_title_block(
-        title,
+        f"{title} 参考答案与解析" if answers_only or inline_answers else title,
         subtitle,
         len(prepared),
         total_score,
-        paper_type,
+        layout,
         show_secret,
         show_notice,
     )
@@ -2374,8 +2398,8 @@ def build_word_document(
         q_type = item.question.get("question_type", "single_choice")
         grouped.setdefault(q_type, []).append(item)
 
-    number_by_object: dict[int, int] = {}
     ordered_items: list[PreparedQuestion] = []
+    ordered_numbers: list[int] = []
     next_number = 1
     section_index = 0
     labels = custom_type_labels(question_types)
@@ -2383,21 +2407,27 @@ def build_word_document(
         items = grouped.get(q_type, [])
         if not items:
             continue
-        ordered_items.extend(items)
         section_index += 1
-        builder.add_section_heading(q_type, items, paper_type, section_index, labels)
+        builder.add_section_heading(q_type, items, layout, section_index, labels)
         current = EXAM_19_STARTS[q_type] if paper_type == "exam_19" else next_number
         for item in items:
-            number_by_object[id(item)] = current
-            builder.add_question(item, current)
+            if answers_only:
+                builder.add_answer(item, current)
+            else:
+                if inline_answers:
+                    item.solution_space = 0
+                builder.add_question(item, current)
+                if inline_answers:
+                    builder.add_answer(item)
+                elif include_answers:
+                    ordered_items.append(item)
+                    ordered_numbers.append(current)
             current += 1
         if paper_type != "exam_19":
             next_number = current
 
-    if include_answers:
-        answer_items = prepared if paper_type == "exam_19" else ordered_items
-        ordered_numbers = [number_by_object.get(id(item), index + 1) for index, item in enumerate(answer_items)]
-        builder.add_answers(answer_items, ordered_numbers, title)
+    if ordered_items:
+        builder.add_answers(ordered_items, ordered_numbers, title)
 
     output = _with_content_sources_docx_property(builder.save_bytes(), content_sources_notice())
     if diagnostics.fallback_formulas:

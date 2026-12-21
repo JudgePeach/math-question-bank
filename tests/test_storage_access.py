@@ -1,9 +1,13 @@
 """Real disposable storage probes and failure boundaries; never use project data."""
 
+from contextlib import closing
 import errno
 import os
 from pathlib import Path
+import sqlite3
 import stat
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -220,6 +224,51 @@ def test_native_readonly_file_is_reported_and_never_made_writable(tmp_path):
         target.chmod(mode)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX inode locks")
+def test_database_preflight_preserves_real_sqlite_read_and_wal_index_locks(tmp_path):
+    path = tmp_path / "锁验证.db"
+    # Ask an independent process whether the main database and WAL index are
+    # still locked. Closing probe descriptors in this test process would undo
+    # the very locks being measured.
+    observer = """
+import errno
+import fcntl
+import os
+import sys
+
+for path, offset in [(sys.argv[1], 0x40000002), (sys.argv[1] + '-shm', 128)]:
+    fd = os.open(path, os.O_RDWR)
+    try:
+        try:
+            fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, offset)
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                raise
+            print('locked')
+        else:
+            print('unlocked')
+    finally:
+        os.close(fd)
+"""
+
+    def observed_locks():
+        return subprocess.check_output(
+            [sys.executable, "-I", "-B", "-c", observer, str(path)], text=True, timeout=5,
+        ).splitlines()
+
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        connection.execute("CREATE TABLE questions (id INTEGER PRIMARY KEY)")
+        connection.execute("INSERT INTO questions VALUES (1)")
+        connection.commit()
+        connection.execute("BEGIN")
+        assert connection.execute("SELECT id FROM questions").fetchone() == (1,)
+        assert observed_locks() == ["locked", "locked"]
+        storage.check_database_write_access(path)
+        assert observed_locks() == ["locked", "locked"]
+        assert connection.execute("SELECT id FROM questions").fetchone() == (1,)
+
+
 @pytest.mark.parametrize("winerror", [32, 33])
 def test_windows_sharing_violation_retry_is_bounded_and_can_recover(monkeypatch, winerror):
     monkeypatch.setattr(storage, "os", SimpleNamespace(name="nt"))
@@ -297,13 +346,24 @@ def test_startup_checks_file_permissions_independently_of_writable_directory(tmp
         if path == target and mode == "r+b":
             raise cause
         return original_open(path, mode, *args, **kwargs)
-    with monkeypatch.context() as patch:
-        patch.setattr(Path, "open", opened)
-        with pytest.raises(storage.StorageAccessError) as caught:
-            storage.check_startup_storage(root)
+    native = os.name == "posix" and relative.startswith("math_question_bank.db")
+    if native and os.geteuid() == 0:
+        pytest.skip("root bypasses POSIX file permission checks")
+    mode = stat.S_IMODE(target.stat().st_mode)
+    try:
+        if native:
+            target.chmod(0o444)
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "open", opened)
+            with pytest.raises(storage.StorageAccessError) as caught:
+                storage.check_startup_storage(root)
+    finally:
+        if native:
+            target.chmod(mode)
     assert caught.value.path == target
     assert caught.value.stage == "check_file" and caught.value.code == "permission"
-    assert caught.value.__cause__ is cause
+    if not native:
+        assert caught.value.__cause__ is cause
     assert target.read_bytes() == b"existing original"
     assert "/private/user/secret.db" not in caught.value.safe_message
     assert not list(root.rglob(".mathbank-write-check-*"))

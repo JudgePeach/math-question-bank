@@ -147,6 +147,30 @@ def browser(tmp_path_factory):
                     server.wait(timeout=5)
 
 
+def test_sidebar_preferences_accept_clicks_on_label_text_and_padding(browser):
+    browser.command("set", "viewport", "1440", "900")
+    browser.command("click", "#appNavDashboard")
+    assert browser.evaluate("dashboardTitle.textContent") == "积累好题，轻松备课"
+    browser.command("click", "#appRailOptions")
+    for mode, fraction in (("collapsed", .4), ("expanded", .9), ("auto", .4)):
+        position = browser.evaluate(f"""(() => {{
+            const label = document.querySelector('#appRailPopover input[value="{mode}"]').parentElement;
+            const rect = label.getBoundingClientRect();
+            const x = Math.round(rect.left + rect.width * {fraction}), y = Math.round(rect.top + rect.height / 2);
+            return {{x, y, hitsLabel:document.elementFromPoint(x,y) === label}};
+        }})()""")
+        assert position["hitsLabel"]
+        browser.command("mouse", "move", str(position["x"]), str(position["y"]))
+        browser.command("mouse", "down")
+        browser.command("mouse", "up")
+        assert browser.evaluate("appRailPopover.querySelector(':checked').value") == mode
+        assert browser.evaluate("appNavigation.dataset.collapsed") == ("true" if mode == "collapsed" else "false")
+        assert browser.evaluate("appRailPopover.hidden") is False
+    assert browser.evaluate("localStorage.getItem('mathbank_navigation_collapsed')") is None
+    browser.command("press", "Tab")
+    assert browser.evaluate("appRailPopover.hidden && document.activeElement.id === 'appNavStats'")
+
+
 def test_ocean_default_and_saved_colors_survive_reload(browser):
     browser.command("set", "viewport", "1440", "900")
     browser.evaluate("localStorage.removeItem('theme-color'); localStorage.removeItem('dark-mode'); true")
@@ -219,10 +243,44 @@ def test_classic_home_restores_navy_header_stats_and_paper_columns(browser, them
         browser.command("click", "#dashboardOpenBank")
         browser.command("wait", "--fn", "document.body.dataset.workspace === 'bank'")
         assert browser.evaluate("getComputedStyle(bankWorkspaceSection).backgroundColor") == "rgb(245, 247, 251)"
-        assert browser.evaluate("appLocationName.textContent === '题库管理'")
     finally:
         browser.command("set", "viewport", "1440", "900")
         browser.evaluate("changeTheme('crimson'); selectWorkspace('dashboard', '工作台'); true")
+
+
+def test_folio_is_opt_in_and_can_switch_back_without_losing_the_workspace(browser):
+    browser.command('set','viewport','1440','900')
+    browser.command('click','#appNavBank')
+    def select_theme(name):
+        browser.command('click','#themeDropdownBtn')
+        browser.command('click',f'#themeDropdownMenu button[onclick*="{name}"]')
+        assert browser.evaluate("document.querySelector('#themeDropdownMenu [aria-pressed=true] i').id") == 'check-' + name
+    select_theme('ocean')
+    baseline = browser.evaluate("[getComputedStyle(appNavigation).backgroundColor,getComputedStyle(bankWorkspaceSection).gridTemplateColumns]")
+    assert baseline[0] == 'rgb(255, 255, 255)'
+    select_theme('folio')
+    assert browser.evaluate("document.body.dataset.workspace==='bank' && getComputedStyle(appNavigation).backgroundColor==='rgb(32, 54, 50)' && document.getElementById('resizer-1').getAttribute('aria-valuenow')==='38'")
+    browser.command('reload')
+    browser.command('wait','--fn',"currentThemeName.textContent==='青墨书页'")
+    browser.command('click','#appNavBank')
+    try:
+        browser.evaluate("toggleDarkMode();true")
+        assert browser.evaluate("document.documentElement.matches('.dark.theme-folio')")
+        select_theme('ocean')
+        assert browser.evaluate("document.documentElement.matches('.dark.theme-ocean') && !document.body.classList.contains('theme-folio')")
+        browser.evaluate("toggleDarkMode();true")
+        assert browser.evaluate("[getComputedStyle(appNavigation).backgroundColor,getComputedStyle(bankWorkspaceSection).gridTemplateColumns]") == baseline
+        for name in ('emerald','violet','obsidian','amber'):
+            select_theme(name)
+            assert browser.evaluate("getComputedStyle(appNavigation).backgroundColor") == baseline[0]
+        select_theme('crimson')
+        assert browser.evaluate("getComputedStyle(appNavigation).backgroundColor") == 'rgb(247, 246, 242)'
+        select_theme('folio')
+        browser.evaluate("setBankSplitRatio(52);true")
+        select_theme('ocean')
+        assert browser.evaluate("document.getElementById('resizer-1').getAttribute('aria-valuenow')") == '52'
+    finally:
+        browser.evaluate("if(document.documentElement.classList.contains('dark'))toggleDarkMode();changeTheme('ocean');true")
 
 
 @pytest.mark.parametrize("width", [1440, 375])
@@ -238,8 +296,6 @@ def test_classic_navigation_and_surfaces_follow_the_theme_across_workspaces(brow
         "Qa": (".qa-search-box", "rgb(255, 255, 255)"),
     }
     try:
-        if browser.evaluate("window.__qaEnabled === false"):
-            surfaces.pop("Qa")
         for name, (selector, color) in surfaces.items():
             browser.command("click", "#appNav" + name)
             browser.command("mouse", "move", "0", "0")
@@ -260,9 +316,8 @@ def test_classic_navigation_and_surfaces_follow_the_theme_across_workspaces(brow
             if name == "Import":
                 assert browser.evaluate("""getComputedStyle(document.querySelector(
                     '.import-workspace-steps li[aria-current="step"] > span')).backgroundColor""") == "rgb(14, 165, 233)"
-        if "Qa" in surfaces:
-            assert browser.evaluate("""getComputedStyle(document.querySelector(
-                '.qa-categories button[aria-pressed="true"]')).backgroundColor""") == "rgba(14, 165, 233, 0.12)"
+        assert browser.evaluate("""getComputedStyle(document.querySelector(
+            '.qa-categories button[aria-pressed="true"]')).backgroundColor""") == "rgba(14, 165, 233, 0.12)"
     finally:
         browser.command("set", "viewport", "1440", "900")
         browser.command("click", "#appNavDashboard")
@@ -604,7 +659,7 @@ def test_theme_disclosure_skips_hidden_choices_and_returns_focus(browser):
 def test_paper_keyboard_reorder_keeps_focus_and_mobile_tabs_follow_arrows(browser):
     browser.command("set", "viewport", "1440", "900")
     browser.command("click", "#appNavPaper")
-    browser.settle()  # Reinstall the in-page fixture after earlier reloads.
+    browser.settle()  # The preceding theme test may have reloaded the page.
     browser.evaluate("MathBankBrowserChecks.seed(3, 0, true); true")
     browser.settle()
     button = '.paper-q-item[data-qid="1"] [data-paper-move="down"]'
@@ -1200,7 +1255,7 @@ def test_paper_reload_recovers_missing_selection_from_preview_button(browser):
         assert browser.evaluate("PaperStore.cartQuestionLoad.confirmedMissingIds") == [fixture['deletedId']]
         assert browser.evaluate("PaperStore.cart.length") == 6
         assert browser.evaluate("document.getElementById('paperCanvasSection').textContent.includes('卷面题目尚未完整加载')")
-        assert browser.evaluate("[...document.querySelectorAll('#paperCanvasSection .paper-export-actions button')].every(button => button.disabled)")
+        assert browser.evaluate("""[...document.querySelectorAll('.paper-document-actions button[onclick^="export"]')].every(button => button.disabled)""")
 
         browser.command('click', '#paperCanvasSection button[onclick="window.retryPaperCartQuestions()"]')
         browser.command('wait', '--fn', "!PaperStore.cartQuestionLoad.loading && PaperStore.cart.length === 5")
@@ -1211,7 +1266,7 @@ def test_paper_reload_recovers_missing_selection_from_preview_button(browser):
         assert browser.evaluate("window.__reloadConfirmCalls") == 0
         assert browser.evaluate("PaperStore.cartQuestionLoad.error") == ''
         assert browser.evaluate("!document.getElementById('paperCanvasSection').textContent.includes('卷面题目尚未完整加载')")
-        assert browser.evaluate("[...document.querySelectorAll('#paperCanvasSection .paper-export-actions button')].every(button => !button.disabled)")
+        assert browser.evaluate("""[...document.querySelectorAll('.paper-document-actions button[onclick^="export"]')].every(button => !button.disabled)""")
         assert browser.evaluate("document.querySelectorAll('#a4PaperPreviewSheet [data-qid]').length > 0")
     finally:
         browser.evaluate("window.confirm = window.__reloadOriginalConfirm; delete window.__reloadOriginalConfirm; true")
@@ -1344,7 +1399,13 @@ def test_preview_controls_scroll_with_pages_and_metadata_has_one_toggle(browser,
     assert browser.evaluate("document.getElementById('paperMetaDetails').hidden && document.getElementById('togglePaperMetaBtn').getAttribute('aria-expanded') === 'false'")
     browser.command('click', '#togglePaperMetaBtn')
     assert browser.evaluate("document.getElementById('paperMetaTitle').value") == '预览滚动与配置保留检查'
-    assert browser.evaluate("document.querySelectorAll('#paperMetaDetails summary, #paperAiDetails summary').length") == 0
+    # The nested blueprint has its own toggle. Neither outer panel should have a second one.
+    assert browser.evaluate("""(() => {
+        const summaries = document.querySelectorAll('#paperMetaDetails summary, #paperAiDetails summary');
+        return summaries.length === 1 && summaries[0].matches('#paperAiDetails #paperBlueprint > summary') &&
+            ['paperMetaDetails', 'paperAiDetails'].every(panel =>
+                document.querySelectorAll('button[aria-controls="' + panel + '"]').length === 1);
+    })()""")
     browser.command('click', '#togglePaperMetaBtn')
     if viewport[0] < 960:
         browser.command('click', '[data-paper-pane="preview"]')

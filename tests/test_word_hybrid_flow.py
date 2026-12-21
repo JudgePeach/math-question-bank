@@ -4,7 +4,9 @@ import json
 import uuid
 import zipfile
 import pytest
+
 import main
+from mathbank import document_docx_worker
 from mathbank.source_metadata import prepare_word_source_metadata
 from mathbank.question_assets import embedded_question_assets
 from test_word_hybrid_safety import paragraph, bad_question, W, M, FIELDS, CURRICULUM, Response
@@ -30,11 +32,11 @@ def test_actual_word_task_preserves_safe_fields_and_exposes_failed_scopes(monkey
     monkeypatch.setattr(main,"TMP_UPLOAD_DIR",tmp_path)
     monkeypatch.setattr(main,"get_current_curriculum",lambda:CURRICULUM)
     monkeypatch.setattr("requests.sessions.Session.request",lambda *_a,**_k:pytest.fail("Network forbidden"))
-    original=main.extract_docx_markdown
+    original=document_docx_worker.extract_docx_markdown
     captured={};calls=[]
     def extract(*args,**kwargs):
         result=original(*args,**kwargs);captured.update(result);return result
-    monkeypatch.setattr(main,"extract_docx_markdown",extract)
+    monkeypatch.setattr(document_docx_worker,"extract_docx_markdown",extract)
     def post(_provider,payload,**kwargs):
         calls.append(payload)
         envelope=json.loads(payload["messages"][1]["content"])
@@ -52,7 +54,7 @@ def test_actual_word_task_preserves_safe_fields_and_exposes_failed_scopes(monkey
                         "referenced_images":embedded_question_assets(q["content"],q["answer_markdown"])})
                 splits.append({"group_id":group["group_id"],"questions":questions})
         return Response({"metadata":{"items":meta},"splits":splits})
-    monkeypatch.setattr(main,"post_chat_completion",post)
+    monkeypatch.setattr(document_docx_worker,"post_chat_completion",post)
     task="hybrid-flow-"+uuid.uuid4().hex
     main.DOCUMENT_TASKS.create(task,document_type="docx",temp_assets=[])
     try:

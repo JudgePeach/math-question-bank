@@ -34,7 +34,7 @@ def test_native_regional_and_full_pages_share_one_split_without_duplicate_vision
     native = "1. 原生正文保持不变，计算结果并说明理由。"
     regional = "2. 局部页保留原文。识别公式 $x=2$。"
     full = "3. 复杂页面完成识别。"
-    monkeypatch.setattr(main, "inspect_and_extract_pdf", lambda *a, **k: {
+    monkeypatch.setattr("mathbank.document_pdf_worker.inspect_and_extract_pdf", lambda *a, **k: {
         "pdf_type": "mixed", "pages": [
             {"page_index": 0, "markdown": native, "needs_ocr": False},
             {"page_index": 1, "markdown": "BAD_NATIVE", "needs_ocr": True},
@@ -107,7 +107,7 @@ def test_failed_regional_call_never_retries_full_page_or_splits(monkeypatch, pag
     import main
     from mathbank import pdf_native_regions, pdf_region_vision, pdf_page_vision
 
-    monkeypatch.setattr(main, "inspect_and_extract_pdf", lambda *a, **k: {
+    monkeypatch.setattr("mathbank.document_pdf_worker.inspect_and_extract_pdf", lambda *a, **k: {
         "pdf_type": "mixed", "pages": [
             {"page_index": index, "markdown": "BAD", "needs_ocr": True} for index in range(page_count)]})
     monkeypatch.setattr(pdf_native_regions, "plan_pdf_regions", lambda *a: {
@@ -142,7 +142,7 @@ def test_force_ocr_never_uses_regional_planning(monkeypatch):
 
     def forbidden(*args, **kwargs):
         raise AssertionError("Force OCR must not use native or regional routing")
-    monkeypatch.setattr(main, "inspect_and_extract_pdf", forbidden)
+    monkeypatch.setattr("mathbank.document_pdf_worker.inspect_and_extract_pdf", forbidden)
     monkeypatch.setattr(pdf_native_regions, "plan_pdf_regions", forbidden)
     monkeypatch.setattr(pdf_region_vision, "request_pdf_regions", forbidden)
     monkeypatch.setattr(main, "ocr_pdf_page_image", lambda *a, **kw: "1. 直接识别整页。")

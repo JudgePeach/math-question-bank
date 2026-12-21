@@ -31,8 +31,8 @@ UNVERIFIED_PORTS: set[int] = set()
 REPOSITORY = "JudgePeach/math-question-bank"
 IMPORT_CHECK = (
     "import fastapi,uvicorn,sqlalchemy,greenlet,colorama,multipart,dotenv,"
-    "requests,PIL,docx,lxml,defusedxml,olefile,exceptiongroup,sniffio;"
-    "import pymupdf as fitz;import pdf_inspector,lxml.etree,pydantic_core"
+    "requests,httpx2,PIL,docx,lxml,defusedxml,olefile,exceptiongroup,sniffio;"
+    "import pymupdf as fitz;import pdf_inspector,lxml.etree,pydantic_core,tomli"
 )
 
 

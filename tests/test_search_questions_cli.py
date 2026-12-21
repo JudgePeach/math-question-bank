@@ -93,22 +93,24 @@ def test_json_candidates_and_total_do_not_dump_teacher_content(cli):
     candidate = result["items"][0]
     assert "content_preview" in candidate
     assert not {"content", "answer_markdown", "review"}.intersection(candidate)
+    assert candidate["seq_num"] == 2 and not {"id", "association_group_id"}.intersection(candidate)
     markdown = cli("-n", "1").stdout
     assert "总命中 2，本次返回 1" in markdown
 
 
 def test_knowledge_alias_retrieval_catalog_and_source_filters(cli):
     result = json.loads(cli("--knowledge-query", "递增函数证明", "--source", "甲讲义", "--format", "json").stdout)
-    assert result["total"] == 1 and result["items"][0]["id"] == 1
+    assert result["total"] == 1 and result["items"][0]["seq_num"] == 1
     result = json.loads(cli("--knowledge-point", "1136", "--format", "json").stdout)
-    assert [item["id"] for item in result["items"]] == [1]
+    assert [item["seq_num"] for item in result["items"]] == [1]
     catalog = json.loads(cli("--catalog", "--knowledge-query", "递增函数证明", "--format", "json").stdout)
     assert catalog["items"][0]["code"] == "1136"
 
 
 def test_selected_teaching_detail_keeps_review_and_reports_missing(cli):
     result = json.loads(cli("--ids", "1,999", "--format", "json").stdout)
-    assert result["missing_ids"] == [999]
+    assert result["missing_count"] == 1
+    assert not {"requested_ids", "missing_ids"}.intersection(result)
     detail = result["items"][0]
     assert detail["content"].startswith("完整题干")
     assert detail["answer_markdown"] == "独立解析甲"
@@ -116,8 +118,9 @@ def test_selected_teaching_detail_keeps_review_and_reports_missing(cli):
     assert "origin" not in detail["knowledge_points"][0]
     evidence = json.loads(cli("--ids", "1", "--profile", "evidence", "--format", "json").stdout)
     assert evidence["items"][0]["knowledge_points"][0]["origin"] == {"trace": "审计依据仅按需"}
-    markdown = cli("--ids", "1").stdout
-    assert "原书错印说明甲" in markdown
+    markdown = cli("--ids", "1,999").stdout
+    assert "原书错印说明甲" in markdown and "未找到 1 道指定题目" in markdown
+    assert "999" not in markdown and "关联组 ID" not in markdown
 
 
 def test_assets_include_independent_figure_and_local_readable_path(cli):
@@ -131,11 +134,21 @@ def test_assets_include_independent_figure_and_local_readable_path(cli):
 
 def test_cli_displays_and_looks_up_web_numbers_in_global_order(cli):
     cli.python('''
-        from mathbank.database import Question, SessionLocal
+        import hashlib
+        from mathbank.database import Question, QuestionCurriculum, QuestionReference, SessionLocal
         with SessionLocal() as db:
-            db.get(Question, 1).display_order = 40
+            first = db.get(Question, 1)
+            first.display_order = 40
             db.get(Question, 2).display_order = 30
             db.add(Question(id=9, content='另一道题', display_order=10))
+            reference_text = '见例1.2'
+            first.review = '原书错印说明甲。' + reference_text
+            db.add(QuestionReference(
+                id=8151, source_question_id=1, target_question_id=2, field='review',
+                start=len(first.review) - len(reference_text), end=len(first.review), text=reference_text,
+                field_sha256=hashlib.sha256(first.review.encode()).hexdigest(), resolution_state='resolved',
+            ))
+            db.add(QuestionCurriculum(id=8191, question_id=1, version_code='B', knowledge='函数性质'))
             db.commit()
     ''')
     database = cli.root / "math_question_bank.db"
@@ -143,21 +156,30 @@ def test_cli_displays_and_looks_up_web_numbers_in_global_order(cli):
 
     search = ("-d", "normal", "--source", "甲讲义")
     output = cli(*search).stdout
-    assert "### 题目 #3\n" in output and "ID: #" not in output
+    assert "### 题目 #3\n" in output and "关联组 ID" not in output
     candidate, = json.loads(cli(*search, "--format", "json").stdout)["items"]
-    assert candidate["seq_num"] == 3 and candidate["id"] == 1
+    assert candidate["seq_num"] == 3 and "id" not in candidate
 
     detail = json.loads(cli("--seq-nums", "#3,9", "--seq-nums", "1", "--format", "json").stdout)
     assert detail["requested_seq_nums"] == [3, 9, 1] and detail["missing_seq_nums"] == [9]
-    assert [(item["seq_num"], item["id"]) for item in detail["items"]] == [(3, 1), (1, 9)]
+    assert [item["seq_num"] for item in detail["items"]] == [3, 1]
     assert detail["items"][0]["answer_markdown"] == "独立解析甲"
+    assert detail["items"][1]["content"] == "另一道题"
+    reference, = detail["items"][0]["question_references"]
+    assert reference["seq_num"] == 2 and reference["text"] == "见例1.2" and reference["status"] == "resolved"
+    assert not {"id", "source_question_id", "target_question_id"}.intersection(reference)
+    mapping, = detail["items"][0]["curriculum_mappings"]
+    assert mapping["knowledge"] == "函数性质" and not {"id", "question_id"}.intersection(mapping)
     output = cli("--seq-nums", "3,9").stdout
     assert "未找到题号 #9" in output and "### 题目 #3" in output
 
     asset, = json.loads(cli("--seq-nums", "3", "--assets", "--format", "json").stdout)["items"]
-    assert asset["seq_num"] == 3 and asset["id"] == 1
+    assert asset["seq_num"] == 3 and "id" not in asset
     assert any(item["url"].endswith("/standalone.png") for item in asset["assets"] if item["url"])
     assert "### 题目 #3" in cli("--assets", "--ids", "1").stdout
+    related = json.loads(cli("-r", "1", "--format", "json").stdout)
+    assert related["related_status"] == "found" and "related_to" not in related
+    assert [item["seq_num"] for item in related["items"]] == [2]
     assert hashlib.sha256(database.read_bytes()).hexdigest() == before
 
 
@@ -253,9 +275,9 @@ def test_large_legacy_limits_and_pages_preserve_order(cli):
     ''')
     result = json.loads(cli("-n", "120", "--page", "2", "--format", "json").stdout)
     assert result["total"] == 243 and result["page"] == 2
-    assert [item["id"] for item in result["items"]] == list(range(123, 3, -1))
+    assert [item["seq_num"] for item in result["items"]] == list(range(123, 3, -1))
     result = json.loads(cli("-n", "-1", "--format", "json").stdout)
-    assert [item["id"] for item in result["items"]] == list(range(243, 0, -1))
+    assert [item["seq_num"] for item in result["items"]] == list(range(243, 0, -1))
 
 
 def test_redirected_cp936_environment_still_emits_lossless_utf8(cli):
@@ -277,3 +299,114 @@ def test_redirected_cp936_environment_still_emits_lossless_utf8(cli):
     )
     assert result.returncode == 2 and not result.stderr
     assert json.loads(result.stdout.decode("utf-8"))["status"] == "error"
+
+
+def test_filter_count_group_and_sample_use_the_same_population(cli):
+    cli.python("""
+        from mathbank.database import SessionLocal, Question
+        with SessionLocal() as db:
+            db.add_all(Question(id=i, content="分层练习", display_order=400-i, difficulty="normal",
+                                question_type="single_choice" if i%2 else "multi_choice",
+                                answer_markdown="有解析" if i%4 else "   ", source="测试材料")
+                       for i in range(3, 250))
+            db.commit()
+    """)
+    path = cli.root / "math_question_bank.db"
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+    filters = ("--source", "测试材料", "--has-answer", "yes", "--has-review", "no",
+               "--include", "content=练习", "--unlabeled")
+    full = json.loads(cli(*filters, "-n", "-1", "--format", "json").stdout)
+    expected = [q["seq_num"] for q in full["items"]]
+    assert len(expected) > 100 and len(expected) == int(cli(*filters, "--count").stdout)
+    first, second = [json.loads(cli(*filters, "--group-by", "type,difficulty", "-n", "1", "--page",
+                                    str(page), "--format", "json").stdout) for page in (1, 2)]
+    assert first["total"] == second["total"] == full["total"]
+    assert first["group_count"] == 2 and first["next_page"] == 2 and second["next_page"] is None
+    groups = first["groups"] + second["groups"]
+    assert {g["type"] for g in groups} == {"multi_choice", "single_choice"}
+    assert sum(g["count"] for g in groups) == len(expected)
+    assert all(g["difficulty"] == "normal" for g in groups)
+    assert "单选题" in cli(*filters, "--group-by", "type").stdout
+    args = (*filters, "--sample", "20", "--format", "json")
+    random_result = json.loads(cli(*args).stdout)
+    repeat = json.loads(cli(*args, "--seed", random_result["seed"]).stdout)
+    assert random_result == repeat and repeat["next_page"] is None
+    sample = json.loads(cli(*args, "--seed", "9班", "--numbers-only").stdout)
+    assert sample["total"] == len(expected)
+    numbers = [item["seq_num"] for item in sample["items"]]
+    assert all(set(q) == {"seq_num"} for q in sample["items"])
+    assert len(numbers) == len(set(numbers)) == 20
+    assert set(numbers) <= set(expected) and not set(numbers) <= set(expected[:20])
+    assert numbers == [q["seq_num"] for q in json.loads(cli(*args, "--seed", "9班").stdout)["items"]]
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+
+
+def test_seq_ranges_related_groups_and_empty_sample(cli):
+    cli.python("""
+        from mathbank.database import SessionLocal, Question
+        with SessionLocal() as db:
+            db.get(Question, 1).display_order=8
+            db.get(Question, 2).display_order=1
+            db.add(Question(id=123, display_order=2, content='第三题'))
+            db.commit()
+    """)
+    def run(*args):
+        return json.loads(cli(*args, "--format", "json").stdout)
+
+    details = run("--seq-nums", "#3,1-2", "--seq-nums", "#4-#6")
+    assert details["requested_seq_nums"] == [3, 1, 2, 4, 5, 6]
+    assert details["missing_seq_nums"] == [4, 5, 6]
+    assert [q["seq_num"] for q in details["items"]] == [3, 1, 2]
+    assert all("id" not in item for item in details["items"])
+    assert run("--related-seq", "#3", "--numbers-only")["items"] == [{"seq_num": 1}]
+    assert run("--related-seq", "1", "--count")["total"] == 1
+    assert run("--related-seq", "2", "--count")["related_status"] == "no_group"
+    small = run("--sample", "10", "--seed", "0", "--numbers-only")
+    assert small["total"] == 3 and len(small["items"]) == 3 and not small["truncated"]
+    assert run("--sample", "5", "-q", "完全无匹配")["items"] == []
+    assert run("--knowledge-point", "1136", "--knowledge-status", "confirmed", "--count")["total"] == 1
+    assert run("--knowledge-point", "1136", "--knowledge-role", "auxiliary", "--count")["total"] == 0
+    assert run("--knowledge-point", "1136", "--knowledge-status", "suggested", "--count")["total"] == 0
+    assert run("--unlabeled", "--count")["total"] == 2
+
+
+def test_jsonl_is_one_redacted_question_per_line_with_no_headers(cli):
+    cli.python("""
+        from mathbank.database import Question, QuestionCurriculum, SessionLocal
+        with SessionLocal() as db:
+            db.add(QuestionCurriculum(question_id=1, version_code='B', compulsory='练习册'))
+            db.add_all(Question(id=i,content='练习题 '+str(i)) for i in range(3, 210))
+            db.commit()
+    """)
+    for extra in [("--profile", "evidence"), ("--numbers-only",), ("--has-review", "yes")]:
+        options = ("-n", "-1", *extra)
+        expected = json.loads(cli(*options, "--format", "json").stdout)["items"]
+        streamed = [json.loads(line) for line in cli(*options, "--format", "jsonl").stdout.splitlines()]
+        assert streamed == expected
+        assert all("seq_num" in q and "id" not in q and "association_group_id" not in q for q in streamed)
+        for item in streamed:
+            for mapping in item.get("curriculum_mappings", []):
+                assert "id" not in mapping and "question_id" not in mapping
+    assert cli("-q", "没有这道题", "--format", "jsonl").stdout == ""
+    for args in (("--sample", "0"), ("--sample", "bad"), ("--count",)):
+        error = cli(*args, "--format", "jsonl", expected=2)
+        assert error.stdout == "" and json.loads(error.stderr)["status"] == "error"
+
+
+def test_selection_rejects_ambiguous_or_unbounded_inputs(cli):
+    for args in [
+        ("--seq-nums", "3-2"), ("--seq-nums", "1-3,3-4"), ("--seq-nums", "1-999999999999999999"),
+        ("--seq-nums", "0-1"), ("--seq-nums", "1--2"), ("--ids", "1-2"), ("--related-seq", "1,2"),
+        ("--related-seq", "100"), ("--related-seq", "#1", "-r", "2"), ("--seed", "x"),
+        ("--sample", "101"), ("--sample", "1", "-n", "2"), ("--sample", "4", "--page", "2"),
+        ("--group-by", "type,type"), ("--group-by", "type,source,chapter"), ("--group-by", "id"),
+        ("--group-by", "source'; DROP TABLE questions; --"), ("--group-by", "type", "--profile", "teaching"),
+        ("--count", "-n", "20"), ("--count", "--numbers-only"), ("--numbers-only", "-a"),
+        ("--count", "--seq-nums", "1"), ("--unlabeled", "--knowledge-point", "1136"),
+        ("--knowledge-status", "suggested"), ("--knowledge-role", "auxiliary"),
+        ("--since", "2026-02-29"), ("--since", "2026-02-01", "--until", "2025-12-01"),
+        ("--catalog", "--has-answer", "yes"), ("--capabilities", "--since", "2026-01-01"),
+    ]:
+        error = cli(*args, "--format", "json", expected=2)
+        assert json.loads(error.stdout)["status"] == "error", args
+    assert cli("--count").stdout.strip() == "2"

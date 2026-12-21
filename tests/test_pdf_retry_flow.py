@@ -10,6 +10,7 @@ import uuid
 
 import pymupdf as fitz
 import pytest
+from mathbank.paths import PROJECT_ROOT
 import requests
 
 
@@ -31,7 +32,7 @@ def test_failed_page_keeps_parallel_success_source_images_and_attempts(monkeypat
     from mathbank import pdf_page_vision, pdf_native_regions
     from mathbank.ai_providers import resolve_ocr_provider
 
-    monkeypatch.setattr(main, "inspect_and_extract_pdf", lambda *_a, **_kw: {
+    monkeypatch.setattr("mathbank.document_pdf_worker.inspect_and_extract_pdf", lambda *_a, **_kw: {
         "pages": [{"page_index": 0, "markdown": "", "needs_ocr": True},
                   {"page_index": 1, "markdown": "", "needs_ocr": True}]})
     monkeypatch.setattr(pdf_native_regions, "plan_pdf_regions", lambda *_a: None)
@@ -71,7 +72,7 @@ def test_failed_page_keeps_parallel_success_source_images_and_attempts(monkeypat
         assert "完整成功页" in task["pdf_source_pages"][1]["markdown"]
         assert task["pdf_source_pages"][1]["status"] == "completed"
         assert len(task["page_images"]) == 2
-        assert all((main.PROJECT_ROOT / path.lstrip("/")).is_file() for path in task["page_images"])
+        assert all((PROJECT_ROOT / path.lstrip("/")).is_file() for path in task["page_images"])
     finally:
         main.DOCUMENT_TASKS.remove(task_id)
 
@@ -84,8 +85,8 @@ def test_ordinary_pdf_ocr_uses_same_provider_and_one_retry(monkeypatch, tmp_path
     image = tmp_path / "page.png"
     Image.new("RGB", (16, 16), "white").save(image)
     provider = resolve_ocr_provider("siliconflow", {"SILICONFLOW_API_KEY": "unused"})
-    monkeypatch.setattr(main, "resolve_ocr_provider", lambda _engine: provider)
-    monkeypatch.setattr(main, "resolve_ocr_fallbacks", lambda *_a: pytest.fail("No extra provider fallback"))
+    monkeypatch.setattr("mathbank.ocr_api.resolve_ocr_provider", lambda _engine: provider)
+    monkeypatch.setattr("mathbank.ai_providers.resolve_ocr_fallbacks", lambda *_a: pytest.fail("No extra provider fallback"))
     calls = []
     def post(config, payload, **kwargs):
         calls.append((config, kwargs))
@@ -93,7 +94,7 @@ def test_ordinary_pdf_ocr_uses_same_provider_and_one_retry(monkeypatch, tmp_path
             raise requests.ReadTimeout("private")
         return SimpleNamespace(status_code=200, json=lambda: {"choices": [
             {"finish_reason": "stop", "message": {"content": "1. 正文"}}]})
-    monkeypatch.setattr(main, "post_chat_completion", post)
+    monkeypatch.setattr("mathbank.ocr_api.post_chat_completion", post)
     assert main.ocr_pdf_page_image(str(image)) == "1. 正文"
     assert len(calls) == 2 and all(config is provider for config, _kw in calls)
     assert all(kw["timeout"] == DOCUMENT_AI_TIMEOUT_SECONDS and kw["retry_connection"] is False for _config, kw in calls)
@@ -103,7 +104,7 @@ def test_removed_task_stops_before_any_paid_page_call(monkeypatch):
     import main
     from mathbank import pdf_page_vision, pdf_native_regions
 
-    monkeypatch.setattr(main, "inspect_and_extract_pdf", lambda *_a, **_kw: {
+    monkeypatch.setattr("mathbank.document_pdf_worker.inspect_and_extract_pdf", lambda *_a, **_kw: {
         "pages": [{"page_index": 0, "markdown": "", "needs_ocr": True}]})
     monkeypatch.setattr(pdf_native_regions, "plan_pdf_regions", lambda *_a: None)
     task_id = "pdf-remove-" + uuid.uuid4().hex
@@ -127,13 +128,13 @@ def test_text_split_retry_preserves_prepared_input_without_repeating_page_vision
     from mathbank.ai_providers import resolve_ocr_provider, resolve_text_provider
 
     source = "1. 计算 $x+1$。"
-    monkeypatch.setattr(main, "inspect_and_extract_pdf", lambda *_a, **_kw: {
+    monkeypatch.setattr("mathbank.document_pdf_worker.inspect_and_extract_pdf", lambda *_a, **_kw: {
         "pages": [{"page_index": 0, "markdown": "", "needs_ocr": True}]})
     monkeypatch.setattr(pdf_native_regions, "plan_pdf_regions", lambda *_a: None)
     image_provider = resolve_ocr_provider("siliconflow", {"SILICONFLOW_API_KEY": "unused"})
     text_provider = resolve_text_provider("deepseek-flash", {"DEEPSEEK_API_KEY": "unused"})
     monkeypatch.setattr(pdf_page_vision, "resolve_ocr_provider", lambda _engine: image_provider)
-    monkeypatch.setattr(main, "resolve_text_provider", lambda _model: text_provider)
+    monkeypatch.setattr("mathbank.paper_parse.resolve_text_provider", lambda _model: text_provider)
     monkeypatch.setattr(main, "get_current_curriculum", lambda: {})
     page_calls, split_calls = [], []
     def page_post(_provider, payload, **kwargs):
@@ -155,7 +156,7 @@ def test_text_split_retry_preserves_prepared_input_without_repeating_page_vision
             "choices": [{"finish_reason": "stop", "message": {"content": json.dumps({"questions": [
                 {"content": source, "answer_markdown": "", "question_type": "detailed_answer"}]})}}],
             "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}})
-    monkeypatch.setattr(main, "post_chat_completion", text_post)
+    monkeypatch.setattr("mathbank.paper_parse.post_chat_completion", text_post)
     if outcome == "postprocess_failure":
         monkeypatch.setattr(main, "post_process_pdf_parsed_questions", lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("local processing error")))
     main.DOCUMENT_TASKS.create(task_id, document_type="pdf", temp_assets=[])
@@ -189,7 +190,7 @@ def test_text_split_retry_preserves_prepared_input_without_repeating_page_vision
             assert cache["model_source"] == split_calls[0][0]["messages"][1]["content"]
             assert '<mathbank-math id="' in cache["model_source"]
             assert len(cache["source_sha256"]) == len(cache["model_source_sha256"]) == 64
-            assert all((main.PROJECT_ROOT / path.lstrip("/")).is_file() for path in task["page_images"])
+            assert all((PROJECT_ROOT / path.lstrip("/")).is_file() for path in task["page_images"])
     finally:
         main.DOCUMENT_TASKS.remove(task_id)
 
@@ -198,13 +199,13 @@ def test_regular_word_internal_split_uses_document_timeout_without_added_retry(m
     import main
     from mathbank.ai_providers import resolve_text_provider
     provider = resolve_text_provider("deepseek-flash", {"DEEPSEEK_API_KEY": "unused"})
-    monkeypatch.setattr(main, "resolve_text_provider", lambda _model: provider)
+    monkeypatch.setattr("mathbank.paper_parse.resolve_text_provider", lambda _model: provider)
     monkeypatch.setattr(main, "get_current_curriculum", lambda: {})
     calls = []
     def post(_provider, _payload, **kwargs):
         calls.append(kwargs)
         raise requests.ReadTimeout("private")
-    monkeypatch.setattr(main, "post_chat_completion", post)
+    monkeypatch.setattr("mathbank.paper_parse.post_chat_completion", post)
     with pytest.raises(requests.ReadTimeout):
         main.parse_paper_text_internal("1. 题干", False, preserve_source_answers=True)
     assert len(calls) == 1 and calls[0]["timeout"] == DOCUMENT_AI_TIMEOUT_SECONDS

@@ -1,0 +1,50 @@
+/* Shared by the workbench and the offline phone page. The four STIX faces
+   map ordinary text to mathematical glyphs without changing copied text. */
+@font-face {
+    font-family: "STIX Two Math";
+    src: url("regular.woff2") format("woff2");
+    font-display: swap;
+}
+@font-face {
+    font-family: "STIX Two Math";
+    src: url("italic.woff2") format("woff2");
+    font-style: italic;
+    font-display: swap;
+}
+@font-face {
+    font-family: "STIX Two Math";
+    src: url("bold.woff2") format("woff2");
+    font-weight: 700;
+    font-display: swap;
+}
+@font-face {
+    font-family: "STIX Two Math";
+    src: url("bold-italic.woff2") format("woff2");
+    font-style: italic;
+    font-weight: 700;
+    font-display: swap;
+}
+
+.katex,
+.katex .mainrm,
+.katex .textrm,
+.katex .mathrm,
+.katex .mathbf,
+.katex .mathit {
+    font-family: "STIX Two Math", KaTeX_Main, "Times New Roman", serif;
+}
+.katex .mathnormal,
+.katex .boldsymbol,
+.mb-script-variable {
+    font-family: "STIX Two Math", KaTeX_Math, serif;
+    font-style: italic;
+}
+.katex .amsrm {
+    font-family: "STIX Two Math", KaTeX_AMS, serif;
+}
+
+/* KaTeX aligns accents using its own glyph metrics. Keep its special
+   alphabets, large operators and extensible Size1–Size4 delimiters intact. */
+.katex .accent-body {
+    font-family: KaTeX_Main, serif;
+}

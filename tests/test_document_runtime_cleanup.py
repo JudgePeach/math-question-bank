@@ -48,7 +48,7 @@ def test_actual_document_manager_callback_releases_registered_source(monkeypatch
         transient_document_types={"pdf"}, record_cleanup=main.DOCUMENT_TASKS._record_cleanup)
     try:
         raw = b"%PDF-malformed"
-        source = main._register_document_input("invalid-pdf", raw, "pdf", "invalid.pdf")
+        source = main._document_task_service().register_input("invalid-pdf", raw, "pdf", "invalid.pdf")
         manager.create("invalid-pdf", document_type="pdf", temp_assets=[], document_input=source)
         manager.fail("invalid-pdf", "No pages")
         assert main.DOCUMENT_TASK_INPUTS["invalid-pdf"] == raw

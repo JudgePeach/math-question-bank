@@ -104,3 +104,33 @@ class DatabaseExportQueue:
                         )
                 except Exception:
                     logging.getLogger(__name__).exception("Export error reporting failed")
+
+
+def report_database_export_error(exc: Exception, operation: str) -> None:
+    print(
+        f"[Database Export] Post-commit export failed for {operation} "
+        f"(type={type(exc).__name__}); the next write can retry."
+    )
+
+
+def schedule_after_commit(
+    background_tasks, *, operation: str, export: Callable[[str], object]
+) -> None:
+    """Best-effort export scheduling after a database transaction commits."""
+
+    def run_export_safely() -> None:
+        try:
+            export(operation)
+        except Exception as exc:
+            print(
+                f"[Database Export] Post-commit export failed for {operation} "
+                f"(type={type(exc).__name__}); the next write/startup export can retry."
+            )
+
+    try:
+        background_tasks.add_task(run_export_safely)
+    except Exception as exc:
+        print(
+            f"[Database Export] Post-commit scheduling failed for {operation} "
+            f"(type={type(exc).__name__}); the next write/startup export can retry."
+        )

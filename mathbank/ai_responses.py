@@ -68,7 +68,7 @@ def chat_result(body):
 
 
 class _EventReader:
-    """Parse Responses events without depending on transport framing."""
+    """Parse Responses SSE lines the same way for both HTTP clients."""
 
     def __init__(self):
         self.data = []
@@ -193,3 +193,55 @@ class ResponsesAdapter:
 
     def close(self):
         self.response.close()
+
+
+class AsyncResponsesAdapter(ResponsesAdapter):
+    """Keep the existing async chat response interface and its cancellation."""
+
+    async def _async_events(self):
+        reader = _EventReader()
+        async for line in self.response.aiter_lines():
+            event = reader.push(line)
+            if event is not None:
+                yield event
+        event = reader.flush()
+        if event is not None:
+            yield event
+
+    async def aread(self):
+        if self._result is None:
+            if self._is_json():
+                await self.response.aread()
+                self._result = chat_result(self.response.json())
+            else:
+                stream = _ChatStream()
+                async for event in self._async_events():
+                    stream.push(event)
+                    if stream.result is not None:
+                        break
+                self._result = stream.complete()
+        return json.dumps(self._result, ensure_ascii=False).encode("utf-8")
+
+    def json(self):
+        if self._result is None:
+            raise ValueError("请先读取 Responses 内容。")
+        return self._result
+
+    async def aiter_bytes(self, chunk_size=None):
+        if self._is_json():
+            await self.aread()
+            yield _chunk({"content": self._result["choices"][0]["message"]["content"]}) + b"\n\n"
+            yield _chunk({}, finish_reason="stop", usage=self._result["usage"]) + b"\n\n"
+            yield b"data: [DONE]\n\n"
+            return
+        stream = _ChatStream()
+        async for event in self._async_events():
+            for line in stream.push(event):
+                frame = line + b"\n\n"
+                size = chunk_size or len(frame)
+                for start in range(0, len(frame), size):
+                    yield frame[start:start + size]
+            if stream.result is not None:
+                self._result = stream.result
+                return
+        stream.complete()

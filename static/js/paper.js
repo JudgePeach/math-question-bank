@@ -14,6 +14,11 @@
     const PAPER_QUESTION_CACHE_LIMIT = 120;
     const A4_PAGE = Object.freeze({ width: 794, height: 1123, margin: 96 });
     const paperQuestionCacheAccess = new Map();
+    let paperViewMode = 'edit';
+    const paperLivePreview = {
+        enabled: false, draft: null, result: null, failure: null,
+        timer: null, compiling: false, retries: 0
+    };
 
     // Global Store State
     window.PaperStore = {
@@ -23,6 +28,7 @@
             subtitle: '',
             paper_type: 'exam_19',
             section_order: [],
+            answer_mode: 'with_questions',
             solution_space_default: '7.0',
             show_notice: true,
             show_secret: true
@@ -47,6 +53,9 @@
         keywordRules: [],
         aiSelectionPrompt: '',
         aiSelectionLimit: 5,
+        aiBlueprint: [],
+        aiBlueprintExpanded: false,
+        aiReviewPreference: null,
         aiReferenceMode: 'recent_gaokao',
         aiReferenceKey: '',
         aiSelectionBusy: false,
@@ -316,12 +325,8 @@
         qid = parseInt(qid, 10);
         if (!window.isInCart(qid)) {
             const q = window.PaperStore.questionsMap[qid];
-            if (!score && q) {
-                score = q.question_type === 'detailed_answer' ? 12 : 5;
-            } else if (!score) {
-                score = 5;
-            }
-            window.PaperStore.cart.push({ id: qid, score: parseInt(score, 10) || 5 });
+            const defaultScore = q?.question_type === 'detailed_answer' ? 12 : 5;
+            window.PaperStore.cart.push({ id: qid, score: normalizePaperScore(score, defaultScore) });
             saveCartToStorage();
             const seqNum = (q && q.seq_num !== undefined) ? q.seq_num : qid;
             if (window.showToast) window.showToast(`已将题目 #${seqNum} 加入试卷`, 'success');
@@ -369,6 +374,8 @@
 
     function updateCartBadges() {
         const count = window.PaperStore.cart.length;
+        const present = document.getElementById('studioFromPaper');
+        if (present) present.disabled = count === 0;
         const badges = document.querySelectorAll('.paper-cart-badge');
         badges.forEach(b => {
             b.textContent = `${count}题`;
@@ -610,6 +617,11 @@
         cancelBankQuestionsFetch();
         const f = window.PaperStore.filters;
         Object.assign(f, {compulsory:'', chapter:'', knowledge:'', sub_knowledge:[], sub_knowledge_mode:'any'});
+        // A chapter is meaningful only within the textbook it came from.
+        if (window.PaperStore.aiBlueprint.some(row => row.compulsory)) {
+            window.PaperStore.aiBlueprint.forEach(row => Object.assign(row, {compulsory:'', chapter:'', knowledge:''}));
+            window.showToast?.('教材已切换，请重新选择各组的教材范围。', 'info');
+        }
         const pagination = window.PaperStore.streamPagination.all;
         Object.assign(pagination, {page:1, total:null, totalPages:1, loading:false, error:'', retryPage:1});
         window.PaperStore.bankQuestions = [];
@@ -656,7 +668,7 @@
     // Update Score
     window.updatePaperQuestionScore = function (qid, newScore) {
         qid = parseInt(qid, 10);
-        newScore = parseInt(newScore, 10) || 5;
+        newScore = normalizePaperScore(newScore);
         const item = window.PaperStore.cart.find(it => it.id === qid);
         if (item) {
             item.score = newScore;
@@ -675,11 +687,13 @@
         return JSON.stringify({
             paper_type: (window.PaperStore.meta || {}).paper_type,
             section_order: normalizeSectionOrder((window.PaperStore.meta || {}).section_order),
+            answer_mode: normalizePaperAnswerMode(window.PaperStore.meta?.answer_mode),
             questions: window.PaperStore.cart.map(item => [
             parseInt(item.id, 10) || 0,
             normalizePaperScore(item.score),
             item.solution_space === undefined ? null : String(item.solution_space),
-            item.solution_space_lines ?? null
+            item.solution_space_lines ?? null,
+            item.content_override ?? null
         ])});
     }
 
@@ -1004,6 +1018,7 @@
     // Render Part 2: Config & 3-Level Cascade Filter Section
     function renderPart2FilterSection() {
         const meta = window.PaperStore.meta;
+        const answersOnly = normalizePaperAnswerMode(meta.answer_mode) === 'answers_only';
         const f = window.PaperStore.filters;
         const container = document.getElementById('paperFilterSection');
         if (!container) return;
@@ -1011,7 +1026,6 @@
         const filterScroll = document.getElementById('paperFilterScroll')?.scrollTop || 0;
 
         const tree = window.categoryTree || {};
-        const metadata = window.systemMetadata || {};
 
         // 1. Build Compulsory Book options
         let bookOptions = `<option value="">-- 选择学段 --</option>`;
@@ -1046,25 +1060,13 @@
 
         // 4. Build Question Type options
         let qTypeOptions = `<option value="">全部题型</option>`;
-        const qTypes = metadata.question_types || [
-            { value: 'single_choice', label: '单选题' },
-            { value: 'multi_choice', label: '多选题' },
-            { value: 'fill_in_blank', label: '填空题' },
-            { value: 'detailed_answer', label: '解答题' }
-        ];
-        qTypes.forEach(t => {
+        paperTypeOptions().forEach(t => {
             qTypeOptions += `<option value="${escapeHtml(t.value)}" ${f.question_type === t.value ? 'selected' : ''}>${escapeHtml(t.label)}</option>`;
         });
 
         // 5. Build Difficulty options
         let diffOptions = `<option value="">全部难度</option>`;
-        const difficulties = metadata.difficulties || [
-            { value: 'easy', label: '普通题' },
-            { value: 'easy_error', label: '易错题' },
-            { value: 'medium', label: '挑战题' },
-            { value: 'hard', label: '强基题' }
-        ];
-        difficulties.forEach(d => {
+        paperDifficultyOptions().forEach(d => {
             diffOptions += `<option value="${escapeHtml(d.value)}" ${f.difficulty === d.value ? 'selected' : ''}>${escapeHtml(d.label)}</option>`;
         });
 
@@ -1107,6 +1109,13 @@
                         <label>主标题<input type="text" id="paperMetaTitle" value="${escapeHtml(meta.title)}" oninput="updatePaperMeta('title', this.value)" onchange="updatePaperMeta('title', this.value)" class="glass-input"></label>
                         <label>副标题 / 备注<input type="text" id="paperMetaSubtitle" value="${escapeHtml(meta.subtitle)}" oninput="updatePaperMeta('subtitle', this.value)" onchange="updatePaperMeta('subtitle', this.value)" class="glass-input"></label>
                         <label>试卷模板<select id="paperMetaType" onchange="updatePaperMeta('paper_type', this.value)" class="glass-select"><option value="exam_19" ${meta.paper_type === 'exam_19' ? 'selected' : ''}>19题高考卷（含答题卡）</option><option value="exam" ${meta.paper_type === 'exam' ? 'selected' : ''}>常规试卷</option><option value="quiz" ${meta.paper_type === 'quiz' ? 'selected' : ''}>日常小练</option></select></label>
+                        <label>答案导出方式
+                            <select id="paperAnswerMode" class="glass-select" onchange="updatePaperMeta('answer_mode', this.value)"
+                                title="此浏览器会记住选择，适用于打印答案、答案 PDF、Word 和 LaTeX 打包">
+                                <option value="answers_only" ${answersOnly ? 'selected' : ''}>单独答案</option>
+                                <option value="with_questions" ${answersOnly ? '' : 'selected'}>题目＋答案</option>
+                            </select>
+                        </label>
                     </div>
                 </section>
                 <section id="paperAiDetails" class="paper-configuration-panel paper-ai-details paper-control-section" aria-labelledby="togglePaperAiBtn" ${window.PaperStore.isAiExpanded ? '' : 'hidden'}>
@@ -1117,7 +1126,20 @@
                         <label class="paper-ai-reference-field">参考试卷<select id="paperAiReferenceKey" onchange="window.PaperStore.aiReferenceKey = this.value" class="glass-select" ${window.PaperStore.aiReferenceMode === 'none' ? 'disabled' : ''}><option value="">自动参考近年真题</option></select></label>
                     </div>
                     <div class="paper-ai-reference-status"><span id="paperAiReferenceStatus" role="status"></span><button type="button" id="paperAiReferenceRetryBtn" onclick="loadPaperReferenceExams(true)" class="glass-btn" hidden>重新加载参考卷</button></div>
-                    <p class="paper-ai-help">在当前筛选范围内新增题目，保留已选题，自动参考相关课标要求。可在要求中说明已学进度；真题用于参考考查方式与难度梯度。明确题数优先，否则使用新增题量。</p>
+                    <p class="paper-ai-help">在当前筛选范围内新增题目，自动参考相关课标要求。可说明已学进度与考查目标。分组时按各组题量合计，直接选题时优先采用要求中写明的题数。</p>
+                    <details class="paper-blueprint" id="paperBlueprint">
+                        <summary>分组配题 <span id="paperBlueprintTotal"></span></summary>
+                        <p class="paper-ai-help">每组可指定教材范围、主要考点、题型或难度。同一道题只计入一组。</p>
+                        <div id="paperBlueprintRows"></div>
+                        <datalist id="paperBlueprintPoints"></datalist>
+                        <div class="paper-blueprint-actions">
+                            <button type="button" class="glass-btn" id="paperBlueprintAdd">添加一组</button>
+                            <span id="paperBlueprintPointStatus" role="status"></span>
+                            <button type="button" class="question-filter-action" id="paperBlueprintPointRetry" hidden>重试考点目录</button>
+                        </div>
+                    </details>
+                    <label class="paper-ai-review-toggle"><input type="checkbox" id="paperAiReviewToggle">先审阅题单</label>
+                    <div id="paperBlueprintResult" class="paper-blueprint-result" role="status" hidden></div>
                 </section>
             </div>`;
         const keywordInput = document.getElementById('paperFilterKeyword');
@@ -1127,6 +1149,7 @@
         mountKnowledgePointPicker('paper', document.getElementById('paperKnowledgePointPicker'));
         if (typeof window.renderSubKnowledgeOptions === 'function') window.renderSubKnowledgeOptions('paper', f.sub_knowledge || []);
         renderPaperAiReferenceOptions();
+        mountPaperBlueprint();
         if (window.PaperStore.isAiExpanded) window.loadPaperReferenceExams();
         refreshPaperFilterSummary();
         document.getElementById('paperFilterScroll').scrollTop = filterScroll;
@@ -1261,8 +1284,11 @@
         }
         saveMetaToStorage();
 
+        // Only the teacher copy changes. Keep the student preview and focus intact.
+        if (key === 'answer_mode') return;
         if (key === 'title' || key === 'subtitle') {
             syncCanvasHeaderMeta(key, value);
+            syncPaperLivePreview();
             if (typeof window.scheduleActiveA4Repagination === 'function') {
                 window.scheduleActiveA4Repagination();
             }
@@ -1341,38 +1367,246 @@
         return fallback;
     }
 
+    function paperTypeOptions() {
+        return window.systemMetadata?.question_types || [
+            {value:'single_choice', label:'单选题'}, {value:'multi_choice', label:'多选题'},
+            {value:'fill_in_blank', label:'填空题'}, {value:'detailed_answer', label:'解答题'}
+        ];
+    }
+
+    function paperDifficultyOptions() {
+        return window.systemMetadata?.difficulties || [
+            {value:'easy', label:'普通题'}, {value:'easy_error', label:'易错题'},
+            {value:'medium', label:'挑战题'}, {value:'hard', label:'强基题'}
+        ];
+    }
+
+    const blueprintFields = ['compulsory', 'chapter', 'knowledge', 'knowledge_point_code', 'question_type', 'difficulty'];
+    const blueprintPointCodes = new Map();
+
+    function blueprintTotal(rows) {
+        return rows.reduce((sum, row) => sum + (Number(row.count) || 0), 0);
+    }
+
+    function reviewBeforeAdding() {
+        return window.PaperStore.aiReviewPreference ?? Boolean(window.PaperStore.aiBlueprint?.length);
+    }
+
+    function refreshBlueprintTotals() {
+        const store = window.PaperStore;
+        const rows = store.aiBlueprint;
+        const total = blueprintTotal(rows);
+        const summary = document.getElementById('paperBlueprintTotal');
+        summary.textContent = rows.length ? `· ${rows.length} 组，共 ${total} 题` : '';
+        const limit = document.getElementById('paperAiLimitInput');
+        limit.readOnly = Boolean(rows.length);
+        limit.value = rows.length ? total : store.aiSelectionLimit;
+        document.getElementById('paperBlueprintAdd').disabled = rows.length >= 10;
+        document.getElementById('paperAiReviewToggle').checked = reviewBeforeAdding();
+    }
+
+    function blueprintSelect(field, label, options, row, disabled = false) {
+        const id = 'paperBlueprint-' + row.index + '-' + field;
+        const values = options.map(option => {
+            const value = typeof option === 'string' ? option : option.value;
+            const text = typeof option === 'string' ? option : option.label;
+            return `<option value="${escapeHtml(value)}" ${value === row[field] ? 'selected' : ''}>${escapeHtml(text)}</option>`;
+        });
+        return `<label>${label}<select id="${id}" class="glass-select" data-field="${field}" ${disabled ? 'disabled' : ''}>
+            <option value="">不限</option>${values.join('')}</select></label>`;
+    }
+
+    function renderBlueprintRows(focusId) {
+        const host = document.getElementById('paperBlueprintRows');
+        const tree = window.categoryTree || {};
+        host.innerHTML = window.PaperStore.aiBlueprint.map((group, index) => {
+            const row = {...group, index};
+            const chapters = tree[row.compulsory] || {};
+            const items = chapters[row.chapter];
+            return `<fieldset class="paper-blueprint-row" data-group="${index}">
+                <legend>第 ${index + 1} 组</legend>
+                <div class="paper-blueprint-fields">
+                    ${blueprintSelect('compulsory', '册次', Object.keys(tree), row)}
+                    ${blueprintSelect('chapter', '章节', Object.keys(chapters), row, !row.compulsory)}
+                    ${blueprintSelect('knowledge', '小节', Array.isArray(items) ? items : [], row, !row.chapter)}
+                    <label>主要考点<input id="paperBlueprint-${index}-point" class="glass-input" data-field="point" list="paperBlueprintPoints" autocomplete="off" placeholder="搜索考点名称" value="${escapeHtml(row.point || '')}"></label>
+                    ${blueprintSelect('question_type', '题型', paperTypeOptions(), row)}
+                    ${blueprintSelect('difficulty', '难度', paperDifficultyOptions(), row)}
+                    <label>题量<input id="paperBlueprint-${index}-count" class="glass-input" data-field="count" type="number" min="1" max="30" step="1" value="${escapeHtml(String(row.count))}"></label>
+                    <button type="button" class="question-filter-action" data-remove aria-label="移除第 ${index + 1} 组">移除</button>
+                </div></fieldset>`;
+        }).join('');
+        refreshBlueprintTotals();
+        if (focusId) document.getElementById(focusId)?.focus();
+    }
+
+    async function loadBlueprintPoints(force = false) {
+        const host = document.getElementById('paperBlueprintPoints');
+        const status = document.getElementById('paperBlueprintPointStatus');
+        const retry = document.getElementById('paperBlueprintPointRetry');
+        const version = window.activeCurriculumVersion;
+        try {
+            const items = await window.loadKnowledgePointCatalog(force);
+            if (!host.isConnected || version !== window.activeCurriculumVersion) return;
+            const names = new Map();
+            items.forEach(item => {
+                const name = item.name.trim();
+                names.set(name, (names.get(name) || 0) + 1);
+            });
+            const options = document.createDocumentFragment();
+            blueprintPointCodes.clear();
+            for (const item of items) {
+                const name = item.name.trim();
+                const label = names.get(name) > 1 ? `${name}（${item.code}）` : name;
+                blueprintPointCodes.set(label, item.code);
+                blueprintPointCodes.set(item.code, item.code);
+                const option = document.createElement('option');
+                option.value = label;
+                const aliases = (item.aliases || []).filter(alias => alias !== name && alias !== item.code);
+                if (aliases.length) option.label = aliases.join(' · ');
+                options.append(option);
+            }
+            host.replaceChildren(options);
+            for (const row of window.PaperStore.aiBlueprint) {
+                row.knowledge_point_code = blueprintPointCodes.get(row.point.trim()) || '';
+            }
+            status.textContent = '';
+            retry.hidden = true;
+        } catch {
+            if (!host.isConnected || version !== window.activeCurriculumVersion) return;
+            status.textContent = '主要考点目录暂不可用';
+            retry.hidden = false;
+        }
+    }
+
+    function renderBlueprintResult() {
+        const result = document.getElementById('paperBlueprintResult');
+        if (!result) return;
+        const groups = window.PaperStore.meta.ai_selection_summary?.groups;
+        result.hidden = !groups?.length;
+        result.replaceChildren();
+        if (result.hidden) return;
+        const heading = document.createElement('strong');
+        heading.textContent = '上次分组配题结果';
+        const list = document.createElement('ul');
+        groups.forEach(group => {
+            const item = document.createElement('li');
+            const label = group.label ? ' · ' + group.label : '';
+            const missing = group.shortfall ? `，缺 ${group.shortfall} 题` : '';
+            const adopted = group.added !== undefined ? `，已加入 ${group.added} 题` : '';
+            const supply = group.shortfall && Number.isInteger(group.candidate_count)
+                ? `。本次候选中有 ${group.candidate_count} 道独立题` : '';
+            const shared = group.shortfall && group.allocated_to_other_groups
+                ? `，其中 ${group.allocated_to_other_groups} 道已配给其他组` : '';
+            item.textContent = `第 ${Number(group.index) + 1} 组${label}　选出 ${group.selected}/${group.requested} 题${missing}${adopted}${supply}${shared}`;
+            list.append(item);
+        });
+        result.append(heading, list);
+    }
+
+    function mountPaperBlueprint() {
+        const store = window.PaperStore;
+        const details = document.getElementById('paperBlueprint');
+        const rows = document.getElementById('paperBlueprintRows');
+        details.open = store.aiBlueprintExpanded;
+        details.ontoggle = () => { store.aiBlueprintExpanded = details.open; };
+        document.getElementById('paperBlueprintAdd').onclick = () => {
+            if (store.aiBlueprint.length >= 10) return;
+            store.aiBlueprint.push({compulsory:'', chapter:'', knowledge:'', point:'', knowledge_point_code:'', question_type:'', difficulty:'', count:1});
+            renderBlueprintRows(`paperBlueprint-${store.aiBlueprint.length - 1}-compulsory`);
+            if (store.aiBlueprint.length === 1) loadBlueprintPoints();
+        };
+        rows.onclick = event => {
+            const remove = event.target.closest('[data-remove]');
+            if (!remove) return;
+            const index = Number(remove.closest('[data-group]').dataset.group);
+            store.aiBlueprint.splice(index, 1);
+            const next = Math.min(index, store.aiBlueprint.length - 1);
+            renderBlueprintRows(next >= 0 ? `paperBlueprint-${next}-compulsory` : 'paperBlueprintAdd');
+        };
+        rows.oninput = event => {
+            const field = event.target.dataset.field;
+            if (field !== 'point' && field !== 'count') return;
+            const row = store.aiBlueprint[Number(event.target.closest('[data-group]').dataset.group)];
+            row[field] = event.target.value;
+            if (field === 'point') row.knowledge_point_code = blueprintPointCodes.get(row.point.trim()) || '';
+            if (field === 'count') refreshBlueprintTotals();
+        };
+        rows.onchange = event => {
+            const field = event.target.dataset.field;
+            if (event.target.tagName !== 'SELECT' || !blueprintFields.includes(field)) return;
+            const row = store.aiBlueprint[Number(event.target.closest('[data-group]').dataset.group)];
+            row[field] = event.target.value;
+            if (field === 'compulsory') row.chapter = '';
+            if (field === 'compulsory' || field === 'chapter') {
+                row.knowledge = '';
+                renderBlueprintRows(event.target.id);
+            }
+        };
+        document.getElementById('paperBlueprintPointRetry').onclick = () => loadBlueprintPoints(true);
+        document.getElementById('paperAiReviewToggle').onchange = event => { store.aiReviewPreference = event.target.checked; };
+        renderBlueprintRows();
+        if (store.aiBlueprint.length) loadBlueprintPoints();
+        renderBlueprintResult();
+    }
+
+    function blueprintValidationMessage(rows) {
+        if (rows.length > 10) return '最多可设置 10 个配题组。';
+        for (const [index, row] of rows.entries()) {
+            const name = '第 ' + (index + 1) + ' 组';
+            if (row.point?.trim() && !row.knowledge_point_code) return name + '的主要考点请从目录中选择。';
+            if (!blueprintFields.some(key => row[key])) return name + '请至少选择一项配题条件。';
+            const count = Number(row.count);
+            if (!Number.isInteger(count) || count < 1 || count > 30) return name + '题量须为 1 至 30 的整数。';
+        }
+        return blueprintTotal(rows) > 30 ? '各组题量合计最多 30 题。' : '';
+    }
+
+    function describeBlueprintGroup(row) {
+        const typeLabel = paperTypeOptions().find(option => option.value === row.question_type)?.label;
+        const difficultyLabel = paperDifficultyOptions().find(option => option.value === row.difficulty)?.label;
+        return [row.compulsory, row.chapter, row.knowledge, row.point, typeLabel, difficultyLabel].filter(Boolean).join(' · ');
+    }
+
     function activePaperSearchRules() {
         return (window.PaperStore.keywordRules || []).map(({field, operator, keyword}) => ({
             field, operator, keyword: keyword.trim()
         })).filter(rule => rule.keyword);
     }
 
+    function paperSelectionFilters() {
+        const f = window.PaperStore.filters;
+        return {
+            compulsory: f.compulsory, chapter: f.chapter, knowledge: f.knowledge,
+            question_type: f.question_type, difficulty: f.difficulty, keyword: f.keyword,
+            search_rules: activePaperSearchRules(),
+            ...KnowledgePointState.filter('paper')
+        };
+    }
+
     function getPaperAiSelectionRequest() {
         const store = window.PaperStore;
-        const f = store.filters;
         const input = document.getElementById('paperAiPromptInput');
+        const blueprint = (store.aiBlueprint || []).map(({point, count, ...constraints}) =>
+            ({...constraints, count:Number(count)}));
         return {
             prompt: input ? input.value.trim() : (store.aiSelectionPrompt || '').trim(),
             expected_version_code: window.activeCurriculumVersion || null,
-            limit: Number(store.aiSelectionLimit),
+            limit: blueprint.length ? blueprintTotal(blueprint) : Number(store.aiSelectionLimit),
+            ...(blueprint.length ? {blueprint} : {}),
+            ...(reviewBeforeAdding() ? {include_alternatives:true} : {}),
             reference_mode: store.aiReferenceMode,
             reference_key: store.aiReferenceMode === 'none' ? '' : store.aiReferenceKey,
             exclude_ids: store.cart.map(item => Number(item.id)),
             paper_type: store.meta.paper_type,
-            compulsory: f.compulsory,
-            chapter: f.chapter,
-            knowledge: f.knowledge,
-            question_type: f.question_type,
-            difficulty: f.difficulty,
-            keyword: f.keyword,
-            search_rules: activePaperSearchRules(),
-            ...KnowledgePointState.filter('paper')
+            ...paperSelectionFilters()
         };
     }
 
     function getPaperAiSelectionSignature() {
         return JSON.stringify({
             request: getPaperAiSelectionRequest(),
+            groups: window.PaperStore.aiBlueprint,
             cart: getPaperCartSignature(),
             filters: window.PaperStore.filters,
             meta: window.PaperStore.meta,
@@ -1396,7 +1630,12 @@
             return;
         }
         const request = getPaperAiSelectionRequest();
-        if (!request.prompt) {
+        const groupError = blueprintValidationMessage(window.PaperStore.aiBlueprint || []);
+        if (groupError) {
+            window.showToast?.(groupError, 'warning');
+            return;
+        }
+        if (!request.prompt && !request.blueprint?.length) {
             if (window.showToast) window.showToast('请先输入智能选题要求', 'warning');
             return;
         }
@@ -1433,7 +1672,16 @@
             const plannedCount = Number(data.selection_summary && data.selection_summary.requested);
             const effectiveLimit = Number.isInteger(plannedCount) && plannedCount >= 1 && plannedCount <= 30
                 ? plannedCount : request.limit;
+            if (request.include_alternatives && data.data.length) {
+                if (typeof window.reviewPaperSelection !== 'function') throw new Error('审阅面板尚未就绪，请刷新后重试。');
+                if (!(await window.reviewPaperSelection(data, selectionCurrent))) return;
+                if (!selectionCurrent()) {
+                    window.showToast?.('卷面或配题要求已变化，请按当前条件重新选题。', 'warning');
+                    return;
+                }
+            }
             let addedCount = 0;
+            const addedIds = new Set();
             data.data.forEach(q => {
                 const qid = Number(q && q.id);
                 if (addedCount >= effectiveLimit || !Number.isInteger(qid) || qid <= 0 || window.isInCart(qid)) return;
@@ -1442,6 +1690,7 @@
                     ? suggestedScore : q.question_type === 'detailed_answer' ? 12 : 5;
                 window.PaperStore.cart.push({ id: qid, score });
                 window.PaperStore.questionsMap[qid] = q;
+                addedIds.add(qid);
                 addedCount++;
             });
             const warnings = Array.isArray(data.warnings) ? data.warnings.filter(item => typeof item === 'string' && item) : [];
@@ -1450,13 +1699,22 @@
             window.PaperStore.meta.ai_analysis = [countNote, analysis, warnings.length ? `提示：\n${warnings.join('\n')}` : ''].filter(Boolean).join('\n\n');
             window.PaperStore.meta.ai_model_used = data.fallback ? '本地规则选题' : (data.model_used || 'AI');
             window.PaperStore.meta.ai_selection_summary = data.selection_summary || null;
+            if (Array.isArray(data.selection_summary?.groups)) {
+                data.selection_summary.groups = data.selection_summary.groups.map(group => {
+                    const row = window.PaperStore.aiBlueprint?.[group.index] || group.constraints || {};
+                    const ids = (group.ids || []).map(id => Number(data.adoptions ? data.adoptions[id] : id))
+                        .filter(id => addedIds.has(id));
+                    return {...group, label:describeBlueprintGroup(row), added:ids.length, added_ids:ids};
+                });
+            }
             window.PaperStore.meta.ai_reference_profile = data.reference_profile || null;
             saveMetaToStorage();
             saveCartToStorage();
+            renderBlueprintResult();
             renderPart3QuestionStream();
             window.renderPaperCanvas();
             if (window.showToast) {
-                const hasShortfall = addedCount < effectiveLimit || Number(data.selection_summary && data.selection_summary.shortfall) > 0;
+                const hasShortfall = Number(data.selection_summary?.shortfall) > 0 || (!data.adoptions && addedCount < effectiveLimit);
                 const limited = Boolean(data.fallback) || warnings.length > 0 || hasShortfall;
                 const suffix = data.fallback ? '，本次使用本地规则，请核对选题依据。'
                     : hasShortfall ? '，未达到目标题量，请查看选题说明。'
@@ -1471,11 +1729,60 @@
         }
     };
 
+    window.findPaperVariants = async function (qid) {
+        if (!beginPaperAction('variants', '查找变式')) return;
+        try {
+            const store = window.PaperStore;
+            const {cart, meta} = store;
+            const signature = () => JSON.stringify([getPaperCartSignature(), paperSelectionFilters(),
+                window.activeCurriculumVersion, store.filters.tab, meta]);
+            const expected = signature();
+            const current = () => store.activeWorkspace === 'paper' && store.cart === cart
+                && store.meta === meta && signature() === expected;
+            const filters = paperSelectionFilters();
+            // A #number locates the example. Applying it to the alternatives
+            // would leave exactly the one record we must exclude.
+            const byNumber = /^#\d+$/.test((filters.keyword || '').trim());
+            if (byNumber) filters.keyword = '';
+            const chosen = await window.reviewPaperVariants({
+                request: {question_id: qid, exclude_ids: cart.map(item => Number(item.id)),
+                    expected_version_code: window.activeCurriculumVersion || null},
+                filters, byNumber, current,
+                edited: cart.some(item => item.id === qid && item.content_override != null),
+                describe: q => [getQuestionTypeCn(q.question_type),
+                    paperDifficultyOptions().find(row => row.value === q.difficulty)?.label].filter(Boolean).join(' · ')
+            });
+            if (!chosen?.length) return;
+            if (!current()) {
+                window.showToast?.('卷面或筛选已变化，请重新查找变式。', 'warning');
+                return;
+            }
+            let added = 0;
+            for (const {variant_match, selection_revision, selection_image_hashes, ...q} of chosen) {
+                if (q.id === qid || window.isInCart(q.id)) continue;
+                store.questionsMap[q.id] = q;
+                seedPaperAnswerCache(q);
+                cart.push({id: q.id, score: q.question_type === 'detailed_answer' ? 12 : 5});
+                added++;
+            }
+            if (!added) return;
+            saveCartToStorage();
+            renderPart3QuestionStream();
+            window.renderPaperCanvas();
+            window.showToast?.('已加入 ' + added + ' 道变式题。', 'success');
+        } catch (error) {
+            window.showToast?.(error.message || '暂时无法查找变式。', 'error');
+        } finally {
+            finishPaperAction('variants');
+        }
+    };
+
     window.clearAiAnalysis = function () {
         delete window.PaperStore.meta.ai_analysis;
         delete window.PaperStore.meta.ai_model_used;
         delete window.PaperStore.meta.ai_selection_summary;
         delete window.PaperStore.meta.ai_reference_profile;
+        renderBlueprintResult();
         saveMetaToStorage();
         window.renderPaperCanvas();
     };
@@ -1908,7 +2215,7 @@
         let html = `
             <!-- Part 3 Stream Header Bar -->
             <div id="paperQuestionStreamTop" class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-slate-200/60 dark:border-slate-700/60">
-                <div class="flex items-center space-x-1.5 bg-slate-200/60 p-1 rounded-xl dark:bg-slate-800">
+                <div class="paper-stream-tabs flex items-center space-x-1.5 bg-slate-200/60 p-1 rounded-xl dark:bg-slate-800">
                     <button type="button" onclick="switchPaperStreamTab('all')" aria-pressed="${currentTab === 'all'}"
                         class="px-3 py-1 rounded-lg text-xs font-bold transition-all ${currentTab === 'all' ? 'bg-white text-brand-600 shadow-sm dark:bg-slate-700 dark:text-brand-200' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'}">
                         ${candidateLabel} (${Number.isInteger(pagination.all.total) ? pagination.all.total : '—'})
@@ -2018,7 +2325,7 @@
                 : 'border-slate-200/80 hover:border-brand-200/80 bg-white/80 dark:bg-slate-800/80 dark:border-slate-700/70';
 
             html += `
-                <div data-paper-question-id="${q.id}" class="paper-resource-card p-5 rounded-2xl border ${cardBorderClass} shadow-sm hover:shadow-md transition-all">
+                <div data-paper-question-id="${q.id}" data-in-cart="${inCart}" class="paper-resource-card p-5 rounded-2xl border ${cardBorderClass} shadow-sm hover:shadow-md transition-all">
                     <!-- Card Top Controls Bar -->
                     <div class="paper-resource-header">
                         <div class="paper-resource-heading">
@@ -2038,6 +2345,10 @@
                         </div>
 
                         <div class="paper-resource-actions">
+                            <button type="button" class="paper-find-variants" aria-haspopup="dialog"
+                                onclick="window.findPaperVariants(${q.id})" title="在题库里找同解法、同易错点或题干相近的题">
+                                <i class="fa-solid fa-code-branch" aria-hidden="true"></i><span>找变式</span>
+                            </button>
                             <button type="button" id="paper-answer-toggle-${q.id}"
                                 onclick="window.togglePaperQuestionAnswer(${q.id})"
                                 aria-expanded="${answerExpanded ? 'true' : 'false'}"
@@ -2052,7 +2363,7 @@
                             ${inCart ? `
                                 <!-- Score Selector -->
                                 <label class="paper-score-pill">
-                                    <input type="number" min="1" max="100" value="${currentScore}" 
+                                    <input type="number" min="0" max="100" value="${currentScore}"
                                         onchange="window.updatePaperQuestionScore(${q.id}, this.value)"
                                         aria-label="题目 #${escapeHtml(q.seq_num !== undefined ? q.seq_num : q.id)} 的分值"
                                         class="text-center text-xs font-semibold rounded-md">
@@ -2175,6 +2486,8 @@
     window.renderPaperCanvas = function () {
         const container = document.getElementById('paperCanvasSection');
         if (!container) return;
+        const showingPdf = paperViewMode === 'pdf';
+        container.classList.toggle('paper-showing-pdf', showingPdf);
 
         if (window.activeA4PaginationResizeObserver) {
             window.activeA4PaginationResizeObserver.disconnect();
@@ -2208,8 +2521,9 @@
             return q && q.content && q.content.trim().length > 0;
         });
 
-        const totalScore = validCartStats.reduce((sum, item) => sum + (parseInt(item.score, 10) || 5), 0);
+        const totalScore = validCartStats.reduce((sum, item) => sum + normalizePaperScore(item.score), 0);
         const totalCount = validCartStats.length;
+        const exportDisabled = totalCount > 0 && !cartIncomplete ? '' : 'disabled';
 
         // Calculate difficulty ratio
         let easyCount = 0, medCount = 0, hardCount = 0;
@@ -2258,17 +2572,17 @@
             <div class="paper-preview-actions w-full shrink-0 mb-3">
                 ${aiAnalysisBanner}
                 ${cartLoadBanner}
-                <div class="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3 rounded-2xl flex flex-col space-y-2.5 shadow-sm">
+                <div class="paper-preview-controls bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-2 rounded-xl flex flex-col gap-1.5">
                     <!-- Row 1: Header Stats & Solution Space Config -->
                     <div class="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-slate-100 dark:border-slate-800/60">
-                        <div class="flex items-center space-x-3">
+                        <div class="paper-setup-line flex items-center w-full">
                             <div class="flex items-center space-x-1.5 px-3 py-1 rounded-xl bg-brand-50 text-brand-700 font-bold text-xs border border-brand-200/60 dark:bg-brand-900/40 dark:text-brand-200 dark:border-brand-900">
                                 <span>${cartIncomplete ? '已加载总分' : '总分'}: ${totalScore} 分</span>
                                 <span class="text-slate-400 font-normal">|</span>
                                 <span>${cartIncomplete ? `已加载 ${totalCount} / 已选 ${cart.length} 题` : `${totalCount} 题`}</span>
                             </div>
                             <!-- Difficulty ratio bar -->
-                            <div class="hidden xl:flex items-center space-x-1.5 text-xs">
+                            <div class="paper-difficulty-bar hidden xl:flex items-center space-x-1.5 text-xs">
                                 <span class="text-slate-400 font-medium">难度比:</span>
                                 <div class="w-20 h-2 rounded-full bg-slate-200 overflow-hidden flex dark:bg-slate-700" title="普通题: ${easyPct}% | 挑战题: ${medPct}% | 强基题: ${hardPct}%">
                                     <div class="bg-emerald-500 h-full" style="width: ${easyPct}%"></div>
@@ -2277,7 +2591,7 @@
                                 </div>
                             </div>
                             <!-- Solution Space Selector -->
-                            <div class="flex items-center space-x-1 text-xs">
+                            <div class="paper-spacing-controls flex items-center space-x-1 text-xs">
                                 <span class="text-slate-500 font-semibold dark:text-slate-300 flex items-center space-x-1">
                                     <i class="fa-solid fa-arrows-up-down text-brand-500"></i>
                                     <span>留白:</span>
@@ -2295,30 +2609,27 @@
                                 </select>
                                 <input type="number" min="0" max="30" step="0.5" aria-label="全卷解答题留白厘米，0到30" title="可手动输入0到30厘米" value="${normalizePaperSolutionSpace(meta.solution_space_default, meta.paper_type === 'exam_19' ? 0 : 7).toFixed(1)}" onchange="window.updateGlobalSolutionSpace(this.value)" class="paper-global-solution-input w-16 px-1 py-1 rounded border border-brand-200 text-center"><span>cm</span>
                             </div>
+                            <button type="button" onclick="window.clearCart()" ${cart.length ? '' : 'disabled'} class="paper-clear-action" title="清空当前已选题目"><i class="fa-solid fa-trash-can" aria-hidden="true"></i><span>清空卷面</span></button>
                         </div>
                     </div>
 
-                    <div class="paper-primary-actions">
-                        <button type="button" onclick="window.clearCart()" ${cart.length ? '' : 'disabled'} class="glass-btn paper-clear-action" title="清空当前已选题目"><i class="fa-solid fa-trash-can" aria-hidden="true"></i><span>清空卷面</span></button>
+                    <div class="paper-document-actions paper-main-actions${meta.paper_type === 'exam_19' ? ' has-answer-sheet' : ''}">
                         <button type="button" onclick="savePaperToDb()" ${cart.length ? '' : 'disabled'} class="glass-btn-primary" title="保存当前试卷至本地数据库"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i><span>保存试卷</span></button>
+                        <button type="button" onclick="printPaperLayout()" ${exportDisabled} class="glass-btn paper-edit-print" title="打印当前 A4 排版，也可在打印对话框中另存为 PDF"><i class="fa-solid fa-print" aria-hidden="true"></i><span>按卷面打印</span></button>
+                        <button type="button" onclick="printPaperLayout('answers')" ${exportDisabled} class="glass-btn paper-edit-print" title="打印答案与解析，可在「试卷信息」中设置答案导出方式"><i class="fa-solid fa-print" aria-hidden="true"></i><span>打印答案</span></button>
+                        <button type="button" onclick="exportPaperPdf('paper')" ${exportDisabled} class="glass-btn paper-edit-print" title="预览并下载 XeLaTeX 编译的学生卷"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i><span>LaTeX PDF</span></button>
+                        <button type="button" onclick="exportPaperPdf('answers')" ${exportDisabled} class="glass-btn" title="预览并下载 XeLaTeX 编译的答案与解析"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i><span>答案 PDF</span></button>
+                        ${meta.paper_type === 'exam_19' ? `
+                        <button type="button" onclick="exportPaperPdf('sheet')" ${exportDisabled} class="glass-btn" title="编译并打开 A3 双面答题卡 PDF 预览"><i class="fa-solid fa-file-lines" aria-hidden="true"></i><span>答题卡 PDF</span></button>
+                        ` : ''}
+                        <button type="button" onclick="exportPaperWord()" ${exportDisabled} class="glass-btn" title="导出学生卷和教师卷，可在「试卷信息」中设置答案导出方式"><i class="fa-solid fa-file-word" aria-hidden="true"></i><span>Word 导出</span></button>
+                        <button type="button" onclick="exportPaperBundle()" ${exportDisabled} class="glass-btn" title="打包试卷和所选样式的答案，含 LaTeX 源码、插图与 PDF"><i class="fa-solid fa-box-archive" aria-hidden="true"></i><span>LaTeX 打包</span></button>
                     </div>
-                    <div class="paper-export-actions">
-                        <button type="button" onclick="printPaperLayout()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn paper-edit-print" title="打印当前 A4 排版，也可在打印对话框中另存为 PDF"><i class="fa-solid fa-print" aria-hidden="true"></i><span>按卷面打印</span></button>
-                        <button type="button" onclick="printPaperLayout('answers')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn paper-edit-print" title="按卷面题号打印答案与解析，也可在打印对话框中另存为 PDF"><i class="fa-solid fa-file-lines" aria-hidden="true"></i><span>打印答案</span></button>
-                        <button type="button" onclick="exportPaperPdf('paper')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="编译并打开试卷 PDF 预览"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i><span>PDF 预览</span></button>
-                        <button type="button" onclick="exportPaperWord()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="导出可编辑 Word 试卷正文"><i class="fa-solid fa-file-word" aria-hidden="true"></i><span>Word 导出</span></button>
-                        <button type="button" onclick="exportPaperBundle()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="打包导出 LaTeX 源码、插图及编译好的 PDF"><i class="fa-solid fa-box-archive" aria-hidden="true"></i><span>LaTeX 打包</span></button>
-                    </div>
-                    ${meta.paper_type === 'exam_19' ? `
-                        <button type="button" onclick="exportPaperPdf('sheet')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn paper-answer-sheet-action" title="编译并打开 A3 双面答题卡 PDF 预览"><i class="fa-solid fa-file-lines" aria-hidden="true"></i><span>答题卡 PDF 预览</span></button>
-                    ` : ''}
-                    ${cart.length ? '' : '<p class="paper-empty-hint">从左侧加入题目后，即可保存和导出。</p>'}
-
                 </div>
             </div>
 
-            <!-- A4 pages remain direct children for measured pagination. -->
-                ${cartIncomplete ? `
+            <!-- Page frames size the scroll area without scaling the layout. -->
+                ${showingPdf ? '' : cartIncomplete ? `
                     <div class="m-auto max-w-sm rounded-2xl border border-dashed border-amber-300 bg-white/80 px-6 py-8 text-center text-amber-800 shadow-sm dark:border-amber-800 dark:bg-slate-900/70 dark:text-amber-200">
                         <i class="fa-solid fa-file-circle-exclamation mb-3 text-2xl"></i>
                         <p class="text-sm font-semibold">卷面题目尚未完整加载</p>
@@ -2328,9 +2639,11 @@
             </div>
         `;
 
+        syncPaperLivePreview();
+        if (showingPdf) return;
+
         // Render math in the editable A4 sheet.
         const sheet = document.getElementById('a4PaperPreviewSheet');
-        renderPaperExportPreflightHistory();
         renderPaperSubquestionNumbers(sheet);
         applyPaperPreviewZoom(sheet);
         if (sheet && typeof renderMathInElement === 'function') {
@@ -3057,6 +3370,53 @@
         });
     }
 
+    function presentPaper(cart, meta, getQuestion, origin, opener) {
+        const entries = getNumberedPaperSections(cart, meta, getQuestion).flatMap(({type, items}) =>
+            items.map(item => ({
+                id: item.id, number: item.questionNumber, type: getQuestionTypeCn(type),
+                contentOverride: item.content_override,
+            }))
+        );
+        if (entries.length) window.openPaperLesson(entries, origin, meta.title?.trim() || '试卷', opener);
+        else window.showToast?.('这份试卷没有可讲解的题目。', 'info');
+    }
+
+    document.getElementById('assistantShareCart')?.addEventListener('click', () => {
+        const store = window.PaperStore;
+        const signature = () => JSON.stringify([getPaperCartSignature(), store.meta.title, store.meta.subtitle]);
+        const initial = signature();
+        const current = () => store.activeWorkspace === 'paper' && signature() === initial;
+        window.MathBankTeacherReview.openCart(store.cart.length, current, async () => {
+            if (!current() || !await ensurePaperCartReady('分享选题篮', getPaperCartSignature()) || !current()) {
+                throw new Error('选题或题目已变化，请核对卷面后重新打开。');
+            }
+            const ordered = getNumberedPaperSections(store.cart, store.meta, item => store.questionsMap[item.id])
+                .flatMap(section => section.items);
+            if (ordered.length !== store.cart.length) throw new Error('有题目没有进入卷面，请先检查题型和题干。');
+            const items = await Promise.all(ordered.map(async item => {
+                const q = store.questionsMap[item.id];
+                const bytes = new TextEncoder().encode(q.content);
+                const hash = await crypto.subtle.digest('SHA-256', bytes);
+                return {id: Number(item.id), score: normalizePaperScore(item.score), question_type: q.question_type,
+                    content_sha256: Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join(''),
+                    content_override: item.content_override, solution_space_lines: item.solution_space_lines};
+            }));
+            if (!current()) throw new Error('当前选题已变化，请重新生成复核任务。');
+            return {title: store.meta.title?.trim() || '未命名练习', subtitle: store.meta.subtitle || '',
+                paper_type: store.meta.paper_type, items};
+        });
+    });
+
+    document.getElementById('studioFromPaper').addEventListener('click', async event => {
+        const button = event.currentTarget;
+        const store = window.PaperStore;
+        if (getMissingCartQuestionIds().length) {
+            const signature = getPaperCartSignature();
+            if (!await ensurePaperCartReady('整卷讲题', signature) || store.activeWorkspace !== 'paper') return;
+        }
+        presentPaper(store.cart, store.meta, item => store.questionsMap[item.id], 'paper', button);
+    });
+
     function generateA4PaperPagesHtml(cart, meta, totalCount, totalScore) {
         if (cart.length === 0) {
             return `
@@ -3128,7 +3488,7 @@
             items.forEach((item, subIdx) => {
                 const globalQIndex = item.questionNumber;
                 const q = window.PaperStore.questionsMap[item.id];
-                const rawContent = q?.content ?? '';
+                const rawContent = item.content_override ?? q?.content ?? '';
                 const figAlign = getQuestionFigAlign(q);
                 const figSize = getQuestionFigSize(q);
                 const figureMetrics = getDetachedFigureMetrics(rawContent, figAlign, figSize);
@@ -3277,6 +3637,9 @@
                                 class="toolbar-btn px-1 py-0.5" title="回车增加一行，退格减少一行"
                                 aria-keyshortcuts="Enter Backspace" onkeydown="window.editPaperSolutionLines(event, ${q.id})"
                                 onclick="this.focus({preventScroll: true})">${solutionLines === null ? '留白行数' : `留白 ${solutionLines} 行`}</button>` : ''}
+                            <button type="button" data-paper-question-edit onclick="window.editPaperQuestion(${q ? q.id : 0}, ${globalQIndex})" class="toolbar-btn px-1 py-0.5" title="编辑第 ${globalQIndex} 题的本卷题文">
+                                <i class="fa-solid fa-pen" aria-hidden="true"></i> ${item.content_override === undefined ? '改题文' : '改题文 · 已修改'}
+                            </button>
                             <span class="toolbar-label font-medium mr-0.5"><i class="fa-solid fa-grip-vertical"></i> 按住拖拽排序</span>
                             <button type="button" data-paper-move="up" onclick="event.stopPropagation(); window.movePaperQuestionWithinType(this.closest('[data-qtype]').dataset.qtype, ${subIdx}, 'up', this)" ${subIdx === 0 ? 'disabled' : ''} class="toolbar-btn p-0.5 disabled:opacity-30" aria-label="上移第 ${globalQIndex} 题" title="上移">
                                 <i class="fa-solid fa-chevron-up"></i>
@@ -3581,6 +3944,46 @@
         window.onPaperCanvasDragEnd(e, validDrop);
     };
 
+    window.editPaperQuestion = function (qid, number) {
+        const item = window.PaperStore.cart.find(entry => entry.id === qid);
+        const original = window.PaperStore.questionsMap[qid]?.content;
+        if (!item || typeof original !== 'string') return;
+        const dialog = document.getElementById('paperQuestionDialog');
+        const textarea = document.getElementById('paperQuestionContent');
+        const form = document.getElementById('paperQuestionForm');
+        dialog.querySelector('h2').textContent = `编辑本卷第 ${number} 题`;
+        textarea.value = item.content_override ?? original;
+        textarea.setCustomValidity('');
+        textarea.oninput = () => textarea.setCustomValidity('');
+        dialog.querySelector('[data-paper-dialog-close]').onclick = () => dialog.close();
+        document.getElementById('paperQuestionReset').onclick = () => {
+            textarea.value = original;
+            textarea.setCustomValidity('');
+            textarea.focus();
+        };
+        form.onsubmit = (event) => {
+            event.preventDefault();
+            const content = textarea.value;
+            if (!content.trim() || (content !== original && content.length > textarea.maxLength)) {
+                textarea.setCustomValidity('本卷题文须为非空文本，且不能超过 50 万字。');
+                textarea.reportValidity();
+                return;
+            }
+            if (window.PaperStore.cart.includes(item)) {
+                if (content === original.replace(/\r\n?/g, '\n')) delete item.content_override;
+                else item.content_override = content;
+                saveCartToStorage();
+                dialog.close();
+                window.renderPaperCanvas();
+                document.querySelector(`.paper-q-item[data-qid="${qid}"] [data-paper-question-edit]`)?.focus({preventScroll: true});
+            } else {
+                dialog.close();
+            }
+        };
+        dialog.showModal();
+        textarea.focus();
+    };
+
     // Solution Space Handlers
     const PAPER_SOLUTION_LINES = window.__paperSolutionLines || {px: 21.84, max: 51};
 
@@ -3745,84 +4148,190 @@
                 figure_align: getQuestionFigAlign(q),
                 figure_align_custom: Boolean(q.figure_align_custom || q.custom_figure_align),
                 figure_size: getQuestionFigSize(q),
+                content_override: item.content_override,
                 solution_space_lines: item.solution_space_lines,
                 solution_space: item.solution_space !== undefined ? item.solution_space.toString() : defaultSpace
             };
         });
     }
 
-    const PAPER_PREFLIGHT_HISTORY_KEY = 'mathbank_paper_export_preflights';
-
-    function readPaperPreflightHistory() {
-        try {
-            const items = JSON.parse(localStorage.getItem(PAPER_PREFLIGHT_HISTORY_KEY) || '[]');
-            return Array.isArray(items) ? items.filter(item => item && /^[a-f0-9]{32}$/.test(item.id)).slice(0, 5) : [];
-        } catch (error) { return []; }
+    function buildPaperExportPayload(target) {
+        const meta = window.PaperStore.meta;
+        return {
+            title: meta.title, subtitle: meta.subtitle, paper_type: meta.paper_type,
+            section_order: normalizeSectionOrder(meta.section_order),
+            show_notice: meta.show_notice !== false, show_secret: meta.show_secret !== false,
+            ...(target ? {target} : {}),
+            ...(!target || target === 'answers' ? {answer_mode: normalizePaperAnswerMode(meta.answer_mode)} : {}),
+            questions: buildCartQuestionsPayload()
+        };
     }
 
-    function rememberPaperExportPreflight(response, payload = null) {
-        const report = payload && payload.preflight;
-        const headerId = response && response.headers && response.headers.get('X-Export-Preflight-ID');
-        const id = report && report.id || headerId;
-        if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) return '';
-        const record = { id, status: report && report.status || 'passed', recorded_at: new Date().toISOString() };
-        const history = [record, ...readPaperPreflightHistory().filter(item => item.id !== id)].slice(0, 5);
-        try { localStorage.setItem(PAPER_PREFLIGHT_HISTORY_KEY, JSON.stringify(history)); } catch (error) {}
-        renderPaperExportPreflightHistory();
-        return id;
-    }
-
-    function renderPaperExportPreflightHistory() {
-        const actions = document.querySelector('#a4PaperPreviewSheet .paper-preview-actions');
-        if (!actions) return;
-        const old = document.getElementById('paperExportPreflightStatus');
-        if (old) old.remove();
-        const history = readPaperPreflightHistory();
-        if (!history.length) return;
-        const panel = document.createElement('div');
-        panel.id = 'paperExportPreflightStatus';
-        panel.className = 'mt-2 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300';
-        const title = document.createElement('div');
-        title.textContent = '最近导出预检（保留最近 5 次）';
-        title.className = 'mb-1 font-semibold';
-        panel.appendChild(title);
-        history.forEach(item => {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'block py-1 text-left underline';
-            button.textContent = `查看预检 ${item.id} · ${item.status}`;
-            button.addEventListener('click', async () => {
-                button.disabled = true;
-                let detail = panel.querySelector('pre');
-                if (!detail) {
-                    detail = document.createElement('pre');
-                    detail.className = 'mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all';
-                    detail.setAttribute('aria-live', 'polite');
-                    panel.appendChild(detail);
-                }
-                detail.textContent = '正在读取预检报告…';
-                try {
-                    const response = await fetch(`/api/paper/export/preflight/${item.id}`);
-                    const data = await response.json();
-                    if (!response.ok) throw new Error(data.message || '预检报告读取失败');
-                    detail.textContent = JSON.stringify(data.preflight, null, 2);
-                } catch (error) {
-                    detail.textContent = error.message || '预检报告读取失败';
-                } finally { button.disabled = false; }
-            });
-            panel.appendChild(button);
+    function currentPaperPreviewDraft() {
+        const store = window.PaperStore;
+        const load = store.cartQuestionLoad;
+        if (!store.cart.length || load.loading || load.confirmedMissingIds?.length
+                || load.failedIds?.length || getMissingCartQuestionIds().length) return null;
+        const payload = buildPaperExportPayload('paper');
+        const source = store.cart.map(item => {
+            const question = store.questionsMap[item.id];
+            return [question.content, question.question_type, question.image_layouts,
+                question.image_paths, question.tikz_code, question.content_tikz_assets, question.question_references];
         });
-        actions.appendChild(panel);
+        return { payload, key: JSON.stringify([payload, source]) };
     }
 
-    function paperExportErrorMessage(response, payload, fallback) {
-        const id = rememberPaperExportPreflight(response, payload);
-        const message = payload && payload.message || fallback;
-        return id ? `${message}（预检：${id}，可在卷面上方回读）` : message;
+    function renderPaperLivePreview() {
+        const root = document.getElementById('paperLivePreview');
+        if (!root || paperViewMode !== 'pdf') return;
+        const state = paperLivePreview;
+        const status = document.getElementById('paperLivePreviewStatus');
+        const error = document.getElementById('paperLivePreviewError');
+        const pages = document.getElementById('paperLivePreviewPages');
+        const download = document.getElementById('paperLivePreviewDownload');
+        const refresh = document.getElementById('paperLivePreviewRefresh');
+        const result = state.result;
+        const current = state.draft && result?.key === state.draft.key;
+        const previous = state.draft && result && !state.failure;
+        const base = result ? `/api/paper/preview/${result.id}` : '';
+
+        download.hidden = !current;
+        if (!current) download.removeAttribute('href');
+        refresh.hidden = !state.draft;
+        refresh.disabled = state.compiling || state.timer !== null;
+        root.setAttribute('aria-busy', String(Boolean(state.draft && !current && !state.failure)));
+        error.hidden = !state.failure;
+        pages.hidden = !(current || previous);
+        pages.classList.toggle('is-updating', !current);
+        if (state.failure) {
+            error.innerHTML = state.failure.diagnostic ? paperDiagnosticBody(state.failure.diagnostic) : '';
+            error.hidden = !state.failure.diagnostic;
+        }
+        if (!state.draft) {
+            const store = window.PaperStore;
+            status.textContent = !store.cart.length ? '加入题目后即可预览。'
+                : (store.cartQuestionLoad.loading ? '正在读取卷面题目…' : '卷面题目尚未完整加载。');
+            return;
+        }
+        if (!current) {
+            status.textContent = state.failure?.message || (previous ? '正在更新 · 下方为上一版' : '正在编译 LaTeX 预览…');
+            return;
+        }
+
+        download.href = base + '/pdf';
+        download.download = (result.payload.title || '试卷').replace(/[\\/:*?"<>|]/g, '_') + '.pdf';
+        status.textContent = `共 ${result.pages.length} 页`;
+        if (pages.dataset.previewId === result.id) return;
+        const scrollTop = root.scrollTop;
+        pages.dataset.previewId = result.id;
+        pages.replaceChildren(...result.pages.map(([width, height], index) => {
+            const image = document.createElement('img');
+            image.alt = `第 ${index + 1} 页，共 ${result.pages.length} 页`;
+            image.loading = index === 0 ? 'eager' : 'lazy';
+            image.decoding = 'async';
+            image.style.aspectRatio = `${width} / ${height}`;
+            image.src = base + '/pages/' + (index + 1);
+            image.onerror = () => {
+                if (paperLivePreview.result === result && paperLivePreview.draft?.key === result.key) {
+                    paperLivePreview.result = null;
+                    paperLivePreview.failure = {message: '预览页面暂不可用，请刷新。'};
+                    renderPaperLivePreview();
+                }
+            };
+            return image;
+        }));
+        root.scrollTop = scrollTop;
     }
+
+    function queuePaperLivePreview(delay = 500) {
+        const state = paperLivePreview;
+        if (!state.draft || state.result?.key === state.draft.key || state.failure
+                || state.compiling || state.timer !== null || window.PaperStore.activeWorkspace !== 'paper') return;
+        state.timer = setTimeout(compilePaperLivePreview, delay);
+    }
+
+    function syncPaperLivePreview() {
+        const state = paperLivePreview;
+        if (!state.enabled || window.PaperStore.activeWorkspace !== 'paper') return;
+        const draft = currentPaperPreviewDraft();
+        if (draft?.key !== state.draft?.key) {
+            clearTimeout(state.timer);
+            state.timer = null;
+            state.draft = draft;
+            state.failure = null;
+            state.retries = 0;
+            if (!draft) state.result = null;
+        }
+        queuePaperLivePreview();
+        renderPaperLivePreview();
+    }
+
+    async function compilePaperLivePreview() {
+        const state = paperLivePreview;
+        const draft = state.draft;
+        state.timer = null;
+        if (!draft || window.PaperStore.activeWorkspace !== 'paper') return;
+        state.compiling = true;
+        renderPaperLivePreview();
+        try {
+            const response = await fetch('/api/paper/preview', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(draft.payload)
+            });
+            const data = await response.json();
+            if (draft !== state.draft) return;
+            if (response.status === 429 && state.retries < 4) {
+                state.retries++;
+                return;
+            }
+            if (!response.ok) {
+                state.failure = {message: data.message || 'PDF 编译失败。', diagnostic: data.diagnostic};
+                return;
+            }
+            if (!/^[a-f0-9]{32}$/.test(data.id) || !Array.isArray(data.pages) || !data.pages.length
+                    || !data.pages.every(page => Array.isArray(page) && page.length === 2
+                        && page.every(value => Number.isFinite(value) && value > 0))) {
+                throw new Error('Invalid PDF preview');
+            }
+            state.result = {...draft, id: data.id, pages: data.pages};
+            state.retries = 0;
+        } catch (error) {
+            if (draft === state.draft) state.failure = {message: '成品预览暂不可用，请刷新。'};
+        } finally {
+            state.compiling = false;
+            queuePaperLivePreview(state.retries ? 1000 : 500);
+            renderPaperLivePreview();
+        }
+    }
+
+    window.setPaperViewMode = function (mode) {
+        if (!['edit', 'pdf'].includes(mode) || mode === paperViewMode) return;
+        paperViewMode = mode;
+        if (mode === 'pdf') paperLivePreview.enabled = true;
+        document.getElementById('paperLivePreview').hidden = mode !== 'pdf';
+        document.getElementById('paperEditMode').setAttribute('aria-pressed', String(mode === 'edit'));
+        document.getElementById('paperPreviewMode').setAttribute('aria-pressed', String(mode === 'pdf'));
+        window.renderPaperCanvas();
+    };
+
+    window.refreshPaperLivePreview = function () {
+        paperLivePreview.failure = null;
+        paperLivePreview.result = null;
+        paperLivePreview.retries = 0;
+        syncPaperLivePreview();
+    };
+
+    window.suspendPaperLivePreview = function () {
+        clearTimeout(paperLivePreview.timer);
+        paperLivePreview.timer = null;
+        paperLivePreview.draft = null;
+        paperLivePreview.result = null;
+        paperLivePreview.failure = null;
+    };
 
     function renderPaperAnswerPrint(output, title) {
         const { cart, meta, questionsMap } = window.PaperStore;
+        const withQuestions = normalizePaperAnswerMode(meta.answer_mode) === 'with_questions';
         const sections = getNumberedPaperSections(cart, meta, item => questionsMap[item.id]);
         if (!sections.length) return false;
         output.innerHTML = `<header><h1>${escapeHtml(title)}</h1><p>答案与解析</p></header>`;
@@ -3830,13 +4339,25 @@
             const section = document.createElement('section');
             section.innerHTML = `<h2>${escapeHtml(getQuestionTypeCn(type))}</h2>`;
             output.append(section);
-            for (const { id, questionNumber } of items) {
+            for (const { id, questionNumber, content_override } of items) {
                 const entry = document.createElement('div');
                 entry.dataset.paperAnswerNumber = String(questionNumber);
                 entry.innerHTML = `<h3>第 ${questionNumber} 题</h3><div class="paper-print-answer-content"></div>`;
                 section.append(entry);
                 const content = entry.lastElementChild;
-                window.renderReadOnlyQuestionAnswer(content, questionsMap[id]);
+                const question = questionsMap[id];
+                if (withQuestions) {
+                    const stem = document.createElement('div');
+                    stem.className = 'paper-print-answer-content paper-print-stem';
+                    const label = document.createElement('h3');
+                    label.textContent = '答案与解析';
+                    entry.insertBefore(stem, content);
+                    entry.insertBefore(label, content);
+                    window.renderReadOnlyQuestionStem(stem, content_override == null ? question
+                        : {...question, content: content_override, image_paths: []});
+                    renderPaperSubquestionNumbers(stem);
+                }
+                window.renderReadOnlyQuestionAnswer(content, question);
                 renderPaperSubquestionNumbers(content);
                 if (!content.textContent.trim() && !content.querySelector('img')) {
                     content.textContent = '暂无答案与解析。';
@@ -3851,7 +4372,7 @@
         if (!pages.length) return false;
         const expanded = pages.findIndex(page => page.dataset.paperPageExpanded === 'true');
         if (expanded !== -1) {
-            notify(`第 ${expanded + 1} 页有超出 A4 高度的题目。可用「PDF 预览」重新分页。`);
+            notify(`第 ${expanded + 1} 页有超出 A4 高度的题目。可用「LaTeX PDF」重新分页。`);
             return false;
         }
         const widePage = pages.findIndex(page => Array.from(
@@ -3872,7 +4393,7 @@
 
     window.printPaperLayout = async function (mode = 'paper') {
         const store = window.PaperStore;
-        if (!store.cart.length || store.activeWorkspace !== 'paper') return;
+        if (!store.cart.length || store.activeWorkspace !== 'paper' || paperViewMode !== 'edit') return;
         const printingAnswers = mode === 'answers';
         const action = 'print';
         const label = printingAnswers ? '打印答案' : '准备卷面 PDF';
@@ -3919,7 +4440,8 @@
             const brokenImage = images.find(image => !image.naturalWidth);
             if (brokenImage) {
                 const number = brokenImage.closest('[data-paper-answer-number]')?.dataset.paperAnswerNumber;
-                notify(number ? `第 ${number} 题的解析配图无法加载，请核对后再打印。`
+                const part = brokenImage.closest('.paper-print-stem') ? '题干' : '解析';
+                notify(number ? `第 ${number} 题的${part}配图无法加载，请核对后再打印。`
                     : '卷面有配图无法加载，请核对配图后再打印。', 'error');
                 return;
             }
@@ -3935,7 +4457,8 @@
                     || Array.from(content.querySelectorAll('.katex-display, tr')).some(block => block.offsetHeight > pageHeight));
                 if (oversized) {
                     const number = oversized.parentElement.dataset.paperAnswerNumber;
-                    notify(`第 ${number} 题的解析有公式或表格超出 A4 正文范围，请调整后再打印。`);
+                    const part = oversized.classList.contains('paper-print-stem') ? '题干' : '解析';
+                    notify(`第 ${number} 题的${part}有公式或表格超出 A4 正文范围，请调整后再打印。`);
                     return;
                 }
             } else if (!collectPaperPrintPages(sheet, output, notify)) return;
@@ -3958,6 +4481,59 @@
         }
     };
 
+    // The separate XeLaTeX mode compiles its own layout.
+
+    function openPaperPdfPreview(target) {
+        const dialog = document.getElementById('paperPdfDialog');
+        if (!dialog) return null;
+        const status = document.getElementById('paperPdfStatus');
+        const diagnostic = document.getElementById('paperPdfDiagnostic');
+        const frame = document.getElementById('paperPdfFrame');
+        const openLink = document.getElementById('paperPdfOpen');
+        const download = document.getElementById('paperPdfDownload');
+        let url;
+        const reset = () => {
+            frame.hidden = openLink.hidden = download.hidden = diagnostic.hidden = true;
+            frame.removeAttribute('src');
+            openLink.removeAttribute('href');
+            download.removeAttribute('href');
+            diagnostic.replaceChildren();
+            if (url) URL.revokeObjectURL(url);
+        };
+        if (dialog.onclose) dialog.onclose();
+        const onClose = () => {
+            if (!dialog.open) reset();
+        };
+        dialog.onclose = onClose;
+        const showingAnswers = target === 'answers';
+        const heading = showingAnswers ? '答案与解析 PDF' : '成品 PDF';
+        document.getElementById('paperPdfDialogTitle').textContent = heading;
+        frame.title = showingAnswers ? heading : '成品试卷 PDF';
+        dialog.querySelector('[data-paper-dialog-close]').onclick = () => dialog.close();
+        status.textContent = `正在核验题目并编译${heading}…`;
+        dialog.showModal();
+        return {
+            dialog,
+            showPdf(blob, title) {
+                if (dialog.onclose !== onClose) return;
+                url = URL.createObjectURL(blob);
+                frame.src = openLink.href = download.href = url;
+                const suffix = showingAnswers ? '_参考答案与解析.pdf' : '.pdf';
+                download.download = (title || '试卷').replace(/[\\/:*?"<>|]/g, '_') + suffix;
+                frame.hidden = openLink.hidden = download.hidden = false;
+                status.textContent = '预览与下载使用同一份 PDF。';
+            },
+            showError(message, report) {
+                if (dialog.onclose !== onClose) return;
+                status.textContent = message;
+                if (report) {
+                    diagnostic.innerHTML = paperDiagnosticBody(report);
+                    diagnostic.hidden = false;
+                }
+            }
+        };
+    }
+
     // Export PDF, Word, TeX, and Save Handlers
     window.exportPaperPdf = async function (target = 'paper') {
         const cart = window.PaperStore.cart;
@@ -3966,50 +4542,53 @@
             return;
         }
 
-        const targetName = (target === 'sheet') ? '答题卡' : '试卷';
+        const targetName = target === 'sheet' ? '答题卡' : (target === 'answers' ? '答案与解析' : '试卷');
         const iconEmoji = (target === 'sheet') ? '📝' : '📄';
         const actionKey = `pdf:${target}`;
         if (!beginPaperAction(actionKey, `导出${targetName} PDF`)) return;
         const expectedCartSignature = getPaperCartSignature();
 
-        // Pre-open single tab synchronously during click event -> 100% bypasses popup blockers!
-        const tab = window.open('', '_blank');
-        setPdfTabLoadingState(tab, `${iconEmoji} ${targetName} PDF 编译中`, iconEmoji, `正在为您在线静默编译 ${targetName} 高清 PDF...`);
-
+        let preview;
+        let tab;
         try {
+            preview = target === 'sheet' ? null : openPaperPdfPreview(target);
+            if (!preview) {
+                tab = window.open('', '_blank');
+                setPdfTabLoadingState(tab, `${iconEmoji} ${targetName} PDF 编译中`, iconEmoji, `正在为您在线静默编译 ${targetName} 高清 PDF...`);
+            }
             if (!await ensurePaperCartReady(`导出${targetName} PDF`, expectedCartSignature)) {
+                if (preview?.dialog.open) preview.showError('卷面题目尚未完整加载，请返回编辑并重新加载。');
                 if (tab && !tab.closed) {
                     setPdfTabErrorState(tab, `${targetName} PDF 暂不可导出`, null, '已选题目尚未完整加载，请返回工作台重新加载。');
                 }
                 return;
             }
-            if (window.showToast) {
+            if (preview && !preview.dialog.open) return;
+            if (!preview && window.showToast) {
                 window.showToast(`正在静默编译 ${targetName} PDF...`, 'info');
             }
 
-            const cartQuestions = buildCartQuestionsPayload();
-
-            const payload = {
-                title: window.PaperStore.meta.title,
-                subtitle: window.PaperStore.meta.subtitle,
-                paper_type: window.PaperStore.meta.paper_type,
-                section_order: normalizeSectionOrder(window.PaperStore.meta.section_order),
-                show_notice: window.PaperStore.meta.show_notice !== false,
-                show_secret: window.PaperStore.meta.show_secret !== false,
-                target: target,
-                questions: cartQuestions
-            };
-
-            const res = await fetch('/api/paper/export/pdf', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
+            const payload = buildPaperExportPayload(target);
+            const result = target === 'paper' && paperLivePreview.result;
+            let res;
+            if (result && currentPaperPreviewDraft()?.key === result.key) {
+                res = await fetch(`/api/paper/preview/${result.id}/pdf`);
+            }
+            if (!res?.ok) {
+                res = await fetch('/api/paper/export/pdf', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+            }
 
             if (res.ok && res.headers.get('content-type')?.includes('application/pdf')) {
                 document.getElementById('paperCompileErrorPanel')?.remove();
-                rememberPaperExportPreflight(res);
                 const blob = await res.blob();
+                if (preview) {
+                    if (preview.dialog.open) preview.showPdf(blob, payload.title);
+                    return;
+                }
                 const url = URL.createObjectURL(blob);
                 if (tab && !tab.closed) {
                     tab.location.href = url;
@@ -4020,8 +4599,12 @@
                 let errData = {};
                 try {
                     errData = await res.json();
-                    errLog = paperExportErrorMessage(res, errData, errLog);
+                    errLog = errData.message || errLog;
                 } catch (e) {}
+                if (preview) {
+                    if (preview.dialog.open) preview.showError(errLog, errData.diagnostic);
+                    return;
+                }
                 if (tab && !tab.closed) {
                     setPdfTabErrorState(tab, `${targetName} PDF 编译失败`, errData.diagnostic, errLog);
                 } else {
@@ -4031,7 +4614,8 @@
             }
         } catch (e) {
             if (tab && !tab.closed) tab.close();
-            if (window.showToast) window.showToast('PDF 请求编译异常', 'error');
+            if (preview?.dialog.open) preview.showError('PDF 请求编译异常，请返回编辑后重试。');
+            if (!preview && window.showToast) window.showToast('PDF 请求编译异常', 'error');
         } finally {
             finishPaperAction(actionKey);
         }
@@ -4122,15 +4706,24 @@
 
     function paperDiagnosticEvidenceHtml(report) {
         const excerptLabel = report.excerpt_location_confidence === 'compiler_context'
-            ? '编译器读到的未闭合片段（题范围定位）'
-            : report.source_candidate_count > 1 ? '题内候选片段（请逐处核对）'
-            : report.source_match_line ? '题内候选片段' : '请核对这一处';
-        const excerpt = report.error_excerpt
-            ? `<section class="section"><h2>${excerptLabel}</h2><pre class="overflow-auto whitespace-pre-wrap break-all">${escapeHtml(report.error_excerpt)}</pre><p>请在对应题目的编辑框中核对；此片段来自导出副本，题库原文尚未修改。</p></section>` : '';
-        const local = report.ai_used && (report.local_summary || report.local_cause || report.local_fixes)
-            ? `<section class="section"><h2>编译日志确认的信息</h2><p>${escapeHtml(report.local_summary || '')}</p><p>${escapeHtml(report.local_cause || '')}</p><ol>${(report.local_fixes || []).map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ol></section>` : '';
-        const note = report.ai_note ? `<p>${escapeHtml(report.ai_note)}</p>` : '';
-        return excerpt + local + note;
+            ? '从这道题的公式开始检查'
+            : report.source_candidate_count > 1 ? '相关片段（还有其他相同字符或命令，请逐处核对）'
+            : '请核对这一处';
+        const example = report.repair_example;
+        const excerpt = example && example.before && example.after
+            ? `<section class="section mt-4"><h2>修改示例，请先核对原题</h2><p>找到这一段</p><pre class="overflow-auto whitespace-pre-wrap break-all">${escapeHtml(example.before)}</pre><p>核对后可改为</p><pre class="overflow-auto whitespace-pre-wrap break-all">${escapeHtml(example.after)}</pre><p>${escapeHtml(example.note || '')}</p></section>`
+            : report.error_excerpt
+                ? `<section class="section mt-4"><h2>${excerptLabel}</h2><pre class="overflow-auto whitespace-pre-wrap break-all">${escapeHtml(report.error_excerpt)}</pre><p>请在题目编辑框中核对；这是导出时的片段，原题尚未修改。</p></section>` : '';
+        const locationNote = report.location_note ? `<p>${escapeHtml(report.location_note)}</p>` : '';
+        const ai = report.ai_suggestion;
+        const suggestion = ai && report.ai_used
+            ? `<details class="mt-4"><summary>AI 补充建议（未验证）</summary><p>${escapeHtml(ai.explanation || '')}</p><ol>${(ai.checks || []).map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ol><p>建议依据的原文：</p>${(ai.evidence || []).map(item => `<pre class="overflow-auto whitespace-pre-wrap break-all">${escapeHtml(item.quote || '')}</pre>`).join('')}<p>${escapeHtml(report.ai_note || '')}</p></details>`
+            : report.ai_note ? `<p class="mt-3">${escapeHtml(report.ai_note)}</p>` : '';
+        return excerpt + locationNote + suggestion;
+    }
+
+    function paperDiagnosticBody(report) {
+        return `<p>${escapeHtml(report.location || '位置待核对')}</p><p>${escapeHtml(report.cause || '')}</p><h4 class="font-semibold mt-3">先这样检查</h4><ol class="list-decimal pl-5">${(report.fixes || []).map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ol>${paperDiagnosticEvidenceHtml(report)}<details><summary>查看局部源码和编译信息（反馈时可复制）</summary><pre class="overflow-auto whitespace-pre-wrap break-all">${escapeHtml(report.source_context || '')}\n${escapeHtml(report.technical_error || '')}</pre></details>`;
     }
 
     function showPaperExportDiagnostic(report, message) {
@@ -4146,7 +4739,7 @@
             panel.setAttribute('role', 'alert');
             actions.appendChild(panel);
         }
-        panel.innerHTML = `<h3 class="font-semibold">${escapeHtml(message || report.summary)}</h3><p>${escapeHtml(report.location || '位置待核对')}</p>${paperDiagnosticEvidenceHtml(report)}<ol>${(report.fixes || []).map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ol><details><summary>查看局部源码和编译信息</summary><pre class="overflow-auto whitespace-pre-wrap break-all">${escapeHtml(report.source_context || '')}\n${escapeHtml(report.technical_error || '')}</pre></details>`;
+        panel.innerHTML = `<h3 class="font-semibold">${escapeHtml(message || report.summary)}</h3>${paperDiagnosticBody(report)}`;
     }
 
     function setPdfTabErrorState(tab, title, diagnostic, fallbackMessage) {
@@ -4177,17 +4770,18 @@
                         .head { display: flex; gap: 14px; align-items: flex-start; }
                         .icon { width: 46px; height: 46px; flex: 0 0 46px; border-radius: 13px; background: #fff1f2; color: #e11d48; display: grid; place-items: center; font-size: 23px; }
                         h1 { margin: 0 0 6px; font-size: 20px; }
-                        .badge { display: inline-block; margin-top: 4px; padding: 3px 8px; border-radius: 999px; background: ${report.ai_used ? '#eef2ff' : '#f1f5f9'}; color: ${report.ai_used ? '#4f46e5' : '#64748b'}; font-size: 12px; }
+                        .badge { display: inline-block; margin-top: 4px; padding: 3px 8px; border-radius: 999px; background: #f1f5f9; color: #64748b; font-size: 12px; }
                         .section { margin-top: 22px; padding-top: 18px; border-top: 1px solid #e2e8f0; }
                         h2 { margin: 0 0 8px; font-size: 14px; color: #475569; }
-                        p, li { font-size: 14px; line-height: 1.75; }
+                        p, li { font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; }
                         p { margin: 0; }
                         ol { margin: 6px 0 0; padding-left: 22px; }
                         code { background: #f1f5f9; border-radius: 5px; padding: 2px 5px; }
                         details { margin-top: 14px; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; }
                         summary { cursor: pointer; color: #475569; font-size: 13px; font-weight: 600; }
-                        pre { margin: 10px 0 0; padding: 12px; border-radius: 8px; overflow: auto; background: #0f172a; color: #e2e8f0; font-size: 12px; line-height: 1.55; white-space: pre-wrap; }
-                        button { margin-top: 22px; border: 0; border-radius: 9px; padding: 10px 16px; background: #334155; color: white; cursor: pointer; }
+                        pre { margin: 10px 0; padding: 12px; border-radius: 8px; overflow: auto; background: #0f172a; color: #e2e8f0; font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+                        button { margin-top: 22px; min-height: 44px; border: 0; border-radius: 9px; padding: 10px 16px; background: #334155; color: white; cursor: pointer; }
+                        @media (max-width: 480px) { body { padding: 16px 10px; } .card { padding: 18px; } h1 { font-size: 18px; overflow-wrap: anywhere; } }
                     </style>
                 </head>
                 <body>
@@ -4197,11 +4791,11 @@
                             <div>
                                 <h1>${escapeHtml(report.summary || fallbackMessage || title)}</h1>
                                 <p>${escapeHtml(report.location || '试卷公式或模板附近')}</p>
-                                <span class="badge">${report.ai_used ? 'AI 补充建议，请核对' : '本地诊断结果'}</span>
+                                <span class="badge">本地诊断结果${report.ai_used ? ' · 附 AI 建议' : ''}</span>
                             </div>
                         </div>
                         <section class="section"><h2>为什么会这样</h2><p>${escapeHtml(report.cause || fallbackMessage || 'LaTeX 编译没有完成。')}</p></section>
-                        <section class="section"><h2>建议如何修复</h2><ol>${fixesHtml}</ol></section>
+                        <section class="section"><h2>先这样检查</h2><ol>${fixesHtml}</ol></section>
                         ${paperDiagnosticEvidenceHtml(report)}
                         ${sourceHtml}
                         ${technicalHtml}
@@ -4432,13 +5026,12 @@
                 let message = 'Word 导出失败';
                 try {
                     const data = await res.json();
-                    message = paperExportErrorMessage(res, data, message);
+                    message = data.message || message;
                 } catch (e) {}
                 if (window.showToast) window.showToast(message, 'error');
                 return;
             }
 
-            rememberPaperExportPreflight(res);
             const blob = await res.blob();
             const rawTitle = (payload.title || '试卷').trim();
             const safeTitle = rawTitle.replace(/[/\\?%*:|"<>]/g, '_') || '试卷';
@@ -4478,7 +5071,8 @@
             }
 
             if (window.showToast) {
-                const baseTip = `Word 打包《${filename}》导出成功（含试卷正文与含答案解析两份文档）！`;
+                const answerLabel = payload.answer_mode === 'answers_only' ? '单独答案' : '题目＋答案';
+                const baseTip = `Word 已导出学生卷和教师卷（${answerLabel}）`;
                 if (failedCount > 0) {
                     window.showToast(`Word 已导出。两份文档共 ${failedCount} 处公式未能转换，请查看红字「公式待核对」。`, 'warning');
                 } else if (fallbackCount > 0) {
@@ -4507,15 +5101,7 @@
             if (!await ensurePaperCartReady('导出 Word 试卷', expectedCartSignature)) return;
             if (!await ensurePandocForWordExport()) return;
             if (!isPaperCartSnapshotCurrent(expectedCartSignature, '导出 Word 试卷')) return;
-            const payload = {
-                title: window.PaperStore.meta.title,
-                subtitle: window.PaperStore.meta.subtitle,
-                paper_type: window.PaperStore.meta.paper_type,
-                section_order: normalizeSectionOrder(window.PaperStore.meta.section_order),
-                show_notice: window.PaperStore.meta.show_notice !== false,
-                show_secret: window.PaperStore.meta.show_secret !== false,
-                questions: buildCartQuestionsPayload()
-            };
+            const payload = buildPaperExportPayload();
             await generateAndDownloadWord(payload);
         } finally {
             finishPaperAction(actionKey);
@@ -4536,17 +5122,7 @@
             if (!await ensurePaperCartReady('打包导出 LaTeX 资源', expectedCartSignature)) return;
             if (window.showToast) window.showToast('正在打包 LaTeX 源码并编译全套 PDF 归档...', 'info');
 
-            const cartQuestions = buildCartQuestionsPayload();
-
-            const payload = {
-                title: window.PaperStore.meta.title,
-                subtitle: window.PaperStore.meta.subtitle,
-                paper_type: window.PaperStore.meta.paper_type,
-                section_order: normalizeSectionOrder(window.PaperStore.meta.section_order),
-                show_notice: window.PaperStore.meta.show_notice !== false,
-                show_secret: window.PaperStore.meta.show_secret !== false,
-                questions: cartQuestions
-            };
+            const payload = buildPaperExportPayload();
 
             const res = await fetch('/api/paper/export/bundle', {
                 method: 'POST',
@@ -4556,7 +5132,6 @@
 
             if (res.ok) {
                 document.getElementById('paperCompileErrorPanel')?.remove();
-                rememberPaperExportPreflight(res);
                 const blob = await res.blob();
                 const rawTitle = (window.PaperStore.meta.title || '试卷').trim();
                 const safeTitle = rawTitle.replace(/[/\\?%*:|"<>]/g, '_') || '试卷';
@@ -4591,7 +5166,7 @@
             } else {
                 const errData = await res.json();
                 showPaperExportDiagnostic(errData.diagnostic, errData.message);
-                if (window.showToast) window.showToast(paperExportErrorMessage(res, errData, '导出失败'), 'error');
+                if (window.showToast) window.showToast(errData.message || '导出失败', 'error');
             }
         } catch (e) {
             if (window.showToast) window.showToast('LaTeX 打包请求异常', 'error');
@@ -4617,6 +5192,7 @@
                 subtitle: window.PaperStore.meta.subtitle,
                 paper_type: window.PaperStore.meta.paper_type,
                 section_order: normalizeSectionOrder(window.PaperStore.meta.section_order),
+                answer_mode: normalizePaperAnswerMode(window.PaperStore.meta.answer_mode),
                 show_notice: window.PaperStore.meta.show_notice !== false,
                 show_secret: window.PaperStore.meta.show_secret !== false,
                 solution_space_default: window.PaperStore.meta.solution_space_default,
@@ -4645,6 +5221,29 @@
     // ----------------- Saved Papers Archive Library -----------------
     let savedPaperRecords = [];
     let savedPaperLoadSequence = 0;
+    let savedPaperLessonRequest = null;
+    window.presentSavedPaper = async function (paperId, button) {
+        savedPaperLessonRequest?.abort();
+        const controller = savedPaperLessonRequest = new AbortController();
+        button.disabled = true;
+        try {
+            const response = await fetch(`/api/papers/${paperId}`, {signal: controller.signal});
+            const result = await response.json();
+            if (controller.signal.aborted || !button.isConnected || window.PaperStore.activeWorkspace !== 'records') return;
+            if (!response.ok || result.status !== 'success' || !result.data) throw new Error();
+            const paper = result.data;
+            button.disabled = false;
+            presentPaper(paper.questions || [], paper, item => item.question, 'records', button);
+        } catch (error) {
+            if (!controller.signal.aborted && button.isConnected && window.PaperStore.activeWorkspace === 'records') {
+                window.showToast?.('读取试卷失败，请重试。', 'error');
+            }
+        } finally {
+            if (controller === savedPaperLessonRequest) savedPaperLessonRequest = null;
+            button.disabled = false;
+        }
+    };
+
     window.filterSavedPapers = function () {
         const container = document.getElementById('savedPapersListContainer');
         const countEl = document.getElementById('savedPaperTotalCount');
@@ -4705,6 +5304,9 @@
                         </div>
                         <p class="saved-paper-card-note">${subtitle}</p>
                         <div class="saved-paper-card-actions">
+                            <button type="button" class="saved-paper-lesson-action" onclick="presentSavedPaper(${paperId}, this)" ${Number(paper.question_count) > 0 ? '' : 'disabled'}>
+                                <i class="fa-solid fa-chalkboard" aria-hidden="true"></i><span>讲题</span>
+                            </button>
                             <button type="button" class="saved-paper-load-action" onclick="loadSavedPaper(${paperId})" title="载入试卷至智能组卷工作区">
                                 <i class="fa-solid fa-arrow-right-to-bracket" aria-hidden="true"></i><span>载入试卷</span>
                             </button>
@@ -4720,8 +5322,117 @@
             }).join('')}</div>`;
     };
 
+    async function showPhoneBaskets(sequence) {
+        const heading = document.querySelector('#recordsWorkspaceSection .records-filters');
+        if (!heading) return;
+        heading.querySelectorAll('[data-phone-baskets]').forEach(node => node.remove());
+        if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) return;
+        try {
+            const response = await fetch('/api/mobile-link/drafts', {method: 'POST'});
+            if (!response.ok || sequence !== savedPaperLoadSequence) return;
+            const {items} = await response.json();
+            if (!Array.isArray(items) || !items.length || sequence !== savedPaperLoadSequence) return;
+            const select = document.createElement('select');
+            select.dataset.phoneBaskets = '1';
+            select.className = 'glass-select';
+            select.style.width = 'min(155px, 100%)';
+            select.setAttribute('aria-label', '接续手机选题');
+            select.add(new Option('接续手机选题', ''));
+            items.forEach((item, index) => {
+                const saved = new Date(item.saved * 1000).toLocaleString('zh-CN', {hour12: false});
+                select.add(new Option(item.title + ' · ' + item.questions.length + ' 题 · ' + saved, String(index)));
+            });
+            select.addEventListener('change', async () => {
+                if (!select.value) return;
+                const draft = items[Number(select.value)];
+                select.value = '';
+                const signature = getPaperCartSignature();
+                const existing = new Set(window.PaperStore.cart.map(q => Number(q.id)));
+                const incoming = draft.questions.filter(q => !existing.has(q.id));
+                if (!incoming.length) return window.showToast('已选题目都在当前卷面中。', 'info');
+                if (existing.size + incoming.length > 200) return window.showToast('合并后超过 200 题，请先处理当前卷面。', 'warning');
+                const note = existing.size ? '保留原卷面和分值，仅追加新题。' : '同时载入手机上的卷名和模板。';
+                if (!confirm('从《' + draft.title + '》载入 ' + incoming.length + ' 题？' + note)) return;
+                select.disabled = true;
+                try {
+                    const res = await fetch('/api/paper/questions?ids=' + incoming.map(x => x.id).join(','));
+                    const result = await res.json();
+                    if (!res.ok || result.status !== 'success') throw new Error();
+                    const known = new Map(result.data.map(q => [q.id, q]));
+                    if (incoming.some(x => !known.has(x.id))) throw new Error();
+                    if (sequence !== savedPaperLoadSequence || window.PaperStore.activeWorkspace !== 'records'
+                            || signature !== getPaperCartSignature()) return;
+                    for (const entry of incoming) {
+                        window.PaperStore.questionsMap[entry.id] = known.get(entry.id);
+                        window.PaperStore.cart.push({id: entry.id, score: entry.score});
+                    }
+                    if (!existing.size) {
+                        Object.assign(window.PaperStore.meta, {
+                            title: draft.title, subtitle: draft.subtitle, paper_type: draft.paper_type,
+                            section_order: [], show_notice: draft.show_notice, show_secret: draft.show_secret,
+                            solution_space_default: draft.paper_type === 'exam_19' ? '0.0' : '7.0'
+                        });
+                        saveMetaToStorage();
+                    }
+                    saveCartToStorage();
+                    window.PaperStore.streamPagination.selected.page = 1;
+                    window.selectWorkspace('paper', '智能组卷');
+                    window.showToast('已接续手机选题，尚未保存为正式试卷。', 'success');
+                } catch (_) {
+                    window.showToast('暂存题目已变化或连接中断，请刷新后重试。', 'warning');
+                } finally { select.disabled = false; }
+            });
+            heading.insertBefore(select, heading.querySelector('label[for="savedPaperSearch"]'));
+        } catch (_) { /* The saved-paper list remains independent of phone drafts. */ }
+    }
+
+    async function loadAssistantPaperDraft(read, current) {
+        const store = window.PaperStore;
+        const signature = () => {
+            let saved = null;
+            try { saved = [localStorage.getItem(STORAGE_KEY_CART), localStorage.getItem(STORAGE_KEY_META)]; }
+            catch (_) { /* The current tab may have no persistent storage. */ }
+            return JSON.stringify([store.cart, store.meta, saved]);
+        };
+        const before = signature();
+        const draft = await read();
+        if (!current()) return;
+        if (before !== signature()) throw new Error('当前卷面已变化，请重新载入选题。');
+        if (draft.questions.some(q => !Number.isSafeInteger(q.id) || q.id <= 0)) {
+            throw new Error('暂存题号无法核对，未改变当前卷面。');
+        }
+        const existing = new Set(store.cart.map(q => Number(q.id)));
+        const incoming = draft.questions.filter(q => !existing.has(q.id));
+        if (!incoming.length) return window.showToast('这些题目都已在当前卷面中。', 'info');
+        if (existing.size + incoming.length > 200) throw new Error('合并后超过 200 题，请先处理当前卷面。');
+        const note = existing.size ? '保留当前卷名、模板和已有题目分值，跳过重复题。'
+            : '当前选题篮为空，将使用这份选题的卷名、模板和分值。';
+        if (!confirm('从《' + draft.title + '》载入 ' + incoming.length + ' 题？' + note)) return;
+        if (!current() || before !== signature()) return;
+        if (!existing.size) {
+            Object.assign(store.meta, {
+                title: draft.title, subtitle: draft.subtitle, paper_type: draft.paper_type,
+                section_order: [], show_notice: draft.show_notice, show_secret: draft.show_secret,
+                solution_space_default: draft.paper_type === 'exam_19' ? '0.0' : '7.0'
+            });
+            saveMetaToStorage();
+        }
+        for (const entry of incoming) {
+            const item = {id: entry.id, score: entry.score};
+            if (Number.isInteger(entry.solution_space_lines)) item.solution_space_lines = entry.solution_space_lines;
+            store.cart.push(item);
+        }
+        saveCartToStorage();
+        store.streamPagination.selected.page = 1;
+        store.filters.tab = 'selected';
+        window.selectWorkspace('paper', '智能组卷');
+        window.showToast('已载入 ' + incoming.length + ' 题，尚未保存为正式试卷。', 'success');
+    }
+
     async function renderSavedPapersWorkspace() {
         const sequence = ++savedPaperLoadSequence;
+        void showPhoneBaskets(sequence);
+        void window.MathBankAssistantFiles?.refreshPaperDrafts?.(loadAssistantPaperDraft);
         const container = document.getElementById('savedPapersListContainer');
         const countEl = document.getElementById('savedPaperTotalCount');
         if (!container) return;
@@ -4920,6 +5631,7 @@
                 window.PaperStore.meta.solution_space_default = paper.solution_space_default
                     ?? (paper.paper_type === 'exam_19' ? '0.0' : '7.0');
                 window.PaperStore.meta.section_order = normalizeSectionOrder(paper.section_order);
+                // Loading a saved paper must not replace this browser’s answer layout preference.
                 window.PaperStore.meta.show_notice = paper.show_notice !== false;
                 window.PaperStore.meta.show_secret = paper.show_secret !== false;
 
@@ -4929,13 +5641,13 @@
                     paper.questions.forEach(item => {
                         const qObj = item.question;
                         window.PaperStore.questionsMap[qObj.id] = qObj;
-                        const entry = {id: qObj.id, score: item.score ?? 5};
-                        if (item.solution_space_lines != null) {
-                            entry.solution_space_lines = item.solution_space_lines;
-                        } else if (item.solution_space != null) {
-                            entry.solution_space = item.solution_space;
-                        }
-                        window.PaperStore.cart.push(entry);
+                        window.PaperStore.cart.push({
+                            id: qObj.id,
+                            score: item.score ?? 5,
+                            content_override: item.content_override,
+                            solution_space_lines: item.solution_space_lines,
+                            solution_space: item.solution_space
+                        });
                     });
                 }
                 window.PaperStore.streamPagination.selected.page = 1;
@@ -4995,6 +5707,7 @@
                 const cartQuestions = (paper.questions || []).map(item => ({
                     id: item.id,
                     score: item.score,
+                    content_override: item.content_override,
                     solution_space_lines: item.solution_space_lines,
                     solution_space: item.solution_space ?? paper.solution_space_default,
                     figure_align: getQuestionFigAlign(item.question),
@@ -5053,6 +5766,10 @@
 
     function normalizeSectionOrder(value) {
         return Array.isArray(value) ? [...new Set(value.filter(type => typeof type === 'string' && type.length > 0))] : [];
+    }
+
+    function normalizePaperAnswerMode(value) {
+        return value === 'answers_only' ? value : 'with_questions';
     }
 
     function normalizePaperScore(value, fallback = 5) {

@@ -5,6 +5,8 @@ from mathbank.latex_diagnostics import (
     extract_missing_glyphs,
     merge_ai_latex_diagnostic,
 )
+import pytest
+
 from mathbank.prompts import build_latex_error_explanation_prompts
 
 
@@ -37,7 +39,7 @@ def test_wrapped_missing_glyph_warning_has_character_font_but_no_guessed_locatio
     assert result["question_id"] == ""
     assert result["location_confidence"] == "unlocated"
     assert "位置待核对" in result["location"]
-    assert r"$\triangle ABC$" in " ".join(result["fixes"])
+    assert r"$\triangle ABC$" not in " ".join(result["fixes"])
     assert r"$\angle ACB$" in " ".join(result["fixes"])
 
 
@@ -106,7 +108,7 @@ def test_malformed_math_has_bounded_excerpt_and_complete_formula_examples():
     assert result["kind"] == "math_delimiter"
     assert result["line_number"] == 6
     assert "前文" in result["cause"]
-    assert r"$\angle ACB$" in " ".join(result["fixes"])
+    assert "$x^2+1$" in " ".join(result["fixes"])
 
 
 def test_ai_cannot_overwrite_source_location_or_compiler_evidence():
@@ -114,6 +116,8 @@ def test_ai_cannot_overwrite_source_location_or_compiler_evidence():
         "./paper.tex:8: Missing character: There is no ∠ (U+2220) in font Times New Roman!", SOURCE)
     result = merge_ai_latex_diagnostic(local, {
         "summary": "可核对数学符号的写法", "cause": "可能使用了正文符号。",
+        "explanation": "可能使用了正文符号，请核对。", "checks": ["对照原文确认。"],
+        "evidence": [{"field": "technical_error", "quote": "Missing character"}],
         "fixes": ["对照原文确认。", {"not": "a fix"}],
         "location": "卷面第999题", "question_id": "999", "line_number": 999,
         "field": "content", "command": "\\invented", "package": "invented",
@@ -122,11 +126,12 @@ def test_ai_cannot_overwrite_source_location_or_compiler_evidence():
     for key in ("location", "question_id", "question_number", "line_number", "field",
                 "command", "package", "character", "codepoint", "font", "source_context", "error_excerpt"):
         assert result[key] == local[key]
-    assert result["summary"] == "可核对数学符号的写法"
-    assert result["local_summary"] == local["summary"]
-    assert result["fixes"] == ["对照原文确认。"]
+    for key in ("summary", "cause", "fixes"):
+        assert result[key] == local[key]
+    assert result["ai_suggestion"]["checks"] == ["对照原文确认。"]
     assert result["ai_used"] is True
-    assert "本地编译证据" in result["ai_note"]
+    assert "尚未通过编译验证" in result["ai_note"]
+
 
 
 def test_prompt_only_sends_bounded_local_evidence_and_marks_source_as_data():
@@ -179,7 +184,7 @@ def test_delayed_question_body_error_finds_a_bounded_candidate_in_the_correct_fi
     assert result["compiler_field"] == "figure"
     assert result["field"] == "content"
     assert result["excerpt_location_confidence"] == "question_candidate"
-    assert "题干" in result["location"] and "候选" in result["location"]
+    assert "题干" in result["location"] and "后面才报错" in result["location_note"]
     assert r"\doesnotexist{x}" in result["error_excerpt"]
 
 
@@ -213,7 +218,7 @@ def test_delayed_math_boundary_error_does_not_claim_the_final_figure_is_wrong():
     assert result["source_candidate_count"] == 0
     assert result["error_excerpt"] == ""
     assert result["excerpt_location_confidence"] == "question_context"
-    assert "题末" in result["location"]
+    assert "题末" in result["location_note"]
 
 
 def test_an_unread_answer_is_not_a_candidate_for_a_question_body_error():
@@ -227,3 +232,137 @@ def test_an_unread_answer_is_not_a_candidate_for_a_question_body_error():
     assert result["source_candidate_count"] == 1
     assert result["source_match_line"] == 4
     assert result["field"] == "content"
+
+
+@pytest.mark.parametrize('first,second,kind', [
+    ('! Missing $ inserted.', './paper.tex:6: Undefined control sequence.', 'math_delimiter'),
+    ('./paper.tex:6: Missing $ inserted.', '! Undefined control sequence.', 'math_delimiter'),
+    ('! Undefined control sequence.', './paper.tex:6: Package fontspec Error: font cannot be found', 'undefined_command'),
+])
+def test_only_the_first_failure_is_classified_without_borrowing_later_context(first, second, kind):
+    result = build_local_latex_diagnostic(first + '\n' + second + '\n<recently read> \\cancel\nl.6 \\cancel', SOURCE)
+    assert result['kind'] == kind
+    assert result['command'] == result['package'] == ''
+    assert 'recently read' not in result['technical_error']
+    if first.startswith('!'):
+        assert result['line_number'] is None
+
+
+def test_a_valid_command_near_an_unknown_command_does_not_become_the_culprit():
+    result = build_local_latex_diagnostic('./paper.tex:6: Undefined control sequence.\nl.6 如图，在', SOURCE)
+    assert result['command'] == result['package'] == ''
+    assert result['source_candidates'] == []
+
+
+def test_macro_expansion_context_can_identify_the_actual_undefined_token():
+    log = './paper.tex:6: Undefined control sequence.\n<argument> \\triangle ABC + \\notarealcommand\n\nl.6 \\end\n {question}'
+    result = build_local_latex_diagnostic(log, SOURCE)
+    assert result['command'] == r'\notarealcommand'
+
+
+def test_declared_or_attempted_packages_are_not_reported_as_proven_absent():
+    log = '! Undefined control sequence.\nl.2 \\cancel'
+    declared = build_local_latex_diagnostic(log, r'\usepackage{amsmath,cancel}')
+    assert declared['declared_package'] == 'cancel'
+    assert '已声明' in declared['cause']
+    attempted = build_local_latex_diagnostic('[MathBank 自动修复] 已尝试加载宏包：cancel。\n' + log, '')
+    assert attempted['attempted_packages'] == ['cancel']
+    assert '已尝试' in attempted['cause']
+    # wideparen is implemented by the shipped symbol adapter, not by loading
+    # yhmath (which would change unrelated math accents).
+    arc = build_local_latex_diagnostic('! Undefined control sequence.\nl.1 \\wideparen', '')
+    assert arc['package'] == ''
+
+
+def _chinese_diagnostic(body, font='XITSMath-Regular.otf'):
+    source = '\n'.join(['% MathBank-Question-ID: 148', '% MathBank-Question-Number: 15',
+                        '% MathBank-Field: content', r'\begin{question}', body,
+                        r'\end{question}', '% MathBank-Question-End'])
+    log = f'./paper.tex:6: Missing character: There is no 和 (U+548C) in font {font}.\nl.6 \\end\n {{question}}'
+    return build_local_latex_diagnostic(log, source)
+
+
+def test_chinese_word_in_math_has_specific_boundary_example_not_geometry_boilerplate():
+    result = _chinese_diagnostic(r'在$\angle AOB$的外部$和\angle BOD$的内部分别作射线$OE、OF$。')
+    assert result['question_id'] == '148' and result['question_number'] == '15'
+    assert result['character'] == '和'
+    assert '位于 $...$ 里面' in result['cause']
+    example = result['repair_example']
+    assert example['before'] == r'$和\angle BOD$'
+    assert example['after'] == r'和$\angle BOD$'
+    assert '三角形使用' not in ' '.join(result['fixes'])
+
+
+@pytest.mark.parametrize('body', [
+    r'正文和 $\angle BOD$',
+    r'$\text{和}\angle BOD$',
+    r'$和\angle BOD$ 与 $和\angle COD$',
+    r'未闭合 $和\angle BOD',
+    r'% $和\angle BOD$',
+    r'\text{$和\angle BOD$}',
+    r'\verb|$和\angle BOD$|',
+    r'$$和\angle BOD$$',
+])
+def test_no_edit_example_for_ambiguous_text_or_incomplete_or_literal_math(body):
+    result = _chinese_diagnostic(body)
+    assert result['repair_example'] is None
+
+
+def test_chinese_missing_from_text_font_is_not_diagnosed_as_math_boundary():
+    result = _chinese_diagnostic(r'正文和 $\angle BOD$', font='Times New Roman')
+    assert result['repair_example'] is None
+    assert '被当作公式' not in result['cause']
+
+
+@pytest.mark.parametrize('update', [
+    {'evidence': [{'field': 'source_context', 'quote': '凭空捏造的公式'}]},
+    {'evidence': [{'field': 'cause', 'quote': '可能是拼写有误'}]},
+    {'evidence': []},
+    {'checks': ['A' * 161]},
+    {'explanation': 'A' * 221},
+    {'checks': [42]},
+])
+def test_ai_without_valid_bounded_evidence_falls_back_to_local(update):
+    local = build_local_latex_diagnostic('! Undefined control sequence.', SOURCE)
+    value = {'explanation': '可能是模板未支持这个命令，请核对。', 'checks': ['核对原题命令拼写。'],
+             'evidence': [{'field': 'technical_error', 'quote': 'Undefined control sequence'}]}
+    value.update(update)
+    result = merge_ai_latex_diagnostic(local, value)
+    assert result['ai_used'] is False
+    assert 'ai_suggestion' not in result
+    assert result['summary'] == local['summary']
+    assert result['fixes'] == local['fixes']
+
+
+def test_environment_failures_have_actionable_local_advice_without_inventing_formula_errors():
+    for message, kind in [('系统未检测到 xelatex 编译器，请确保已安装。', 'missing_compiler'),
+                          ('LaTeX 编译超时（单次编译超过 300 秒）。', 'compile_timeout')]:
+        result = build_local_latex_diagnostic(message, SOURCE)
+        assert result['kind'] == kind
+        assert result['question_id'] == ''
+        assert result['command'] == ''
+        assert result['technical_error'] == message
+
+
+@pytest.mark.parametrize('message,kind', [
+    (r'LaTeX Error: Command \end{question} invalid in math mode.', 'math_delimiter'),
+    ('Misplaced alignment tab character &.', 'alignment'),
+    ('Extra alignment tab has been changed to \\cr.', 'alignment'),
+    ('Double subscript.', 'double_script'),
+    ('Double superscript.', 'double_script'),
+    ('LaTeX Error: Environment madeup undefined.', 'environment'),
+    (r'LaTeX Error: \begin{array} on input line 2 ended by \end{cases}.', 'environment'),
+])
+def test_common_failures_have_specific_teacher_facing_checks(message, kind):
+    result = build_local_latex_diagnostic('./paper.tex:6: ' + message + '\nl.6 test', SOURCE)
+    assert result['kind'] == kind
+    assert result['command'] == ''
+    assert message not in result['cause']
+    assert len(result['fixes']) <= 3
+
+
+def test_duplicate_stdout_and_full_log_do_not_send_environment_dump_to_ai():
+    log = '! Undefined control sequence.\nl.6 \\bad\nNo pages of output.\nTranscript written on paper.log.\nThis is XeTeX\n/private/tool/paths\n'
+    result = build_local_latex_diagnostic(log, SOURCE)
+    assert result['technical_error'] == '! Undefined control sequence.\nl.6 \\bad'
+    assert 'private' not in build_latex_error_explanation_prompts(result)[1]

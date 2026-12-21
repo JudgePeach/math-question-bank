@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mathbank import paper_selection_api
 from mathbank.database import Question
 from mathbank.paper_selection_ai import candidate_prompt_items, parse_selection_response, checked_selection
 from mathbank.prompts import build_paper_selection_prompts
@@ -11,11 +12,10 @@ from mathbank.prompts import build_paper_selection_prompts
 
 @pytest.fixture(autouse=True)
 def no_real_selection_requests(monkeypatch):
-    import main
-    monkeypatch.setattr(main, 'resolve_text_provider', lambda _: SimpleNamespace(
+    monkeypatch.setattr(paper_selection_api, 'resolve_text_provider', lambda _: SimpleNamespace(
         api_key='', api_base='', model_name='synthetic', provider_label='测试',
         credential_label='测试', provider_code='test', reasoning_effort=None))
-    monkeypatch.setattr(main, 'post_chat_completion', lambda *_a, **_k: pytest.fail('unmocked AI request'))
+    monkeypatch.setattr(paper_selection_api, 'post_chat_completion', lambda *_a, **_k: pytest.fail('unmocked AI request'))
 
 
 def add(db, content, kind='single_choice', **kw):
@@ -32,8 +32,7 @@ def select(client, **kw):
 
 
 def mock_model(monkeypatch, ids, analysis='模型选题说明', *, finish='stop'):
-    import main
-    monkeypatch.setattr(main, 'resolve_text_provider', lambda _: SimpleNamespace(
+    monkeypatch.setattr(paper_selection_api, 'resolve_text_provider', lambda _: SimpleNamespace(
         api_key='synthetic', api_base='https://example.invalid', model_name='synthetic',
         provider_label='测试', credential_label='测试', provider_code='test', reasoning_effort=None))
     calls = []
@@ -41,7 +40,7 @@ def mock_model(monkeypatch, ids, analysis='模型选题说明', *, finish='stop'
         calls.append((payload, kwargs))
         return SimpleNamespace(json=lambda: {'choices':[{'finish_reason':finish, 'message':{'content':
             json.dumps({'selected_ids':ids, 'ai_analysis':analysis})}}]})
-    monkeypatch.setattr(main, 'post_chat_completion', post)
+    monkeypatch.setattr(paper_selection_api, 'post_chat_completion', post)
     return calls
 
 
@@ -109,7 +108,6 @@ def test_truncated_model_output_falls_back_once(client, db_session, monkeypatch)
 
 @pytest.mark.parametrize('change', ['edit', 'delete'])
 def test_deleted_or_edited_candidate_during_model_wait_is_not_selected(client, db_session, monkeypatch, change):
-    import main
     q = add(db_session, '函数旧题文')
     qid = q.id
     mock_model(monkeypatch, [qid])
@@ -121,7 +119,7 @@ def test_deleted_or_edited_candidate_during_model_wait_is_not_selected(client, d
         db_session.commit()
         return SimpleNamespace(json=lambda: {'choices':[{'message':{'content':json.dumps({
             'selected_ids':[qid], 'ai_analysis':'旧说明'})}}]})
-    monkeypatch.setattr(main, 'post_chat_completion', post)
+    monkeypatch.setattr(paper_selection_api, 'post_chat_completion', post)
     result = select(client, prompt='选1道函数题')
     assert result.status_code == 200, result.text
     assert result.json()['data'] == []

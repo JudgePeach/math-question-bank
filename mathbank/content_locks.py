@@ -136,7 +136,7 @@ def lock_visible_math(value: str, scope: str, *, literal_ranges=()) -> tuple[str
     locks: list[ContentLock] = []
     cursor = 0
     formula_index = 0
-    metadata_ranges = _page_footer_ranges(source) + _preamble_instruction_ranges(source)
+    metadata_ranges = _paper_metadata_ranges(source)
     scan_source = _literal_math_scan_source(source, literal_ranges)
 
     while cursor < len(source):
@@ -428,20 +428,30 @@ def _restore_knowledge_point_evidence(questions, locks, owners, *, tex_comments=
         restore_ai_knowledge_evidence(question, restore_text)
 
 
+# A bracketed number by itself is usually a subquestion. Only the full
+# exam-score declaration makes it a top-level heading. Keep the two existing
+# capture groups for all readers of this pattern.
+_POINTS = r'(?:\d{1,3}|\$[ \t]*\d{1,3}[ \t]*\$)'
+_EXAM_SCORE = r'[（(][ \t]*本小?题[ \t]*(?:满分[ \t]*)?' + _POINTS + r'[ \t]*分[ \t]*[）)]'
 _NUMBER = re.compile(
     r'^[ \t]*(?:#{1,6}[ \t]*)?(?:\\noindent[ \t]*)?'
     r'(?:(?:\\(?:textbf|textit|textrm)[ \t]*\{)|\*\*|__)?[ \t]*(?:【[ \t]*)?'
     r'(?:(?!(?:(?:\\(?:textbf|textit|textrm)[ \t]*\{)|\*\*|__)?[ \t]*\d{1,3}[ \t]*(?:\}|\*\*|__)?[ \t]*[：:])'
     r'(?:题(?:目)?[ \t]*)?(?:(?:\\(?:textbf|textit|textrm)[ \t]*\{)|\*\*|__)?[ \t]*(\d{1,3})'
     r'[ \t]*(?:(?:\}|\*\*|__)[ \t]*)?(?:\\\.(?!\d)|[.．、](?!\d)|[：:])'
-    r'|第[ \t]*(\d{1,3})[ \t]*题[：:]?)'
+    r'|(?:第[ \t]*(?=\d{1,3}[ \t]*题)|[（(][ \t]*(?=\d{1,3}[ \t]*[）)]))'
+    r'(\d{1,3})[ \t]*(?:题[：:]?|[）)][ \t]*' + _EXAM_SCORE + r'))'
     r'[ \t]*(?:】[ \t]*)?(?:\}|\*\*|__)?[ \t]*',
     re.MULTILINE,
 )
+_SECTION_NAME = r'(?:单项选择题|多项选择题|单选题|多选题|选择题|填空题|解答题)'
+_ORDINAL = r'[一二三四五六七八九十]+(?:\*\*|__)?(?:[、､．.]|[ \t　]+(?=' + _SECTION_NAME + r'))'
 _HEADING = re.compile(
     r'^[ \t]*(?:#{1,6}[ \t]*)?'
     r'(?:\\(?:section|subsection)\*?[ \t]*\{|\\textbf[ \t]*\{|\*\*|__)?'
-    r'(?:[一二三四五六七八九十]+(?:\*\*|__)?[、．.]|参考答案|答案与解析|试题解析|参考解析)',
+    r'(?:' + _ORDINAL + r'|参考答案|答案与解析|试题解析|参考解析'
+    r'|数学[ \t　]*参考答案(?:[及与]多维细目表)?[ \t]*$'
+    r'|多维细目表[ \t]*$(?=\s*\\begin\{tabular\}))',
     re.MULTILINE,
 )
 _ANSWER_LABEL = r'【(?:[^【】\n]{0,12})?(?:答案|解析|解答|详解|分析)】'
@@ -597,19 +607,24 @@ _PAGE_FOOTER = re.compile(
     r'^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__|\\textbf[ \t]*\{)?'
     r'(?:(?:(?:高|初)[ \t]*[一二三][ \t]*)?' + _FOOTER_SUBJECT
     + r'[ \t]*(?:' + _FOOTER_DOT + r'[ \t]*)?)?'
-    r'第[ \t]*\d+[ \t]*页[ \t]*(?:[/／][ \t]*共[ \t]*\d+[ \t]*页'
-    r'|[（(][ \t]*共[ \t]*\d+[ \t]*页[ \t]*[）)])'
+    r'第[ \t]*\d+[ \t]*页(?:(?:[ \t]*[/／][ \t]*|[ \t　]+)共[ \t]*\d+[ \t]*页'
+    r'|[ \t]*[（(][ \t]*共[ \t]*\d+[ \t]*页[ \t]*[）)])'
     r'(?:\*\*|__|\})?[ \t]*$', re.MULTILINE,
 )
-_LEADING_SCORE = re.compile(r'[ \t\r\n]*[（(][ \t]*\d{1,3}[ \t]*分[ \t]*[）)](?=[ \t\r\n]|$)')
+_LEADING_SCORE = re.compile(
+    r'[ \t\r\n]*[（(][ \t]*' + _POINTS + r'[ \t]*分[ \t]*[）)]'
+    r'(?=[ \t\r\n]|已知|若|如图|设|在|求|证明|为|$)')
 _NOTICE_HEADING = re.compile(
     r'^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__|\\textbf[ \t]*\{)?'
-    r'(?:注意事项|考生须知|答题须知)[ \t]*[:：]?(?:\*\*|__|\})?[ \t]*$', re.MULTILINE,
+    r'(?:注意事项|考生须知|考生注意|答题须知)[ \t]*[:：]?(?:\*\*|__|\})?[ \t]*$', re.MULTILINE,
 )
 _QUESTION_SECTION = re.compile(
     r'^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__|\\textbf[ \t]*\{)?'
-    r'[一二三四五六七八九十]+[、．.][ \t]*'
-    r'(?:单项选择题|多项选择题|单选题|多选题|选择题|填空题|解答题)', re.MULTILINE,
+    + _ORDINAL + r'[ \t]*' + _SECTION_NAME, re.MULTILINE,
+)
+_PUBLISHER_LINE = re.compile(
+    r'^[ \t]*(?:获取|领取)最新(?:模拟卷|试卷|试题)(?:及全解析)?(?:[,，]请|可)关注(?:公众号)?[：:][ \t]*'
+    r'(?!.*(?:已知|条件|函数|满足|则|若|求|设|参数))[\u3400-\u9fffA-Za-z]{2,24}[ \t]*$', re.M,
 )
 
 
@@ -621,6 +636,14 @@ def _page_footer_ranges(value: str) -> list[tuple[int, int]]:
     multiplication, an unknown subject or surrounding prose cannot match.
     """
     matches = list(_PAGE_FOOTER.finditer(value))
+    if '关注' in value and matches:
+        # Only an isolated subscription notice at a physical page boundary.
+        # Text which happens to quote the same line in a problem is retained.
+        ends = {item.end() for item in matches}
+        for line in _PUBLISHER_LINE.finditer(value):
+            if len(value[:line.start()].rstrip()) in ends or not value[:line.start()].strip():
+                matches.append(line)
+        matches.sort(key=lambda m: m.start())
     if not matches:
         return []
     spans, cursor = [], 0
@@ -736,12 +759,118 @@ def _administrative_numeric_view(body: str) -> str | None:
     return body
 
 
+def _plain_metadata_line(value: str) -> str:
+    value = value.strip()
+    value = re.sub(r"^#{1,6}[ \t]*", "", value)
+    for _ in range(2):
+        value = re.sub(r"\\(?:textbf|textrm|textit|underline)\{([^{}]*)\}", lambda m: m.group(1), value)
+    if value.startswith("**") and value.endswith("**"):
+        value = value[2:-2].strip()
+    return value
+
+
+def _is_section_administration(annotation: str) -> bool:
+    """Consume only score/count/explicit response-format clauses completely.
+
+    Unknown parenthetical prose is shared question data, not harmless metadata.
+    This is a whitelist, so new synonyms for mathematical assumptions cannot
+    become eligible merely because they miss a keyword blacklist.
+    """
+    # A zero score is legal specifically in a complete marking instruction.
+    annotation = re.sub(r"(?<=得)\s*\$0\$\s*(?=分)", "0", annotation)
+    view = _administrative_numeric_view(annotation)
+    if view is None:
+        return False
+    compact = re.sub(r"[\s，,。；;、､．]", "", view)
+    compact = re.sub(r"(?<!\d)\.|\.(?!\d)", "", compact)
+    score = r"\d+(?:\.\d+)?"
+    patterns = (
+        r"(?:(?:本|该)(?:题|小题|大题|部分|节))?[共有]\d+小?题",
+        r"每(?:小?题|空)" + score + r"分",
+        r"(?:共计?|满分|总分)" + score + r"分",
+        r"(?:第)?\d+题(?:第[一二三四五六七八九十1234567890]+空" + score + r"分)+",
+        r"(?:(?:在?每小?题(?:给出|列出)的)(?:四个)?|四个)备?选项中(?:只有一(?:项|个)是?符合题目要求的?|"
+        r"只有一个(?:选项)?是正确的|有多个选项是?符合题目要求的?|有多项是?符合题目要求的?|至少有一个是符合题目要求的)",
+        r"每小题中有多个符合题意的正确选项",
+        r"在每小题给出的四个选项中选出符合题目要求的一项",
+        r"在每小题列出的四个选项中选出符合题目要求的一项",
+        r"不选多选错选均不得分",
+        r"(?:[：:]?其中)?第\d+小题" + score + r"分",
+        r"\d+题" + score + r"分",
+        r"全部选对(?:的)?得" + score + r"分",
+        r"(?:不选)?有?选错(?:的)?得" + score + r"分",
+        r"部分选对(?:的)?得部分分?",
+        r"(?:选对一部分|部分选对)(?:的)?得" + score + r"分",
+        r"(?:解答[题时]?(?:应|必须)|解答题|请)写出(?:必要的)?文字说明证明过程[或及]演算步骤",
+        r"解答应写出文字说明演算步骤或证明过程",
+        r"把答案填在(?:题|答题卡)中的横线上",
+        r"请(?:将|把)(?:你认为)?(?:正确的)?(?:答案|选项)填涂?在答题[卷卡纸]的?相应的?位置上?",
+    )
+    cursor = 0
+    while cursor < len(compact):
+        matches = [re.match(pattern, compact[cursor:]) for pattern in patterns]
+        ends = [match.end() for match in matches if match]
+        if not ends:
+            return False
+        cursor += max(ends)
+    return bool(compact)
+
+
+def _section_declaration(line: str):
+    # "答题" alone is not a section label. Only the explicit written-work
+    # rubric can establish this abbreviated heading.
+    if re.match(r"^[一二三四五六七八九十]+[、.．]答题[：:]", line) and "证明过程" in line:
+        line = line.replace("答题", "解答题", 1)
+    match = re.fullmatch(r"(?:" + _ORDINAL + r"[ \t]*)?"
+        r"(" + _SECTION_NAME + r"|参考答案与解析|参考答案|答案与解析|试题解析|参考解析)"
+        r"(.*)", line)
+    if not match:
+        return None
+    tail = match.group(2).strip()
+    if not tail or tail in {":", "："}:
+        return match.group(1), ""
+    if tail.startswith(("（", "(")):
+        close = "）" if tail[0] == "（" else ")"
+        if not tail.endswith(close):
+            return None
+        annotation = tail[1:-1]
+    elif tail.startswith((":", "：")):
+        annotation = tail[1:].strip()
+    else:
+        return None
+    return (match.group(1), annotation) if _is_section_administration(annotation) else None
+
+
+def _paper_metadata_ranges(source: str) -> list[tuple[int, int]]:
+    ranges = _page_footer_ranges(source) + _preamble_instruction_ranges(source)
+    # Page OCR often encloses score/count numerals in dollars. Keep every
+    # genuine formula locked unless the *entire* section line is understood.
+    if "分" in source:
+        if "$" in source:
+            for heading in _NUMBER.finditer(source):
+                # A complete bracketed exam heading already consumed its
+                # score. Do not lock that integer as a mathematical formula.
+                if "$" in heading[0]:
+                    ranges.append(heading.span())
+                    continue
+                score = _LEADING_SCORE.match(source, heading.end())
+                if score and "$" in score[0]:
+                    ranges.append(score.span())
+        for heading in _QUESTION_SECTION.finditer(source):
+            end = source.find("\n", heading.start())
+            end = len(source) if end < 0 else end
+            line = source[heading.start():end]
+            if len(line) <= 600 and _section_declaration(_plain_metadata_line(line)):
+                ranges.append((heading.start(), end))
+    return ranges
+
+
 def _is_exam_administration(body: str) -> bool:
     """Match complete administrative statements, not arbitrary preamble prose."""
     comparison = _administrative_numeric_view(body)
     if comparison is None:
         return False
-    plain = re.sub(r'\s+', '', comparison)
+    plain = re.sub(r'\s+', '', comparison).replace('．', '.').replace('､', '、')
     patterns = (
         # Paper composition, full score and time limit. Extra questions after
         # these clauses do not match the complete statement.
@@ -751,7 +880,28 @@ def _is_exam_administration(body: str) -> bool:
         r'在(?:答题卡|答题纸)(?:上)?(?:指定的?|相应的?)(?:答题)?区域'
         r'(?:[（(]黑色边框[）)])?内(?:作答|答题)'
         r'(?:[，,]超出(?:答题)?区域的?(?:作答|答案)无效)?[。.!！]?',
-        r'考试结束(?:后)?[，,]?(?:只需|只须|只|请|须|必须)?(?:上交|交回|交)答题卡[。.!！]?',
+        r'考试结束(?:后)?[，,]?(?:只需|只须|只|请|须|必须)?(?:上交|交回|交)答题[卡纸卷][。.!！]?',
+        r'本(?:试题|试)?卷(?:共\d+页[，,。.]?)?满分\d+分[，,。.]?考试时间\d+分钟[。.;；]?',
+        r'答题前[，,]请将自己的学校、姓名等填写在答题卡上[。.]?',
+        r'回答选择题时[，,]选出每小题答案后[，,]用(?:2B)?铅笔把答题卡上对应题目的答案标号涂黑[。.]?',
+        r'回答非选择题时[，,]将答案写在答题卡上[。.]?',
+        r'答卷前[，,]考生务必将自己的姓名[、.]准考证号填写在答题卡上[。.]?',
+        r'回答选择题时[，,]选出每小题答案后[，,]用铅笔把答题卡上对应题目的答案标号涂黑[。.]'
+        r'如需改动[，,]用橡皮擦干净后[，,]再选涂其[它他]答案标号[。.]回答非选择题时[，,]将答案写在答题卡上[。.,，]写在本试卷上无效[。.]?',
+        r'考试结束后[，,]将本试卷和答题卡一并交回[。.]?',
+        r'本试卷分为第Ⅰ卷（选择题）和第Ⅱ卷（非选择题）两部分[，,]共\d+分[，,]考试时间\d+分钟[。.]?',
+        r'答题前[，,]在答题[纸卷卡](?:指定区域|上)填写(?:班级|姓名|考场号?|试场号|座位号|准考证号|学号|[、及和]){2,18}'
+        r'(?:[，,]?并填涂(?:相应数字|卡号)|[（(]填涂[）)])?[。.;；]?',
+        r'所有答案必须写在答题[纸卷卡]上[，,]写在试题?卷上无效[。.;；]?',
+        r'(?:本试题?卷分选择题和非选择题两部分[.，,]全?卷?共\d+页|本试卷分试题卷和答题卷)[，,]'
+        r'满分\d+分[，,]考试时间\d+分钟[。.]?',
+        r'考试范围[：:]必修第[一二三]册（第[一二三四五六七八九十]+章至第[一二三四五六七八九十]+章(?:第\d+节)?）[。.]?',
+        r'(?:考生)?答题前[，,]请?务必将自己的姓名、(?:准考证号|考号、班级)用黑色字迹的签字笔或钢笔'
+        r'(?:填写在答题[纸卷卡]上|分别填在试题卷和答题卷规定的位置上)[。.,，]?',
+        r'答题时[，,]请按照答题卷上“注意事项”的要求[，,]在答题卷相应的位置上规范作答[，,]'
+        r'在本试题卷上的作答一律无效[。.]?',
+        r'考生作答时[，,]请将答案答在答题卡上[。.]选择题每小题选出答案后[，,]用2B铅笔把答题卡上对应题目的答案标号涂黑[；;]'
+        r'非选择题请用直径0\.5毫米黑色墨水签字笔在答题卡上各题的答题区域内作答[，,]超出答题区域书写的答案无效[，,]在试题卷、草稿纸上作答无效[。.]?',
     )
     return any(re.fullmatch(pattern, plain) for pattern in patterns)
 
@@ -774,11 +924,22 @@ def _preamble_instruction_ranges(source: str) -> list[tuple[int, int]]:
     ignored = []
     for index, number in enumerate(numbers):
         end = numbers[index + 1].start() if index + 1 < len(numbers) else section.start()
-        body = source[number.end():end].strip()
+        body = _plain_metadata_line(source[number.end():end])
+        body = re.sub(r'\n+\s*(?:选择题部分|第[ⅠI]卷)$', '', body)
         if ((re.match(r'(?:非)?选择题的作答[ \t]*[:：]', body)
                 and '答题卡' in body and _next_math_span(body, 0) is None) or _is_exam_administration(body)):
             ignored.append((number.start(), end))
-    return ignored
+    # Some Word producers change run styles between the ordinal and its
+    # period. Compare the *whole* line after unwrapping those styles, retaining
+    # exact offsets even for a heading like \textbf{1}\textbf{．...}.
+    for line in re.finditer(r'(?m)^[^\n]{1,640}$', source[notice.end():section.start()]):
+        body = _plain_metadata_line(line.group())
+        match = _NUMBER.match(body)
+        left, right = notice.end() + line.start(), notice.end() + line.end()
+        if (match and not any(a <= left and right <= b for a, b in ignored)
+                and _is_exam_administration(body[match.end():])):
+            ignored.append((left, right))
+    return sorted(ignored)
 
 
 def _preamble_instruction_starts(source: str) -> set[int]:
@@ -795,7 +956,7 @@ def _formulas(value: str, by_id: dict[str, ContentLock] | None = None,
     shells = _reference_shell_spans(value, references, tex_comments=tex_comments) if shell_ids else {}
     result: list[_Formula] = []
     cursor = 0
-    metadata_ranges = _page_footer_ranges(value) + _preamble_instruction_ranges(value)
+    metadata_ranges = _paper_metadata_ranges(value)
     scan_value = _literal_math_scan_source(value, literal_ranges)
     for reference in [*references, None]:
         raw = reference.group() if reference else ''
@@ -841,6 +1002,10 @@ _MATH_LITERAL_COMMANDS = {
     r'\verb', r'\Verb', r'\lstinline', r'\mintinline', r'\detokenize',
     r'\url', r'\nolinkurl', r'\path', r'\href',
 }
+_EMPTY_UNDERLINE = re.compile(
+    r"(?<!\\)\\underline[ \t]*\{[ \t]*\\hspace\*?[ \t]*\{[ \t]*"
+    r"\d+(?:\.\d+)?(?:cm|mm|em|ex|pt)[ \t]*\}[ \t]*\}"
+)
 
 
 def _math_key(value: str) -> tuple[str, ...]:
@@ -907,6 +1072,12 @@ def _plain_key(value: str) -> str:
     # evidence and genuine geometric triangle markers remain unchanged.
     from mathbank.fillin_placeholders import normalize_fillin_placeholder_clusters
     value = normalize_fillin_placeholder_clusters(value)
+    if r'\hspace' in value:
+        # Empty underlines have no textual operand. Never strip \underline{x}
+        # or an underline which embeds a nonempty expression beside spacing.
+        literals = _reference_literal_ranges(value, tex_comments=False)
+        value = _EMPTY_UNDERLINE.sub(lambda m: m[0] if any(
+            a <= m.start() < b for a, b in literals) else r'\fillin', value)
     # Older valid JSON responses sometimes encoded the layout macro \fillin
     # with a single backslash, decoding \f into U+000C. Compare that exact
     # broken blank marker as the same macro; never alter the source evidence
@@ -1502,7 +1673,21 @@ def _source_parts(source: str, locks: list[ContentLock], *, excluded_literal_ran
         heading_end = source.find('\n', heading.start())
         heading_end = len(source) if heading_end < 0 else heading_end
         heading_line = source[heading.start():heading_end]
+        if re.match(r"^试题解析[：:]\s*\S", heading_line.strip()):
+            # A labelled worked step is not a heading for the rest of the paper.
+            continue
         events.append((heading.start(), None, 'answers' if re.search('参考答案|答案与解析|试题解析|参考解析', heading_line) else 'extra'))
+    # Word can change runs inside the section ordinal itself, for example
+    # \textbf{二}\textbf{、}\textbf{多选题}. Keep original offsets and admit
+    # only a complete section declaration, never captions inside an option.
+    if r'\textbf' in source:
+        for line in re.finditer(r'(?m)^[ \t]*\\textbf\{[^\n]{1,600}$', source):
+            if _HEADING.match(line.group()):
+                continue
+            label = _plain_metadata_line(line.group())
+            if (re.fullmatch(r'(?:非?选择题部分|第(?:I{1,2}|[ⅠⅡ])卷)', label)
+                    or _QUESTION_SECTION.match(label)):
+                events.append((line.start(), None, 'extra'))
     events_by_start = {}
     for event in events:
         if (not any(f.start < event[0] < f.end for f in source_formulas)
@@ -1544,6 +1729,14 @@ def _source_parts(source: str, locks: list[ContentLock], *, excluded_literal_ran
                 source, start, end, excluded_ranges=answer_excluded_ranges,
                 table_ranges=answer_table_ranges, literal_mask=answer_literal_mask,
             )
+            # A separate solution section can repeat the entire heading on
+            # the answer page, even when its section title was not selected.
+            # Retain all source offsets. Do not manufacture an empty stem.
+            if (heading and answer_start and re.search(_EXAM_SCORE, heading.group())
+                    and not source[start + heading.end():answer_start.label_start].strip()
+                    and sum(p.number == number and p.field == 'content' for p in parts) == 1):
+                append(start, end, number, 'answer_markdown')
+                continue
             if answer_start:
                 owner = append(start, answer_start.start, number, 'content')
                 append(answer_start.start, end, number, 'answer_markdown', owner)
@@ -1634,6 +1827,11 @@ def reconcile_visible_math(
                                        if part.field == 'content' else part.text)
         return comparison_sources[key]
 
+    def source_signature(q_index: int, part_index: int) -> str:
+        value = source_for_question(q_index, part_index)
+        part = parts[part_index]
+        return skeletons[part_index] if value == part.text else _skeleton(value, part.formulas)
+
     def review(index: int, reason: str, part_index: int | None = None) -> None:
         if reason not in reasons[index]:
             reasons[index].append(reason)
@@ -1649,8 +1847,7 @@ def reconcile_visible_math(
         number = int(number_match.group(1) or number_match.group(2)) if number_match else None
         candidates = [index for index in content_parts if number is not None and parts[index].number == number]
         if len(candidates) != 1:
-            candidates = [index for index in content_parts
-                          if _skeleton(source_for_question(q_index, index), parts[index].formulas) == signature]
+            candidates = [index for index in content_parts if source_signature(q_index, index) == signature]
         if len(candidates) != 1:
             numeric_output = _numeric_comparison(value, formulas)
             if numeric_output is not None:

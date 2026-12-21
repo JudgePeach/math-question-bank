@@ -188,7 +188,7 @@ def test_ai_fallback_respects_single_value_filters(client, monkeypatch, isolated
                  category_chapter=CONDITIONAL["chapter"], category_knowledge=CONDITIONAL["knowledge"],
                  sub_knowledge=json.dumps([BINOMIAL]))
     create(client, main, content="不在筛选池里的概率题", category_compulsory="另一册")
-    monkeypatch.setattr(main, "resolve_text_provider", lambda _: SimpleNamespace(
+    monkeypatch.setattr("mathbank.paper_selection_api.resolve_text_provider", lambda _: SimpleNamespace(
         api_key="", api_base="", model_name="test", provider_label="本地", credential_label="测试"))
     data = {**CONDITIONAL, "prompt": "概率", "limit": 10,
             "include_sub_knowledge": False, "sub_knowledge": [], "sub_knowledge_mode": "all"}
@@ -215,7 +215,7 @@ def test_ai_fallback_respects_single_value_filters(client, monkeypatch, isolated
 def test_ai_selection_rejects_relation_filters_before_provider_call(client, monkeypatch, isolated_metadata, params):
     main = isolated_metadata
     create(client, main, sub_knowledge=json.dumps([CONDITIONAL]))
-    monkeypatch.setattr(main, "resolve_text_provider", lambda _: pytest.fail("Invalid filters must not invoke an AI provider"))
+    monkeypatch.setattr("mathbank.paper_selection_api.resolve_text_provider", lambda _: pytest.fail("Invalid filters must not invoke an AI provider"))
     response = client.post("/api/paper/ai-select", json={"prompt": "概率", **params}, headers=headers(main))
     assert response.status_code == 400, response.text
 

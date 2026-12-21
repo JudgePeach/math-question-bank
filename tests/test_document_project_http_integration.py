@@ -33,6 +33,7 @@ from mathbank.asset_lifecycle import quarantine_asset
 from mathbank.pdf_task_resume import seal_pdf_checkpoint
 from mathbank.ai_providers import resolve_text_provider
 import main
+from mathbank import document_pdf_worker, paper_parse
 from mathbank.database import SessionLocal, Question, DocumentImportReceipt, engine
 
 ROOT = Path.cwd().resolve()
@@ -44,10 +45,10 @@ main.DOCUMENT_PROJECTS = DocumentProjectStore(ROOT / ".system_generated" / "docu
 main.schedule_database_export = lambda *_a, **_k: None
 main.METADATA_CACHE = {"curriculum_version":"A", "curriculum":{"必修二":{"9. 统计":["9.2 用样本估计总体"]}}}
 provider = resolve_text_provider("deepseek-flash", {"DEEPSEEK_API_KEY":"fake-offline-only"})
-main.resolve_text_provider = lambda *_a, **_k: provider
+paper_parse.resolve_text_provider = document_pdf_worker.resolve_text_provider = lambda *_a, **_k: provider
 source = "一、解答题\n1. 已知数据$1,2,3$，求极差。\n2. 计算$2+3$。"
 ocr_calls = []; structure_calls = []
-main.inspect_and_extract_pdf = lambda *_a, **_k: {
+document_pdf_worker.inspect_and_extract_pdf = lambda *_a, **_k: {
     "pdf_type":"scanned", "pages":[{"page_index":0,"needs_ocr":True,"markdown":""}]}
 def ocr(path, **kwargs):
     ocr_calls.append(str(path)); return source
@@ -72,7 +73,7 @@ def post(provider, payload, **kwargs):
         rows.append({"id":item["id"],"question_type":kind,"difficulty":"normal",
             "category_compulsory":"必修二","category_chapter":"统计","category_knowledge":"9.2 用样本估计总体"})
     return Reply({"items":rows})
-main.post_chat_completion = post
+paper_parse.post_chat_completion = document_pdf_worker.post_chat_completion = post
 with fitz.open() as pdf:
     page = pdf.new_page(width=300,height=400)
     page.insert_text((30,40), "isolated PDF fixture")

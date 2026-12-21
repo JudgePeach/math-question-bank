@@ -79,7 +79,7 @@ def test_docx_task_restores_formula_before_returning_questions():
     if DOCUMENT_TASKS.exists(task_id):
         DOCUMENT_TASKS.remove(task_id)
     DOCUMENT_TASKS.create(task_id, document_type="docx", temp_assets=[])
-    with patch("main.extract_docx_markdown", return_value=extracted):
+    with patch("mathbank.document_docx_worker.extract_docx_markdown", return_value=extracted):
         with patch("main.parse_paper_text_internal", side_effect=fake_parse):
             run_docx_parsing_task(task_id, b"fake-docx", "公式锁定测试.docx")
 

@@ -113,7 +113,7 @@ def test_export_endpoints_pass_server_custom_labels(client, db_session, monkeypa
     choice = Question(content="CHOICESTEM", question_type="single_choice", difficulty="easy")
     db_session.add_all([q, choice])
     db_session.commit()
-    monkeypatch.setitem(main.METADATA_CACHE, "question_types", TYPES)
+    monkeypatch.setattr(main, "METADATA_CACHE", {**main.METADATA_CACHE, "question_types": TYPES})
     seen = []
 
     def fake_compile(tex, *args, **kwargs):
@@ -122,7 +122,7 @@ def test_export_endpoints_pass_server_custom_labels(client, db_session, monkeypa
         assert tex.index("ENDPOINTSTEM") < tex.index("CHOICESTEM")
         return b"%PDF-1.7\nfixture", ""
 
-    monkeypatch.setattr(main, "compile_tex_to_pdf", fake_compile)
+    monkeypatch.setattr("mathbank.paper_export_api.compile_tex_to_pdf", fake_compile)
     response = client.post(f"/api/paper/export/{endpoint}", headers={"X-Local-Token": main.LOCAL_TOKEN}, json={
         "title": "自定义题型", "paper_type": paper_type,
         "section_order": ["calculation", "single_choice"],

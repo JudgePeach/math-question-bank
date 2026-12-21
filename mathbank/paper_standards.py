@@ -202,6 +202,9 @@ def build_paper_standard_context(teacher_prompt, filters=None, candidates=None):
     explicit, forbidden = _topics(prompt)
     filter_text = " ".join(str(filters.get(key, "") or "")[:300] for key in (
         "compulsory", "chapter", "knowledge", "category_compulsory", "category_chapter", "category_knowledge"))
+    groups = filters.get("blueprint") or []
+    filter_text += " " + " ".join(row.get(field, "") for row in groups if isinstance(row, dict)
+                                    for field in ("chapter", "knowledge") if isinstance(row.get(field), str))
     structural, _negative = _topics(filter_text)
     if forbidden & structural:
         context["warnings"].append("教师进度限制与部分筛选主题存在冲突，请核对当前范围；未放宽原有筛选。")
@@ -219,6 +222,10 @@ def build_paper_standard_context(teacher_prompt, filters=None, candidates=None):
         context["warnings"].append("未能可靠定位具体课程主题，本次仅提供通用命题要求。")
     allowed_courses = {"compulsory", "selective_compulsory"}
     compulsory_filter = str(filters.get("compulsory", filters.get("category_compulsory", "")) or "")
+    if not compulsory_filter and groups:
+        books = {row.get("compulsory", "") for row in groups if isinstance(row, dict)}
+        if books and "" not in books:
+            compulsory_filter = " ".join(sorted(books))
     if context["mode"] == "academic":
         allowed_courses = {"compulsory"}
     elif compulsory_filter and "必修" in compulsory_filter and not re.search(r"选择性|选修", compulsory_filter):

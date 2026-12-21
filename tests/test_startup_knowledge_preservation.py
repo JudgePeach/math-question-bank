@@ -1,5 +1,6 @@
 """Startup must preserve chapter-level, custom and cross-version classification."""
 import pytest
+from mathbank.curriculum_api import heal_database_curriculum_names
 from mathbank.curriculums import CURRICULUM_NAMES, load_curriculum
 from mathbank.database import Question, QuestionCurriculum
 
@@ -26,11 +27,10 @@ def seed(session, compulsory, chapter, knowledge, version='A'):
     ('必修二','8. 立体几何初步',None),
 ])
 def test_startup_preserves_stored_question_and_mirror_labels(db_session,compulsory,chapter,knowledge):
-    import main
     question,mirror=seed(db_session,compulsory,chapter,knowledge)
     original=(question.category_knowledge,mirror.knowledge)
-    main.heal_database_curriculum_names()
-    main.heal_database_curriculum_names()
+    heal_database_curriculum_names()
+    heal_database_curriculum_names()
     db_session.expire_all()
     assert (question.category_compulsory,question.category_chapter)==(compulsory,chapter)
     assert (question.category_knowledge,mirror.knowledge)==original
@@ -41,22 +41,20 @@ def test_startup_preserves_stored_question_and_mirror_labels(db_session,compulso
 
 @pytest.mark.parametrize('version',list(CURRICULUM_NAMES))
 def test_startup_preserves_each_textbook_version(db_session,version):
-    import main
     tree=load_curriculum(version)
     comp,chapter,knowledge=next((comp,chapter,leaves[0])
         for comp,chapters in tree.items() for chapter,leaves in chapters.items() if leaves)
     question,mirror=seed(db_session,comp,chapter,knowledge,version)
     # The active preset must not decide which labels survive in other versions.
-    main.heal_database_curriculum_names()
+    heal_database_curriculum_names()
     db_session.expire_all()
     assert question.category_knowledge==mirror.knowledge==knowledge
     assert mirror.version_code==version
 
 
 def test_proven_book_aliases_still_normalize_without_changing_knowledge(db_session):
-    import main
     question,mirror=seed(db_session,'必修第二册','8. 立体几何初步','历史章节标签')
-    main.heal_database_curriculum_names()
+    heal_database_curriculum_names()
     db_session.expire_all()
     assert question.category_compulsory==mirror.compulsory=='必修二'
     assert question.category_knowledge==mirror.knowledge=='历史章节标签'
@@ -64,13 +62,17 @@ def test_proven_book_aliases_still_normalize_without_changing_knowledge(db_sessi
 
 def test_actual_post_startup_path_preserves_labels(db_session,monkeypatch):
     import main
+    from mathbank import library_maintenance
     question,mirror=seed(db_session,'必修二','8. 立体几何初步','8. 立体几何初步')
-    monkeypatch.setattr(main.time,'sleep',lambda seconds:None)
-    monkeypatch.setattr(main,'create_full_backup_if_due',lambda:None)
-    monkeypatch.setattr(main,'clean_orphaned_images',lambda:None)
-    monkeypatch.setattr(main,'recalibrate_usage_counts',lambda:None)
-    monkeypatch.setattr(main,'rebuild_all_missing_fingerprints',lambda *a,**kw:{'backfilled':0})
+    from types import SimpleNamespace
+    stop = SimpleNamespace(wait=lambda _seconds: False, is_set=lambda: False)
+    backups = SimpleNamespace(stop=stop, run_once=lambda: None, poll=lambda: None)
+    monkeypatch.setattr(library_maintenance, 'threading', SimpleNamespace(
+        Thread=lambda **_kwargs: SimpleNamespace(start=lambda: None)))
+    monkeypatch.setattr(library_maintenance,'clean_orphaned_images',lambda *_:None)
+    monkeypatch.setattr(library_maintenance,'recalibrate_usage_counts',lambda:None)
+    monkeypatch.setattr(library_maintenance,'rebuild_all_missing_fingerprints',lambda *a,**kw:{'backfilled':0})
     monkeypatch.setattr(main,'print_optional_tool_diagnostics',lambda:None)
-    main.start_startup_cleanup()
+    main.start_startup_cleanup(backups)
     db_session.expire_all()
     assert question.category_knowledge==mirror.knowledge=='8. 立体几何初步'

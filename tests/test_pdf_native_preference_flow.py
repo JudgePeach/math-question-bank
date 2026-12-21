@@ -32,7 +32,7 @@ def test_complete_native_source_does_not_call_any_vision_stage(monkeypatch, stra
     monkeypatch.setattr(helper, '_PDF_INSPECTOR_AVAILABLE', True)
     monkeypatch.setattr(helper, 'pdf_inspector', SimpleNamespace(extract_pages_markdown=lambda *a, **k:
         SimpleNamespace(pages=[SimpleNamespace(page=0, markdown=source, needs_ocr=False)])))
-    monkeypatch.setattr(main, 'inspect_and_extract_pdf', helper.inspect_and_extract_pdf)
+    monkeypatch.setattr('mathbank.document_pdf_worker.inspect_and_extract_pdf', helper.inspect_and_extract_pdf)
 
     def forbidden(*a, **k):
         pytest.fail('Reliable native content must not be retranscribed by a visual model')

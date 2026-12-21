@@ -1072,3 +1072,29 @@ def test_image_layout_rewrites_reuse_package_mapping_and_skip_empty_layouts():
     assert rewrite_image_layout_paths({}, replacements) == {}
     assert rewrite_image_layout_paths({"figure.png": {"align": "left", "size": "small"}}, replacements,
         image_keys={"figure.png": "shared.png"}) == {"shared.png": {"align": "left", "size": "small"}}
+
+
+def test_vector_preview_and_paths_survive_library_round_trip(tmp_path):
+    from mathbank.vector_figures import from_svg, vector_svg
+    raw = from_svg(b'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">'
+                   b'<circle cx="50" cy="50" r="30" fill="none" stroke="black"/></svg>')
+    assert raw and vector_svg(raw)
+    images = tmp_path / "source-images"
+    images.mkdir()
+    (images/"shape.png").write_bytes(raw)
+    archive = tmp_path / "vector.zip"
+    url = "/static/uploads/shape.png"
+    with isolated_db(tmp_path/"source.db") as db:
+        question = Question(content=f"求面积 ![]({url})", source="几何", question_type="detailed_answer")
+        question.image_paths = [url]
+        db.add(question)
+        db.commit()
+        transfer.export_library_zip(db, archive, uploads_dir=images)
+    target = tmp_path/"target-images"
+    with isolated_db(tmp_path/"target.db") as db:
+        receipt = transfer.import_library_zip(db, archive, uploads_dir=target)
+        assert receipt["image_count"] == 1
+        q = db.query(Question).one()
+        assert q.image_paths[0] in q.content
+        imported = (target/Path(q.image_paths[0]).name).read_bytes()
+        assert imported == raw and vector_svg(imported) == vector_svg(raw)

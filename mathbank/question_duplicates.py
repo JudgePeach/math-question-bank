@@ -677,7 +677,8 @@ def _consume_optional_label(value: str, cursor: int) -> int:
     return cursor
 
 
-def _split_choice_items(body: str) -> tuple[str, ...]:
+def _split_choice_items(body: str, *, keep_empty: bool = False) -> tuple[str, ...]:
+    """Keep empty top-level items only for intake diagnostics, never for fingerprints."""
     item_positions: list[tuple[int, int]] = []
     brace_depth = 0
     nested_environment_depth = 0
@@ -718,7 +719,7 @@ def _split_choice_items(body: str) -> tuple[str, ...]:
             else len(body)
         )
         choice = _OPTION_LABEL_RE.sub("", body[content_start:content_end]).strip()
-        if choice:
+        if choice or keep_empty:
             choices.append(choice)
     return tuple(choices)
 

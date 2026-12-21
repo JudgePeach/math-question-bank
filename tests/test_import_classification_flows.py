@@ -36,7 +36,7 @@ def test_split_uses_one_curriculum_snapshot_and_keeps_actual_chapter_title(monke
         reads.append(True)
         return current
     monkeypatch.setattr(main, "get_current_curriculum", catalogue)
-    monkeypatch.setattr(main, "resolve_text_provider", lambda _model: provider())
+    monkeypatch.setattr("mathbank.paper_parse.resolve_text_provider", lambda _model: provider())
     question = {"content": "这组数据的极差为多少？", "answer_markdown": "D",
         "category_compulsory": "必修二", "category_chapter": "统计",
         "category_knowledge": "9.2 用样本估计总体", "referenced_images": [],
@@ -46,7 +46,7 @@ def test_split_uses_one_curriculum_snapshot_and_keeps_actual_chapter_title(monke
         current.clear()
         current["另一册"] = {"另一章": []}
         return SimpleNamespace(json=lambda: completion([question]))
-    monkeypatch.setattr(main, "post_chat_completion", post)
+    monkeypatch.setattr("mathbank.paper_parse.post_chat_completion", post)
     diagnostics = {}
     result = main.parse_paper_text_internal("1. 这组数据的极差为多少？", False,
         preserve_source_answers=True, diagnostics=diagnostics)

@@ -18,4 +18,4 @@ def render_qa_visibility(html: str, *, enabled: bool) -> str:
     html = re.sub(
         r"<!-- QA_START -->.*?<!-- QA_END -->", "", html, flags=re.DOTALL,
     )
-    return html.replace('<html lang="zh-CN">', '<html lang="zh-CN" class="qa-disabled">', 1)
+    return html.replace('<html lang="zh-CN"', '<html lang="zh-CN" class="qa-disabled"', 1)

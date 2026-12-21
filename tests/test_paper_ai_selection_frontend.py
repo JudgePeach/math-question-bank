@@ -167,3 +167,58 @@ def test_reference_exams_are_lazy_retryable_and_rendered_as_text():
   window.updatePaperAiReferenceMode('none');assert(nodes.paperAiReferenceKey.disabled);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """)
+
+
+def test_group_rules_counts_and_reviewed_adoptions():
+    run_ui(r"""
+(async()=>{
+  const store=window.PaperStore;
+  nodes.paperAiPromptInput.value='';
+  const first={compulsory:'必修一',chapter:'函数',knowledge:'',knowledge_point_code:'kp1',point:'函数定义域',question_type:'',difficulty:'',count:'2'};
+  const second={compulsory:'',chapter:'',knowledge:'',knowledge_point_code:'',point:'',question_type:'single_choice',difficulty:'easy_error',count:1};
+  store.aiBlueprint=[first,second];
+  const summary={requested:3,selected:2,shortfall:1,groups:[
+    {index:0,requested:2,selected:1,shortfall:1,ids:[2]}, {index:1,requested:1,selected:1,shortfall:0,ids:[3]}
+  ]};
+  let calls=0, reviews=0;
+  global.fetch=async(url,options)=>{
+    calls++;const request=JSON.parse(options.body);
+    assert.equal(request.limit,3);assert.equal(request.prompt,'');assert.equal(request.include_alternatives,true);
+    assert.equal(request.chapter,'函数');assert.deepEqual(request.blueprint[0],{
+      compulsory:'必修一',chapter:'函数',knowledge:'',knowledge_point_code:'kp1',question_type:'',difficulty:'',count:2});
+    return success({status:'success',data:[{id:2},{id:3}],selection_summary:summary});
+  };
+  window.reviewPaperSelection=async(data,current)=>{
+    assert(current());reviews++;
+    data.data=[{id:4}];data.adoptions={2:4};
+    return true;
+  };
+  await window.triggerAiPaperSelect();
+  assert.equal(reviews,1);assert.deepEqual(store.cart.map(q=>q.id),[1,4]);
+  assert.deepEqual(store.meta.ai_selection_summary.groups.map(g=>g.added_ids),[[4],[]]);
+  assert(store.meta.ai_selection_summary.groups[0].label.includes('函数定义域'));
+  const before=store.cart.length;
+  // Out-of-catalogue text must never silently become a request for any point.
+  first.point='不存在';first.knowledge_point_code='';await window.triggerAiPaperSelect();assert(toasts.at(-1).message.includes('从目录'));
+  first.point='';second.count=0;await window.triggerAiPaperSelect();assert(toasts.at(-1).message.includes('整数'));
+  second.count=30;await window.triggerAiPaperSelect();assert(toasts.at(-1).message.includes('合计'));
+  store.aiBlueprint=[{point:'',count:1}];await window.triggerAiPaperSelect();assert(toasts.at(-1).message.includes('条件'));
+  store.aiBlueprint=Array(11).fill(second);await window.triggerAiPaperSelect();assert(toasts.at(-1).message.includes('10'));
+  assert.equal(store.cart.length,before);assert.equal(calls,1);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+""")
+
+
+def test_group_edit_while_reviewing_discards_result():
+    run_ui(r"""
+(async()=>{
+  const store=window.PaperStore;
+  store.aiBlueprint=[{point:'',knowledge_point_code:'',difficulty:'easy_error',count:1}];
+  global.fetch=async()=>success({status:'success',data:[{id:20}],selection_summary:{requested:1}});
+  window.reviewPaperSelection=async(data,current)=>{
+    assert(current()); store.aiBlueprint[0].difficulty='hard'; assert(!current());return true;
+  };
+  await window.triggerAiPaperSelect();assert.deepEqual(store.cart.map(q=>q.id),[1]);
+  assert.equal(savedCart,0);assert.equal(savedMeta,0);assert(toasts.at(-1).message.includes('已变化'));
+})().catch(error=>{console.error(error);process.exitCode=1;});
+""")

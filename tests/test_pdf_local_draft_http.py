@@ -19,6 +19,7 @@ def fixture():
 
 
 SCENARIO = r'''
+from mathbank import paper_parse
 bodies={n:f"原题{n}完整条件$x_{{{n}}}={n}$。" for n in range(1,20)}
 bodies[1]="第一题原文独立填空宏$\\fillin$及分式$\\frac{1}{2}$必须原样保留。"
 answers={n:f"第{n}题原版解答$x_{{{n}}}+1={n+1}$。" for n in range(1,20)}
@@ -33,7 +34,7 @@ if CASE.startswith("provider_"):
     captured="snapshot-A" if CASE=="provider_A_to_B" else "snapshot-B"
     changed="snapshot-B" if captured=="snapshot-A" else "snapshot-A"
     current=[captured]
-    main.resolve_text_provider=lambda *_a,**_kw:providers[current[0]]
+    paper_parse.resolve_text_provider = document_pdf_worker.resolve_text_provider = lambda *_a,**_kw:providers[current[0]]
     original_save=main.DOCUMENT_PROJECTS.save_stage
     def save_after_provider_capture(project_id,stage,*args,**kwargs):
         result=original_save(project_id,stage,*args,**kwargs)
@@ -74,7 +75,7 @@ def metadata_post(config,payload,**kwargs):
     return Reply({"items":[{"id":row["id"],"question_type":"detailed_answer","difficulty":"normal",
         "category_compulsory":"必修二","category_chapter":"统计","category_knowledge":"9.2 用样本估计总体"}
         for row in reversed(data["items"])]})
-main.post_chat_completion=metadata_post
+paper_parse.post_chat_completion = document_pdf_worker.post_chat_completion = metadata_post
 main.parse_paper_text_internal=lambda *_a,**_kw:(_ for _ in()).throw(AssertionError("No full-body parser in project default"))
 with TestClient(main.app)as client:
     client.headers.update({"X-Local-Token":main.LOCAL_TOKEN})
@@ -151,7 +152,7 @@ with TestClient(main.app)as client:
                     expected=deepcopy(historical["questions"])
                     for row in expected:row.setdefault("import_item_id",row["project_card_id"])
         if providers:current[0]=captured
-        main.post_chat_completion=lambda *_a,**_kw:(_ for _ in()).throw(AssertionError("Accepted draft replay must not POST"))
+        paper_parse.post_chat_completion = document_pdf_worker.post_chat_completion = lambda *_a,**_kw:(_ for _ in()).throw(AssertionError("Accepted draft replay must not POST"))
         response=client.post(f"/api/document-projects/{pid}/analyze")
         second=terminal(client,response.json()["task_id"])
         assert second["status"]=="completed",second.get("error")

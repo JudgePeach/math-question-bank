@@ -14,6 +14,7 @@ isolated HTTP and browser tests cover the observable behavior.
 import ast
 from copy import deepcopy
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -40,8 +41,29 @@ FUNCTION_HASHES = {
 }
 
 # Reviewed routing after the 2026-11-17 PDF workflow changes. The original
-# upstream digest above remains fixed for provenance.
-PDF_WORKFLOW_AST = "eac2053aa39419305dd9f1e42e738dad102d8e07c2a44364a7989b689710d8c3"
+# upstream digest above remains fixed for provenance. Before the worker split,
+# the complete run function had digest eac2053aa39419305dd9f1e42e738dad102d8e07c2a44364a7989b689710d8c3.
+# Hash the worker and its extracted stages together so moving a guard into a helper
+# cannot drop that guard from the regression contract.
+PDF_WORKER_STAGES_AST = "69eb9ea42fe77c31a0172d1ee665f563717a855950b64322811a6e78c180808d"
+
+
+def _without_import_review_increment(filename, source):
+    """Undo exactly the reviewed Word/PDF recovery integration for comparison.
+
+    Fixed [line, new block, prior block] records, independent of Git and
+    the running modules. Both the block and its insertion site are checked.
+    No change to the frozen AST or original module digests below.
+    """
+    changes = json.loads((ROOT / "tests/fixtures/pdf_import_review_delta.json").read_text(encoding="utf-8"))
+    assert set(changes) == {"document_pdf_worker.py", "pdf_source_verify.py", "pdf_page_vision.py"}
+    lines = source.splitlines(keepends=True)
+    for line, current, prior in reversed(changes[filename]):
+        start = line - 1
+        end = start + len(current.splitlines())
+        assert current and start >= 0 and "".join(lines[start:end]) == current, (filename, line)
+        lines[start:end] = prior.splitlines(keepends=True)
+    return "".join(lines)
 
 
 def _ast_key(node):
@@ -126,6 +148,9 @@ def _replace_statement_block(node, current, original, *, count=1):
 def _upstream_function_copy(node):
     node = deepcopy(node)
     if node.name == "parse_paper_text_internal":
+        index = [arg.arg for arg in node.args.kwonlyargs].index("get_current_curriculum")
+        assert node.args.kw_defaults.pop(index) is None
+        node.args.kwonlyargs.pop(index)
         model_config = [(arg, value) for arg, value in zip(node.args.kwonlyargs, node.args.kw_defaults)
                         if arg.arg == "model_config"]
         assert len(model_config) == 1 and _ast_key(model_config[0][1]) == _ast_key(ast.Constant(value=""))
@@ -160,6 +185,15 @@ for question in parsed_questions:
             "validate_import_knowledge(parsed_questions, curriculum, diagnostics=diagnostics)",
             "validate_import_knowledge(parsed_questions, get_current_curriculum())", count=2)
     elif node.name == "post_process_pdf_parsed_questions":
+        # Only the two filesystem dependencies moved from process globals into
+        # required keyword-only parameters; preserve the upstream body check.
+        for arg_name, original_name in (("temp_upload_dir", "TMP_UPLOAD_DIR"), ("upload_url_prefix", "UPLOAD_DIR_REL")):
+            index = next(i for i, arg in enumerate(node.args.kwonlyargs) if arg.arg == arg_name)
+            assert node.args.kw_defaults.pop(index) is None
+            node.args.kwonlyargs.pop(index)
+            for ref in ast.walk(node):
+                if isinstance(ref, ast.Name) and ref.id == arg_name:
+                    ref.id = original_name
         _replace_statement_block(node, '''
 knowledge_catalog = (load_ai_knowledge_catalog() if any(
     not hasattr(question.get("knowledge_points"), "catalog") for question in parsed_questions) else [])
@@ -172,23 +206,30 @@ for question in parsed_questions:
 
 @pytest.mark.parametrize("function", FUNCTION_HASHES)
 def test_cloud_pdf_functions_allow_only_reviewed_increments_over_original_ast(function):
-    source = (ROOT / "main.py").read_text(encoding="utf-8")
+    owner = {
+        "run_pdf_parsing_task": "mathbank/document_pdf_worker.py",
+        "parse_page_range": "mathbank/document_pdf_worker.py",
+        "post_process_pdf_parsed_questions": "mathbank/document_questions.py",
+        "parse_paper_text_internal": "mathbank/paper_parse.py",
+    }[function]
+    source = (ROOT / owner).read_text(encoding="utf-8")
     functions = {node.name: node for node in ast.parse(source).body
                  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    if function == "run_pdf_parsing_task":
+        source = _without_import_review_increment("document_pdf_worker.py", source)
+        stages = [node for node in ast.parse(source).body if isinstance(node, (ast.ClassDef, ast.FunctionDef))]
+        assert hashlib.sha256(_ast_key(stages).encode()).hexdigest() == PDF_WORKER_STAGES_AST
+        return
     node = functions[function]
     original_source, original_ast = FUNCTION_HASHES[function]
     if function == "parse_page_range":
         assert hashlib.sha256(ast.get_source_segment(source, node).encode()).hexdigest() == original_source
     canonical = _upstream_function_copy(node)
-    expected_ast = PDF_WORKFLOW_AST if function == "run_pdf_parsing_task" else original_ast
-    assert hashlib.sha256(_ast_key(canonical).encode()).hexdigest() == expected_ast
+    assert hashlib.sha256(_ast_key(canonical).encode()).hexdigest() == original_ast
 
 
 def test_original_processor_has_no_new_local_draft_or_parallel_rules():
-    source = (ROOT / "main.py").read_text(encoding="utf-8")
-    function = next(node for node in ast.parse(source).body
-                    if isinstance(node, ast.FunctionDef) and node.name == "run_pdf_parsing_task")
-    body = ast.get_source_segment(source, function)
+    body = (ROOT / "mathbank" / "document_pdf_worker.py").read_text(encoding="utf-8")
     for name in ("execute_legacy_pdf_parse", "execute_pdf_local_draft", "structured_fragments",
                  "PdfFigurePipeline", "run_pdf_pipeline", "run_project_legacy_parse",
                  "request_pdf_parallel_split", "request_pdf_full_context_split"):
@@ -199,9 +240,9 @@ def test_original_processor_has_no_new_local_draft_or_parallel_rules():
     # The upstream source retained proven native/transcript metadata routing;
     # forcing every plan to full-body API would be another behavioral change.
     assert 'pdf_plan["mode"] in {"hybrid", "whole_metadata"}' in body
-    assert 'max_workers=min(len(pages_requiring_ocr), PDF_OCR_CAPACITY.total)' in body
+    assert 'max_workers=min(len(plan.pages_requiring_ocr), ocr_capacity.total)' in body
     assert "iter_pdf_page_requests(" in body
-    assert "PDF_OCR_CAPACITY.page_slot(input_bytes, check_cancelled=check_request_cancelled)" in body
+    assert "ocr_capacity.page_slot(input_bytes, check_cancelled=check_request_cancelled)" in body
 
 
 MODULE_HASHES = {
@@ -235,6 +276,25 @@ PDF_FIDELITY_MODULE_SHA256 = {'pdf_figures.py': '0040446c7e9e3f0d3c2a52090041e7b
 @pytest.mark.parametrize("filename", MODULE_HASHES)
 def test_cloud_pdf_modules_match_original_bytes(filename):
     content = (ROOT / "mathbank" / filename).read_bytes()
+    if filename == "pdf_figures.py":
+        # Only the two local vector-crop hooks are new. Retain the previous
+        # byte contract for candidate checks, slot selection and paid requests.
+        source = content.decode("utf-8")
+        for current, previous in (
+            ('            **({"vector_labels_extended": True} if refined.get("vector_labels_extended") else {}),\n', ''),
+            ('                    vector_options = ({"layout": (info, figure, figures)}\n'
+             '                                      if not info.get("full_page_image") and any(\n'
+             '                                          c.get("type") == "vector" for c in info["candidates"]) else {})\n'
+             '                    path = crop_pdf_figure(page, figure["bbox"], output_dir, url_prefix,\n'
+             '                                           f"pdf_figure_{task_id}_{page_index}_{figure[\'id\']}", **vector_options)',
+             '                    path = crop_pdf_figure(page, figure["bbox"], output_dir, url_prefix,\n'
+             '                                           f"pdf_figure_{task_id}_{page_index}_{figure[\'id\']}")'),
+        ):
+            assert source.count(current) == 1
+            source = source.replace(current, previous)
+        content = source.encode("utf-8")
+    if filename in {"pdf_source_verify.py", "pdf_page_vision.py"}:
+        content = _without_import_review_increment(filename, content.decode("utf-8")).encode("utf-8")
     if filename in PDF_FIDELITY_MODULE_SHA256:
         assert hashlib.sha256(content).hexdigest() == PDF_FIDELITY_MODULE_SHA256[filename]
         return
@@ -313,6 +373,19 @@ def test_cloud_pdf_paid_prompt_outputs_match_original_golden(name):
         "region_text": lambda: prompts.build_pdf_region_vision_prompt(regions, include_figures=False),
     }
     value = values[name]()
+    if name == "page_vision":
+        wire_example = (
+            r'转义示例（不抄内容）：{"markdown":"第一行\n$x\\ne 0$，$\\frac{1}{x}$，$\\begin{cases}x=1\\\\y=2\\end{cases}$"}。'
+            r"公式命令在JSON中以两个反斜杠开头，公式内不得用换行符代替反斜杠。代数式、关系符和负号逐个核对。"
+        )
+        assert value.count(wire_example) == 1
+        value = value.replace(wire_example, "")
+        continuation = (
+            "跨页例外：本页末只有前三项时，choices内只写所见三项并闭合，下一页首单独的（D）保留原标号。"
+            "page_complete只核对本页可见内容，正常跨页不算缺失，不猜补或在正文加说明。"
+            "保留原题号形式，主问题、分节标题和答案区各题分别另起一行。tabular列数须与每行实际单元格数一致。同题多空在同一个原题号下依次抄录。warnings只列未解决的疑点，不重复描述正常排版或已解释的候选。")
+        assert value.count(continuation) == 1
+        value = value.replace(continuation, "")
     if name in {"parse_extract", "parse_generate"}:
         from mathbank.ai_knowledge_points import build_ai_knowledge_prompt
         addition = build_ai_knowledge_prompt()

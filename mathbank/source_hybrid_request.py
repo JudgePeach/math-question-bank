@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
 import json
+import re
 
 from mathbank.ai_providers import apply_model_thinking_policy
 from mathbank.ai_knowledge_points import (
@@ -42,12 +43,42 @@ class SourceHybridPermanentRequestError(ValueError):
     """A second request with the same configuration cannot repair this failure."""
 
 
+def _bound_answer(group, originals):
+    """Retain one independently bound PDF or XML answer as a draft.
+
+    The glyph is explicitly *not* certified. The ordinary visual check remains
+    responsible for it. Cross-question dependencies, images and conflicting
+    answer ranges must still use the original stricter split contract.
+    """
+    if (group["id"].startswith("PHG_") and group.get("retain_transcribed_answer") is True
+            and group.get("source_basis") == "first_pass_transcription"
+            and len(group["question_ids"]) == 1 and group["reasons"] == ["pdf_snapshot_page_requires_review"]):
+        # The sealed PDF plan identifies clean pages or an explicitly
+        # aligned formula awaiting an independent check.
+        return originals[group["question_ids"][0]]
+    if (not group["id"].startswith("WHG_") or len(group["question_ids"]) != 1
+            or set(group["reasons"]) != {"native_extraction_risk", "unresolved_source_marker"}):
+        return None
+    q = originals[group["question_ids"][0]]
+    bounds = q["answer_source_range"]
+    raw = q["raw_answer"]
+    if (bounds and bounds[0] == q["source_range"][1] and q["answer_markdown"]
+            and group["owned_ranges"] == [q["source_range"], bounds]
+            and raw.lstrip().startswith("【答案】") and raw.count("【答案】") == 1
+            and re.search(r"(?m)^[ \t]*【(?:详解|解析|分析)】", raw)
+            and re.search(r"[\ufffd\ue000-\uf8ff]", raw)
+            and not embedded_question_assets(raw) and "!" not in raw and r"\includegraphics" not in raw):
+        return q
+    return None
+
+
 def build_source_hybrid_messages(plan: dict, curriculum: dict, groups: list[dict], *,
                                  source_label="文档", knowledge_catalog=None) -> tuple[list[dict], dict]:
     """Build one bounded envelope. Context is shared; source is never truncated."""
     context, items, risks, locks = [], [], [], {}
     knowledge_catalog = load_ai_knowledge_catalog() if knowledge_catalog is None else knowledge_catalog
     metadata_instructions = None
+    originals = {q["id"]: q for q in plan["_inspection"]["questions"]}
     for group in groups:
         if group["route"] == "metadata":
             messages = build_source_metadata_messages(group["_source_metadata_plan"], curriculum, knowledge_catalog)
@@ -74,10 +105,22 @@ def build_source_hybrid_messages(plan: dict, curriculum: dict, groups: list[dict
             raw = "".join(plan["source"][slice(*value)] for value in bounds)
             locked, group_locks = lock_visible_math(raw, group["id"])
             locks[group["id"]] = (raw, group_locks)
-            risks.append({"group_id": group["id"], "source_ids": group["question_ids"],
-                          "source_numbers": group["source_numbers"], "source_markdown": locked})
-    split_rules = build_pdf_parse_system_prompt(curriculum, False, knowledge_catalog).split("【输出约束与 JSON 格式】", 1)[0]
-    if metadata_instructions is not None:
+            packet = {"group_id": group["id"], "source_ids": group["question_ids"],
+                      "source_numbers": group["source_numbers"], "source_markdown": locked}
+            retained = _bound_answer(group, originals)
+            if retained:
+                # Lock IDs in the stem must stay unchanged. The full source
+                # and full set of locks are used when checking the response.
+                before = "".join(plan["source"][slice(*r)] for r in bounds
+                                 if r[1] <= retained["answer_source_range"][0])
+                after = "".join(plan["source"][slice(*r)] for r in bounds
+                                if r[0] >= retained["answer_source_range"][1])
+                packet.update(source_markdown=lock_visible_math(before, group["id"])[0] + "\n\n" + after,
+                              retained_answer_context=retained["answer_markdown"])
+            risks.append(packet)
+    split_rules = (build_pdf_parse_system_prompt(curriculum, False, knowledge_catalog)
+                   .split("【输出约束与 JSON 格式】", 1)[0] if risks else "")
+    if split_rules and metadata_instructions is not None:
         # Metadata already supplies this exact frozen directory to both routes.
         split_rules = split_rules.replace(build_ai_knowledge_prompt(knowledge_catalog), "", 1)
     system = (
@@ -99,6 +142,19 @@ def build_source_hybrid_messages(plan: dict, curriculum: dict, groups: list[dict
           "缺少某类输入时其items/splits为空数组。保留风险标记及其原预览，不猜测恢复未知公式，"
           "不补写原文没有的解答；原版答案以[EXTRACTED_ORIGINAL]开头。"
     )
+    if any("retained_answer_context" in group for group in risks):
+        system += ("\n例外：含 retained_answer_context 的组，原解已按原题号逐字保留，仅作理解与分类依据。"
+                   "只拆题干，必须返回空字符串 answer_markdown，禁止重抄、修改或猜补该原解。")
+    if items and not risks:
+        # No OCR reformatting, answer extraction or group splitting is
+        # requested here. Do not send a second set of competing instructions.
+        system = (metadata_instructions +
+            "\n仅标注 metadata_items。每个 id 对应一个原题。evidence 仅用一个连续原文字符串，"
+            "多问的原文引用放在 target_evidence 数组。没有原解步骤时只标 main，不推测辅助方法。"
+            '只返回完整 JSON 对象 {"metadata":{"items":[{"id":"输入id","question_type":"题型",'
+            '"category_compulsory":"目录册别","category_chapter":"目录章节",'
+            '"category_knowledge":"该章真实小节或空字符串","difficulty":"难度","knowledge_points":[]}]},"splits":[]}。'
+            "不得回传或改写题文、原解和图片。")
     user = json.dumps({"document_context": context, "metadata_items": items, "split_groups": risks},
                       ensure_ascii=False, separators=(",", ":"))
     if len(system) + len(user) > MAX_METADATA_MESSAGE_CHARACTERS:
@@ -109,6 +165,17 @@ def build_source_hybrid_messages(plan: dict, curriculum: dict, groups: list[dict
 def _adopt_parts(parsed: dict, groups: list[dict], locks: dict, curriculum: dict, normalize_fillin,
                  original_questions: list[dict], original_source: str, knowledge_catalog=None):
     originals = {q["id"]:q for q in original_questions}
+    # Some structured completions close the metadata object one level
+    # late. Only this exact, lossless wrapper is unambiguous. Leave all
+    # source ID, owned-answer and body checks below intact.
+    if (isinstance(parsed, dict) and set(parsed) == {"metadata"}
+            and isinstance(parsed["metadata"], dict)
+            and set(parsed["metadata"]) == {"items", "splits"}):
+        inner = parsed["metadata"]
+        parsed = {"metadata": {"items": inner["items"]}, "splits": inner["splits"]}
+    if (all(group["route"] == "metadata" for group in groups)
+            and isinstance(parsed, dict) and set(parsed) == {"metadata"}):
+        parsed = {**parsed, "splits": []}
     if (not isinstance(parsed, dict) or not {"metadata", "splits"} <= set(parsed)
             or set(parsed) - {"metadata", "splits"} - _HARMLESS_METADATA_FIELDS):
         raise SourceMetadataIdentityError("混合结果外层无效，未采用不完整来源身份。")
@@ -168,8 +235,19 @@ def _adopt_parts(parsed: dict, groups: list[dict], locks: dict, curriculum: dict
                         raise SourceMetadataIdentityError("风险题ID未知或重复，未采用冲突来源。")
                     indexed[qid] = candidate
                 ordered = [deepcopy(indexed[qid]) for qid in group["question_ids"]]
+                retained = _bound_answer(group, originals)
+                if retained:
+                    if ordered[0].get("answer_markdown") != "":
+                        raise SourceMetadataIdentityError("本地保留的原答案收到冲突内容，未采用模型改写。")
+                    ordered[0]["answer_markdown"] = "[EXTRACTED_ORIGINAL]" + retained["answer_markdown"]
                 questions = parse_paper_completion({"choices":[{"finish_reason":"stop",
                     "message":{"content":json.dumps({"questions":ordered}, ensure_ascii=False)}}]})
+                if (retained and group.get("retain_review_draft")
+                        and ordered[0]["content"] == retained["content"]):
+                    # The generic split parser can reformat item separators.
+                    # A frozen passage used as evidence must remain verbatim.
+                    questions[0]["content"] = ordered[0]["content"]
+                    questions[0]["answer_markdown"] = ordered[0]["answer_markdown"]
                 normalize_import_classifications(questions, curriculum)
                 owned_source = "".join(original_source[slice(*bounds)] for bounds in group["owned_ranges"])
                 allowed_images = set(embedded_question_assets(owned_source))
@@ -233,12 +311,22 @@ def request_source_hybrid(plan: dict, curriculum: dict, *, provider, post,
         try:
             messages, locks = build_source_hybrid_messages(
                 plan, curriculum, groups, source_label=source_label, knowledge_catalog=knowledge_catalog)
+            references = None
+            if diagnostics_key == "pdf_hybrid":
+                from .pdf_metadata_transport import compact_pdf_metadata, expand_pdf_metadata
+                messages, references = compact_pdf_metadata(messages, plan, groups, curriculum, knowledge_catalog)
+                if (not report["calls"] and plan.get("reuse_policy", {}).get("retained_stem_characters")
+                        and (not references or len(references.drafts) != sum(g["route"] == "split" for g in groups))):
+                    raise SourceMetadataMessageBudgetError("不能按原计划保留题干，未发送混合请求。")
             payload = apply_model_thinking_policy({"model":provider.model_name, "messages":messages,
                 "response_format":{"type":"json_object"}, "temperature":0.2, "max_tokens":65536},
                 provider=provider, task="parse")
             report["calls"] += 1
             attempt = {"number":report["calls"], "group_ids":[g["id"] for g in groups], "usage":None}
             report["attempts"].append(attempt)
+            if references:
+                attempt["evidence_references"] = sum(map(len, references.lines.values()))
+                attempt["retained_review_drafts"] = len(references.drafts)
             response = post(provider, payload, timeout=PAPER_SPLIT_TIMEOUT_SECONDS,
                             check_status=False, retry_connection=False, allow_redirects=False)
             check_cancelled()
@@ -261,6 +349,8 @@ def request_source_hybrid(plan: dict, curriculum: dict, *, provider, post,
                 raise
             attempt["response_sha256"] = hashlib.sha256(raw.encode()).hexdigest()
             parsed = parse_review_response(raw)
+            if references:
+                parsed = expand_pdf_metadata(parsed, references)
             result = _adopt_parts(parsed, groups, locks, curriculum, normalize_fillin,
                                   plan["_inspection"]["questions"], plan["source"], knowledge_catalog)
             check_cancelled()

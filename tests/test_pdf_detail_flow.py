@@ -17,7 +17,7 @@ def test_details_are_registered_only_for_full_joint_pages(monkeypatch, mode):
     task_id = "details-flow-" + uuid4().hex
     main.DOCUMENT_TASKS.create(task_id, document_type="pdf", temp_assets=[])
     native = mode == "native"
-    monkeypatch.setattr(main, "inspect_and_extract_pdf", lambda *_a, **_k: {
+    monkeypatch.setattr("mathbank.document_pdf_worker.inspect_and_extract_pdf", lambda *_a, **_k: {
         "pdf_type": "scanned", "pages": [{"page_index": 0, "needs_ocr": not native,
                                            "markdown": "1. 测试 $B$。" if native else ""}],
     })
@@ -76,7 +76,7 @@ def test_first_ocr_symbol_risk_respects_existing_verification_switch(monkeypatch
     source = "1. 圆弧由若干段组成，求$A_3B_3$的长度。"
     output = source[3:]
     main.DOCUMENT_TASKS.create(task_id, document_type="pdf", temp_assets=[])
-    monkeypatch.setattr(main, "inspect_and_extract_pdf", lambda *_a, **_k: {
+    monkeypatch.setattr("mathbank.document_pdf_worker.inspect_and_extract_pdf", lambda *_a, **_k: {
         "pdf_type": "scanned", "pages": [{"page_index": 0, "needs_ocr": True, "markdown": ""}],
     })
     monkeypatch.setattr(pdf_native_regions, "plan_pdf_regions", lambda *_a, **_k: None)

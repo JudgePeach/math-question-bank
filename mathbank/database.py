@@ -757,6 +757,10 @@ class Paper(Base):
             meta = parsed_meta if isinstance(parsed_meta, dict) else {}
         except Exception:
             meta = {}
+        metadata_json = self.metadata_json
+        if "question_overrides" in meta:
+            meta.pop("question_overrides")
+            metadata_json = json.dumps(meta)
         return {
             "id": self.id,
             "title": self.title,
@@ -766,7 +770,7 @@ class Paper(Base):
             "show_secret": meta.get("show_secret", True),
             "show_notice": meta.get("show_notice", True),
             "section_order": normalize_section_order(meta.get("section_order")),
-            "metadata_json": self.metadata_json,
+            "metadata_json": metadata_json,
             "created_at": (self.created_at.isoformat() + "Z") if self.created_at else None
         }
 

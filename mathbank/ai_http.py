@@ -1,11 +1,14 @@
 """Shared HTTP transport helpers for AI provider requests."""
 
+import os
+import ssl
+from contextlib import asynccontextmanager
 from typing import Any, Dict, Optional, Protocol
 
+import httpx2
 import requests
 
-from .ai_responses import ResponsesAdapter, responses_payload
-
+from .ai_responses import AsyncResponsesAdapter, ResponsesAdapter, responses_payload
 
 class ChatProviderConfig(Protocol):
     provider_label: str
@@ -18,6 +21,10 @@ class AIProviderHTTPError(RuntimeError):
     """Raised when an AI provider returns a non-success HTTP response."""
 
 
+def _direct_provider(url: str) -> bool:
+    return any(domain in url.lower() for domain in ("aliyuncs.com", "siliconflow"))
+
+
 def robust_request_post(url: str, *, retry_connection: bool = True, **kwargs):
     """POST with a conservative proxy fallback.
 
@@ -26,10 +33,7 @@ def robust_request_post(url: str, *, retry_connection: bool = True, **kwargs):
     explicit proxy failure or a connection-establishment timeout.
     """
 
-    is_domestic = any(
-        domain in url.lower() for domain in ("aliyuncs.com", "siliconflow")
-    )
-    if is_domestic and "proxies" not in kwargs:
+    if _direct_provider(url) and "proxies" not in kwargs:
         kwargs["proxies"] = {"http": None, "https": None}
 
     try:
@@ -52,10 +56,7 @@ def robust_request_post(url: str, *, retry_connection: bool = True, **kwargs):
 def robust_request_get(url: str, **kwargs):
     """GET with the project's existing proxy-bypass retry behavior."""
 
-    is_domestic = any(
-        domain in url.lower() for domain in ("aliyuncs.com", "siliconflow")
-    )
-    if is_domestic and "proxies" not in kwargs:
+    if _direct_provider(url) and "proxies" not in kwargs:
         kwargs["proxies"] = {"http": None, "https": None}
 
     try:
@@ -81,6 +82,31 @@ def build_bearer_headers(api_key: str) -> Dict[str, str]:
     }
 
 
+def _chat_endpoint(provider: ChatProviderConfig) -> tuple[str, Dict[str, str]]:
+    if not provider.api_key:
+        raise ValueError(f"未配置对应的 API Key ({provider.credential_label})")
+    if not provider.chat_completions_url:
+        raise ValueError(f"未配置对应的 API Base ({provider.provider_label})")
+    return provider.chat_completions_url, build_bearer_headers(provider.api_key)
+
+
+@asynccontextmanager
+async def open_chat_completion(provider: ChatProviderConfig, payload: Dict[str, Any], *, timeout: float):
+    """Own one cancellable HTTP request, including connection and body reads."""
+    url, headers = _chat_endpoint(provider)
+    use_responses = getattr(provider, "api_protocol", "chat_completions") == "responses"
+    bundle = os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("CURL_CA_BUNDLE") or requests.certs.where()
+    verify = ssl.create_default_context(capath=bundle) if os.path.isdir(bundle) else ssl.create_default_context(cafile=bundle)
+    async with httpx2.AsyncClient(
+        headers=headers, timeout=timeout, verify=verify, trust_env=not _direct_provider(url),
+        follow_redirects=True,
+    ) as client:
+        async with client.stream("POST", url, json=responses_payload(payload) if use_responses else payload) as response:
+            if response.status_code != 200:
+                raise AIProviderHTTPError(f"{provider.provider_label} 接口错误: HTTP {response.status_code}")
+            yield AsyncResponsesAdapter(response) if use_responses else response
+
+
 def post_chat_completion(
     provider: ChatProviderConfig,
     payload: Dict[str, Any],
@@ -99,14 +125,11 @@ def post_chat_completion(
     they can preserve their existing SSE error format.
     """
 
-    if not provider.api_key:
-        raise ValueError(f"未配置对应的 API Key ({provider.credential_label})")
-    if not provider.chat_completions_url:
-        raise ValueError(f"未配置对应的 API Base ({provider.provider_label})")
-
+    url, headers = _chat_endpoint(provider)
     use_responses = getattr(provider, "api_protocol", "chat_completions") == "responses"
+
     request_kwargs = {
-        "headers": build_bearer_headers(provider.api_key),
+        "headers": headers,
         "json": responses_payload(payload) if use_responses else payload,
         "timeout": timeout,
     }
@@ -118,7 +141,7 @@ def post_chat_completion(
         request_kwargs["allow_redirects"] = False
 
     response = robust_request_post(
-        provider.chat_completions_url,
+        url,
         **request_kwargs,
     )
     if check_status and response.status_code != 200:

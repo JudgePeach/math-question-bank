@@ -43,11 +43,11 @@ def test_shutdown_requires_a_server_instance_header(client):
 
 
 def test_shutdown_accepts_current_instance_and_schedules_daemon_thread(client):
-    from main import _SHUTDOWN_SCHEDULED
+    from main import SERVER_CONTROL
 
-    _SHUTDOWN_SCHEDULED.clear()
+    SERVER_CONTROL.shutdown_scheduled.clear()
     try:
-        with patch("main.threading.Thread") as thread_class:
+        with patch("mathbank.server_control.threading.Thread") as thread_class:
             response = client.post(
                 "/api/shutdown",
                 headers={
@@ -64,7 +64,7 @@ def test_shutdown_accepts_current_instance_and_schedules_daemon_thread(client):
                 },
             )
     finally:
-        _SHUTDOWN_SCHEDULED.clear()
+        SERVER_CONTROL.shutdown_scheduled.clear()
 
     assert response.status_code == 200
     assert response.json()["status"] == "success"
@@ -74,7 +74,7 @@ def test_shutdown_accepts_current_instance_and_schedules_daemon_thread(client):
     assert thread_class.call_args.kwargs["daemon"] is True
     thread_class.return_value.start.assert_called_once_with()
     scheduled_target = thread_class.call_args.kwargs["target"]
-    with patch("main.time.sleep"), patch("main.signal.raise_signal") as raise_signal:
+    with patch("mathbank.server_control.time.sleep"), patch("mathbank.server_control.signal.raise_signal") as raise_signal:
         scheduled_target()
     raise_signal.assert_called_once_with(signal.SIGINT)
 
@@ -225,7 +225,7 @@ def test_api_categories(client):
     assert isinstance(response.json(), dict)
 
 
-def test_ai_classify_returns_coarse_form_without_question_type():
+def test_ai_classify_returns_coarse_form_without_question_type(client):
     provider = SimpleNamespace(
         api_key="test-key",
         api_base="https://example.invalid/v1",
@@ -252,16 +252,19 @@ def test_ai_classify_returns_coarse_form_without_question_type():
         ]
     }
 
-    with patch("main.resolve_text_provider", return_value=provider), patch(
-        "main.post_chat_completion", return_value=response
+    with patch("mathbank.ai_question_api.resolve_text_provider", return_value=provider), patch(
+        "mathbank.ai_question_api.post_chat_completion", return_value=response
     ), patch(
         "main.get_current_curriculum", return_value={"必修一": {"1. 集合": []}}
     ), patch(
-        "main.load_ai_knowledge_catalog", return_value=[{
+        "mathbank.ai_question_api.load_ai_knowledge_catalog", return_value=[{
             "code": "demo:set", "name": "集合", "original_name": "集合", "aliases": [],
         }]
     ):
-        from main import ai_classify
+        def ai_classify(content):
+            response = client.post("/api/ai/classify", data={"content": content}, headers={"X-Local-Token": LOCAL_TOKEN})
+            assert response.status_code == 200, response.text
+            return response.json()
 
         ai_result = ai_classify("设集合 $A=\\{1,2\\}$，判断下列说法。")
         fillin_result = ai_classify("实数 $a$ 的取值范围为\\fillin")
@@ -739,13 +742,12 @@ def test_paper_export_routes_forward_request_figure_size(client, db_session):
     }
     headers = {"X-Local-Token": LOCAL_TOKEN}
     with (
-        patch("main.build_latex_document", side_effect=capture_latex),
-        patch("main.collect_referenced_images", return_value=[]),
-        patch("main.create_tex_zip_package", return_value=b"PK-tex"),
-        patch("main.compile_tex_to_pdf", return_value=(b"%PDF-test", "")),
-        patch("main.create_full_bundle_zip_package", return_value=b"PK-bundle"),
-        patch("main.build_word_document", side_effect=capture_word),
-        patch("main.create_word_bundle_zip", return_value=b"PK-word"),
+        patch("mathbank.paper_export_api.build_latex_document", side_effect=capture_latex),
+        patch("mathbank.paper_export_api.create_tex_zip_package", return_value=b"PK-tex"),
+        patch("mathbank.paper_export_api.compile_tex_to_pdf", return_value=(b"%PDF-test", "")),
+        patch("mathbank.paper_export_api.create_full_bundle_zip_package", return_value=b"PK-bundle"),
+        patch("mathbank.paper_export_api.build_word_document", side_effect=capture_word),
+        patch("mathbank.paper_export_api.create_word_bundle_zip", return_value=b"PK-word"),
     ):
         for endpoint in (
             "/api/paper/export/tex",
@@ -789,15 +791,15 @@ def test_paper_export_routes_reject_incomplete_question_lists_before_building(
 
     with (
         patch(
-            "main.build_latex_document",
+            "mathbank.paper_export_api.build_latex_document",
             side_effect=AssertionError("invalid request reached LaTeX builder"),
         ) as latex_builder,
         patch(
-            "main.build_answer_sheet_latex",
+            "mathbank.paper_export_api.build_answer_sheet_latex",
             side_effect=AssertionError("invalid request reached answer sheet builder"),
         ) as answer_sheet_builder,
         patch(
-            "main.build_word_document",
+            "mathbank.paper_export_api.build_word_document",
             side_effect=AssertionError("invalid request reached Word builder"),
         ) as word_builder,
     ):
@@ -923,7 +925,7 @@ def test_question_persists_editable_tikz_assets_and_original_reference(client):
 
 def test_version_and_update_check_api(client):
     from unittest.mock import patch, MagicMock
-    from main import parse_version_tuple
+    from mathbank.settings_api import parse_version_tuple
     
     # 1. Test version tuple parser
     assert parse_version_tuple("v2.0.1") == (2, 0, 1)
@@ -979,7 +981,7 @@ def test_version_and_update_check_api(client):
 def test_solve_without_model_uses_saved_solver_and_shared_prompt(client):
     from mathbank.prompts import build_ai_solve_prompts
 
-    with patch.dict(os.environ, {"PREFER_SOLVE_MODEL": "DEEPSEEK/deepseek-chat", "DEEPSEEK_API_KEY": "fake"}), patch("main.post_chat_completion") as post:
+    with patch.dict(os.environ, {"PREFER_SOLVE_MODEL": "DEEPSEEK/deepseek-chat", "DEEPSEEK_API_KEY": "fake"}), patch("mathbank.ai_question_api.post_chat_completion") as post:
         post.return_value.json.return_value = {"choices": [{"message": {"content": "answer"}}]}
         response = client.post("/api/ai/solve", data={"content": "求 1+1", "question_type": "fill_in_blank"}, headers={"X-Local-Token": LOCAL_TOKEN})
         assert response.status_code == 200
@@ -990,9 +992,9 @@ def test_solve_without_model_uses_saved_solver_and_shared_prompt(client):
 
 
 def test_deepseek_ocr_settings_persist_and_support_older_clients(client, tmp_path, monkeypatch):
-    import main
+    from mathbank import settings_api
     env_path = tmp_path / '.env'
-    monkeypatch.setattr(main, 'ENV_FILE', env_path)
+    monkeypatch.setattr(settings_api, 'ENV_FILE', env_path)
     with patch.dict(os.environ, {'DEEPSEEK_API_KEY':'test-key', 'DEEPSEEK_OCR_MODEL':''}):
         assert client.get('/api/settings').json()['deepseek_model'] == 'deepseek-flash'
         response = client.post('/api/settings/save', data={
@@ -1013,10 +1015,10 @@ def test_deepseek_ocr_settings_persist_and_support_older_clients(client, tmp_pat
 
 
 def test_deepseek_ocr_model_rejects_env_line_injection(client, tmp_path, monkeypatch):
-    import main
+    from mathbank import settings_api
     env_path = tmp_path / '.env'
     env_path.write_text('DEEPSEEK_OCR_MODEL=deepseek-flash\n')
-    monkeypatch.setattr(main, 'ENV_FILE', env_path)
+    monkeypatch.setattr(settings_api, 'ENV_FILE', env_path)
     response = client.post('/api/settings/save', data={
         'deepseek_model':'deepseek-flash\nUNEXPECTED=1',
     }, headers={'X-Local-Token':LOCAL_TOKEN})

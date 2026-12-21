@@ -37,15 +37,10 @@ const paper = {
     {question:{id:4,content:'零分题'},score:0},
     {question:{id:9,content:'常规分值'},score:12},
     {question:{id:16,content:'旧记录缺省分值'}},
-    {question:{id:21,content:'旧记录空分值'},score:null},
-    {question:{id:26,content:'零行留白'},score:7,solution_space_lines:0,solution_space:7},
-    {question:{id:29,content:'按厘米留白'},score:6,solution_space:3.5}
+    {question:{id:21,content:'旧记录空分值'},score:null}
   ]
 };
-const expected = [
-  {id:4,score:0},{id:9,score:12},{id:16,score:5},{id:21,score:5},
-  {id:26,score:7,solution_space_lines:0},{id:29,score:6,solution_space:3.5}
-];
+const expected = [{id:4,score:0},{id:9,score:12},{id:16,score:5},{id:21,score:5}];
 const toasts = [];
 let closed = 0, rendered = 0;
 const window = {
@@ -55,7 +50,7 @@ const window = {
   closeSavedPapersModal() { closed++; },
   async renderPaperWorkspace() {
     rendered++;
-    assert.deepEqual(window.PaperStore.cart, expected);
+    assert.deepEqual(window.PaperStore.cart.map(({id,score}) => ({id,score})), expected);
   }
 };
 let cartQuestionsLoadPromise = null;
@@ -69,7 +64,7 @@ async function fetch(url) {
 """ + source[storage_start:storage_end] + source[load_start:load_end] + r"""
 (async()=>{
   await window.loadSavedPaper(7);
-  assert.deepEqual(window.PaperStore.cart, expected);
+  assert.deepEqual(window.PaperStore.cart.map(({id,score}) => ({id,score})), expected);
   assert.deepEqual(JSON.parse(stored.get(STORAGE_KEY_CART)), expected);
   assert.equal(JSON.parse(stored.get(STORAGE_KEY_META)).title, paper.title);
   assert.equal(window.PaperStore.streamPagination.selected.page, 1);

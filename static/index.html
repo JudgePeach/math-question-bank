@@ -1,15 +1,18 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-type="software">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>判桃MATH</title>
+    <title>MathBank · 数学备课工作台</title>
+    <meta name="description" content="在本地数学题库查找题目、编排试卷，或打开讲题台。">
+    <meta name="page-type" content="software">
+    <meta name="site-kind" content="software">
     <meta name="theme-color" content="#f5f7fb">
     <script>
         window.MathBankDefaultTheme = 'ocean';
         window.MathBankThemes = Object.freeze({
             obsidian: ['曜石黑', '#0f172a'], violet: ['罗兰紫', '#8b5cf6'],
-            ocean: ['深海蓝', '#0ea5e9'],
+            ocean: ['深海蓝', '#0ea5e9'], folio: ['青墨书页', '#314e43'],
             emerald: ['翡翠绿', '#10b981'], amber: ['琥珀橙', '#f59e0b'], crimson: ['朱砂红', '#ac3b30']
         });
     </script>
@@ -70,6 +73,7 @@
     
     <!-- KaTeX CSS & JS -->
     <link rel="stylesheet" href="/static/lib/katex/katex.min.css">
+    <link rel="stylesheet" href="/static/lib/fonts/stix/math.css">
     <script src="/static/lib/katex/katex.min.js"></script>
     <script src="/static/lib/katex/contrib/auto-render.min.js"></script>
     
@@ -79,9 +83,15 @@
     <script src="/static/lib/dompurify/purify.min.js"></script>
 
     <link rel="stylesheet" href="/static/css/app.css">
+    <link rel="stylesheet" href="/static/css/workbench.css">
+    <link rel="stylesheet" href="/static/css/reading-room.css">
     <link rel="stylesheet" href="/static/css/knowledge-points.css">
+    <link rel="stylesheet" href="/static/css/assistant-setup.css">
+    <link rel="stylesheet" href="/static/css/assistant-review.css">
+    <link rel="stylesheet" href="/static/css/mobile-link.css">
 </head>
 <body class="h-screen overflow-hidden text-slate-800 font-sans antialiased flex">
+    <a class="app-skip" href="#appMain">跳到当前工作区</a>
 
     <!-- Persistent application navigation. Core actions continue to call the
          existing workspace and modal functions; this is a UI shell only. -->
@@ -94,6 +104,9 @@
                 <strong>MathBank</strong>
                 <small>本地教研工作台</small>
             </span>
+            <button type="button" id="appNavRailToggle" class="app-nav-rail-toggle" aria-controls="appNavigation" aria-expanded="true" aria-label="收起主侧栏" title="收起主侧栏">
+                <i class="fa-solid fa-angles-left" aria-hidden="true"></i>
+            </button>
         </div>
 
         <div class="app-nav-section-label">工作区</div>
@@ -130,6 +143,16 @@
         <div class="app-nav-spacer"></div>
         <div class="app-nav-section-label app-nav-utility-label">工具</div>
         <div class="app-nav-utilities">
+            <div class="rail-options">
+                <button type="button" id="appRailOptions" class="app-nav-item app-nav-utility" aria-label="侧栏显示方式" aria-expanded="false" aria-controls="appRailPopover" title="侧栏显示方式"><i class="fa-solid fa-table-columns" aria-hidden="true"></i><span>侧栏布局</span></button>
+                <div id="appRailPopover" hidden>
+                    <fieldset><legend>侧栏显示方式</legend>
+                        <label><input type="radio" name="appRailMode" value="auto"> 自动适应</label>
+                        <label><input type="radio" name="appRailMode" value="expanded"> 始终展开</label>
+                        <label><input type="radio" name="appRailMode" value="collapsed"> 仅显示图标</label>
+                    </fieldset>
+                </div>
+            </div>
             <button type="button" id="appNavStats" class="app-nav-item app-nav-utility" onclick="openStatsModal()">
                 <i class="fa-solid fa-chart-pie" aria-hidden="true"></i>
                 <span>数据统计</span>
@@ -189,8 +212,8 @@
                     <!-- QA_END -->
                 </div>
             </div>
-            <div class="app-location" aria-label="当前位置"><span>MathBank</span><i aria-hidden="true">/</i><strong id="appLocationName">工作台</strong></div>
 
+            <div class="app-location" aria-label="当前位置"><span>MathBank</span><i aria-hidden="true">/</i><strong id="appLocationName">工作台</strong></div>
         </div>
 
         <div id="headerUtilityActions" class="flex items-center space-x-4">
@@ -226,6 +249,11 @@
                             <span class="w-2.5 h-2.5 rounded-full bg-[#0ea5e9] shrink-0"></span>
                             <span>深海蓝</span>
                             <i class="fa-solid fa-check text-[9px] text-brand-600 dark:text-brand-500 ml-auto" id="check-ocean"></i>
+                        </button>
+                        <button type="button" onclick="selectTheme('folio')" class="glass-dropdown-item w-full px-3.5 py-2 text-xs text-left flex items-center space-x-2 rounded-xl">
+                            <span class="w-2.5 h-2.5 rounded-full bg-[#314e43] shrink-0"></span>
+                            <span>青墨书页</span>
+                            <i class="fa-solid fa-check text-[9px] text-brand-600 dark:text-brand-500 ml-auto hidden" id="check-folio" aria-hidden="true"></i>
                         </button>
                         <button onclick="selectTheme('emerald')" class="glass-dropdown-item w-full px-3.5 py-2 text-xs text-left flex items-center space-x-2 rounded-xl">
                             <span class="w-2.5 h-2.5 rounded-full bg-[#10b981] shrink-0"></span>
@@ -277,18 +305,16 @@
     </header>
 
     <!-- Main Content Container -->
-    <main class="flex-1 flex overflow-hidden h-[calc(100vh-4rem)]">
+    <main id="appMain" tabindex="-1" class="flex-1 flex overflow-hidden h-[calc(100vh-4rem)]">
 
         <!-- Workspace 0: Teaching preparation dashboard -->
         <section id="dashboardWorkspaceSection" class="dashboard-workspace w-full h-full overflow-hidden" aria-labelledby="dashboardTitle">
             <div class="dashboard-shell custom-scrollbar">
-                <header class="dashboard-header">
+                <header class="dashboard-header" data-enter>
                     <div class="dashboard-heading">
-                        <div>
-                            <h1 id="dashboardTitle">积累好题，轻松备课</h1>
-                            <p>管理题目、编排试卷，让日常教学准备更有条理。</p>
-                            <button type="button" id="dashboardOpenBank" class="dashboard-open-bank" onclick="openBankLibrary()">进入题库管理 <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
-                        </div>
+                        <h1 id="dashboardTitle">积累好题，轻松备课</h1>
+                        <p class="classic-only">管理题目、编排试卷，让日常教学准备更有条理。</p>
+                        <button type="button" id="dashboardOpenBank" class="dashboard-open-bank" onclick="openBankLibrary()">进入题库管理 <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
                     </div>
                     <section class="dashboard-week" aria-labelledby="dashboardWeekTitle">
                         <div class="dashboard-week-heading"><h2 id="dashboardWeekTitle">近七日入库</h2><span id="dashboardWeekRange"></span></div>
@@ -300,22 +326,18 @@
                     <article class="dashboard-stat-card dashboard-stat-card-primary">
                         <span class="dashboard-stat-label">题库总量</span>
                         <strong id="dashboardQuestionTotal">--</strong>
-                        <small id="dashboardQuestionTotalMeta">正在读取题库</small>
                     </article>
                     <article class="dashboard-stat-card dashboard-stat-card-warning">
                         <span class="dashboard-stat-label">易错题</span>
                         <strong id="dashboardReviewCount">--</strong>
-                        <small id="dashboardReviewMeta">按题库统计更新</small>
                     </article>
                     <article class="dashboard-stat-card dashboard-stat-card-blue">
                         <span class="dashboard-stat-label">已保存试卷</span>
                         <strong id="dashboardPaperCount">--</strong>
-                        <small id="dashboardPaperMeta">可从试卷记录继续编排</small>
                     </article>
                     <article class="dashboard-stat-card dashboard-stat-card-success">
                         <span class="dashboard-stat-label">本月新增</span>
                         <strong id="dashboardMonthAdditions">--</strong>
-                        <small id="dashboardMonthMeta">正在读取本月数据</small>
                     </article>
                 </section>
 
@@ -324,9 +346,8 @@
                         <div class="dashboard-panel-heading">
                             <div>
                                 <h2 id="dashboardTasksTitle">最近保存的试卷</h2>
-                                <p>打开已保存的试卷，继续选题与编排。</p>
                             </div>
-                            <button type="button" class="dashboard-link-action" onclick="openSavedPapersModal()">查看全部 <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
+                            <button type="button" class="dashboard-link-action" onclick="openSavedPapersModal()">全部试卷 <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
                         </div>
                         <div id="dashboardTaskList" class="dashboard-task-list">
                             <div class="ui-state ui-state-loading" role="status" aria-live="polite">
@@ -341,12 +362,11 @@
                         <section class="dashboard-quick-panel" aria-labelledby="dashboardQuickTitle">
                             <div class="dashboard-panel-heading">
                                 <div>
-                                    <h2 id="dashboardQuickTitle">快速开始</h2>
-                                    <p>常用工作流直接进入下一步</p>
+                                    <h2 id="dashboardQuickTitle">备课工具</h2>
                                 </div>
                             </div>
                             <div class="dashboard-quick-actions">
-                                <button type="button" onclick="selectWorkspace('import', '导入中心')"><i class="fa-solid fa-file-import" aria-hidden="true"></i><span>导入 PDF 试卷</span></button>
+                                <button type="button" onclick="selectWorkspace('import', '导入中心')"><i class="fa-solid fa-file-import" aria-hidden="true"></i><span>导入试卷</span></button>
                                 <button type="button" onclick="startManualQuestion()"><i class="fa-solid fa-plus" aria-hidden="true"></i><span>手动录入题目</span></button>
                                 <button type="button" onclick="selectWorkspace('paper', '智能组卷')"><i class="fa-solid fa-file-lines" aria-hidden="true"></i><span>创建试卷草稿</span></button>
                             </div>
@@ -356,7 +376,6 @@
                             <div class="dashboard-panel-heading">
                                 <div>
                                     <h2 id="dashboardActivityTitle">最近动态</h2>
-                                    <p>题库与试卷记录的最新变化</p>
                                 </div>
                             </div>
                             <div id="dashboardActivityList" class="dashboard-activity-list">
@@ -377,6 +396,7 @@
             <h1 class="sr-only" id="bankWorkspaceTitle">题库管理</h1>
             <div class="bank-controls question-filter-anchor">
                 <header class="bank-management-header workspace-command-bar" aria-label="题库工具栏">
+                    <div class="bank-room-title folio-only" aria-hidden="true">题库管理</div>
                     <div id="sidebarTopPanel" class="flex flex-col shrink-0 overflow-hidden">
                         <!-- Sidebar Navigation Tabs - Apple Glass Style -->
                         <div class="bank-sidebar-tabs px-4 pt-1.5 pb-0 shrink-0">
@@ -792,10 +812,10 @@
                                         <span>题目配图 / 插图</span>
                                     </label>
                                     <div id="illustrationDropZone" tabindex="0" class="border-2 border-dashed border-slate-200 hover:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 bg-white rounded-xl p-4 text-center cursor-pointer transition-all duration-300">
-                                        <input type="file" id="illustrationFileInput" accept="image/*" class="hidden">
+                                        <input type="file" id="illustrationFileInput" accept="image/*,.svg" multiple class="hidden">
                                         <i class="fa-solid fa-cloud-arrow-up text-slate-300 text-2xl mb-1"></i>
-                                        <p class="text-xs text-slate-500 font-medium">拖拽插图到此，或点击上传 (支持粘贴剪贴板截图)</p>
-                                        <p class="text-[10px] text-slate-400 mt-0.5">上传后将自动生成插图标签</p>
+                                        <p class="text-xs text-slate-500 font-medium">点击上传、拖入或粘贴插图（支持 SVG 和截图）</p>
+                                        <p class="text-[10px] text-slate-400 mt-0.5">可在题干中直接粘贴完整 SVG 源码，导出 Word、PDF 保留矢量图</p>
                                     </div>
 
                                     <!-- Thumbnails list -->
@@ -959,10 +979,10 @@
                             
                             <!-- Image Answer Drag Upload Area -->
                             <div id="imageAnswerDropZone" tabindex="0" class="border-2 border-dashed border-slate-200 hover:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 bg-white rounded-xl p-5 text-center cursor-pointer transition-all duration-300">
-                                <input type="file" id="imageAnswerFileInput" accept="image/*" multiple class="hidden">
+                                <input type="file" id="imageAnswerFileInput" accept="image/*,.svg" multiple class="hidden">
                                 <i class="fa-solid fa-images text-slate-300 text-3xl mb-1.5 animate-pulse"></i>
-                                <p class="text-xs text-slate-500 font-medium">将答案截图拖拽到此，或点击上传 (支持多选与直接粘贴)</p>
-                                <p class="text-[10px] text-slate-400 mt-1">直接以图片形式保存为答案</p>
+                                <p class="text-xs text-slate-500 font-medium">点击上传、拖入或粘贴解答图片（支持 SVG 和截图）</p>
+                                <p class="text-[10px] text-slate-400 mt-1">可在解析中直接粘贴完整 SVG 源码，导出 Word、PDF 保留矢量图</p>
                             </div>
 
                             <!-- Uploaded Answer Images list -->
@@ -1096,10 +1116,13 @@
                     <i class="fa-solid fa-file-invoice text-indigo-500"></i>
                     <span>题目详情</span>
                 </h2>
-                <button type="button" id="editQuestionFromPreviewBtn" disabled onclick="openQuestionEditorModal()" class="bank-detail-edit-btn glass-btn-primary rounded-xl" aria-label="编辑当前题目">
-                    <i class="fa-solid fa-pen" aria-hidden="true"></i>
-                    <span>编辑</span>
-                </button>
+                <div class="bank-detail-actions">
+                    <button type="button" id="studioFromBank" disabled class="bank-detail-edit-btn glass-btn rounded-xl"><i class="fa-solid fa-chalkboard" aria-hidden="true"></i> 讲题</button>
+                    <button type="button" id="editQuestionFromPreviewBtn" disabled onclick="openQuestionEditorModal()" class="bank-detail-edit-btn glass-btn-primary rounded-xl" aria-label="编辑当前题目">
+                        <i class="fa-solid fa-pen" aria-hidden="true"></i>
+                        <span>编辑</span>
+                    </button>
+                </div>
             </div>
 
             <!-- Beautiful Paper View Card -->
@@ -1122,7 +1145,7 @@
 
                         <!-- Content Render Box Container -->
                         <div>
-                            <div class="text-sm leading-relaxed text-slate-800 space-y-4 preview-box" id="paperContent">
+                            <div class="question-stem-preview text-slate-800 space-y-4 preview-box" id="paperContent">
                                 <!-- Injected by JS -->
                                 <p class="text-slate-400 italic text-center py-10">输入题干内容后，此处将展示实时试卷排版效果。</p>
                             </div>
@@ -1136,10 +1159,7 @@
                         <!-- Analysis Panel (Smooth reveal collapsible) -->
                         <div class="border-t border-dashed border-slate-200 pt-4 space-y-3" id="paperAnalysisWrapper">
                             <div class="flex justify-between items-center">
-                                <h3 class="text-xs font-extrabold tracking-wider text-slate-400 uppercase flex items-center space-x-1.5">
-                                    <i class="fa-solid fa-signature text-brand-500"></i>
-                                    <span>参考答案与详细解析</span>
-                                </h3>
+                                <h3 class="reading-section-title text-xs font-extrabold tracking-wider text-slate-400"><i class="classic-only fa-solid fa-signature text-brand-500" aria-hidden="true"></i> <span class="classic-only">参考答案与详细解析</span><span class="folio-only">参考解析</span></h3>
                                 <button type="button" onclick="togglePaperAnalysis()" id="toggleAnalysisBtn" class="flex items-center space-x-1 px-3 py-1 bg-brand-50 hover:bg-brand-100 text-brand-700 rounded-lg text-xs font-bold transition-all border border-brand-100">
                                     <i class="fa-solid fa-eye-slash" id="analysisIcon"></i>
                                     <span id="analysisText">隐藏解析</span>
@@ -1193,7 +1213,6 @@
         </div>
         <!-- End of Bank Workspace Section -->
 
-        <!-- Workspace 2: Smart paper studio -->
         <div id="paperWorkspaceSection" class="paper-studio w-full h-full overflow-hidden hidden">
             <div class="paper-studio-frame" data-mobile-pane="questions">
                 <h1 class="sr-only">智能组卷</h1>
@@ -1233,15 +1252,27 @@
                     <!-- Right: live paper preview and existing management actions -->
                     <aside id="paperPreviewPanel" class="paper-preview-column" aria-label="试卷预览与导出">
                         <div class="paper-panel-heading paper-preview-heading">
-                            <div>
-                                <strong><i class="fa-solid fa-file-lines" aria-hidden="true"></i> 试卷预览</strong>
-                                <small>实时 A4 分页、卷面管理与导出</small>
+                            <div class="paper-view-switch" role="group" aria-label="卷面视图">
+                                <button type="button" class="glass-btn" id="paperEditMode" aria-pressed="true" onclick="setPaperViewMode('edit')">编辑卷面</button>
+                                <button type="button" class="glass-btn" id="paperPreviewMode" aria-pressed="false" onclick="setPaperViewMode('pdf')">LaTeX 预览</button>
                             </div>
-                            <span class="paper-live-badge"><span aria-hidden="true"></span> 实时预览</span>
+                            <div class="paper-review-actions">
+                                <button type="button" id="assistantShareCart" class="glass-btn" title="把当前选题篮交给已接入的助手复核"><i class="fa-solid fa-list-check" aria-hidden="true"></i> 助手复核</button>
+                                <button type="button" id="studioFromPaper" class="glass-btn" title="按卷面顺序讲题" disabled><i class="fa-solid fa-chalkboard" aria-hidden="true"></i> 整卷讲题</button>
+                            </div>
                         </div>
                         <div class="flex-1 flex flex-col overflow-hidden" id="paperCanvasSection">
                             <!-- Rendered by paper.js -->
                         </div>
+                        <section id="paperLivePreview" aria-label="LaTeX 成品预览" hidden>
+                            <div class="paper-live-preview-bar">
+                                <p id="paperLivePreviewStatus" role="status"></p>
+                                <button type="button" class="glass-btn" id="paperLivePreviewRefresh" onclick="refreshPaperLivePreview()" hidden>刷新</button>
+                                <a class="glass-btn-primary" id="paperLivePreviewDownload" hidden download>下载 PDF</a>
+                            </div>
+                            <div id="paperLivePreviewError" hidden></div>
+                            <div id="paperLivePreviewPages"></div>
+                        </section>
                     </aside>
                 </div>
             </div>
@@ -1292,6 +1323,13 @@
                         <label for="savedPaperType"><span class="sr-only">类型</span><select id="savedPaperType" onchange="filterSavedPapers()" class="glass-select"><option value="">全部类型</option><option value="exam">常规试卷</option><option value="quiz">日常小练</option><option value="exam_19">19题高考卷</option></select></label>
                         <label for="savedPaperSort"><span class="sr-only">排序</span><select id="savedPaperSort" onchange="filterSavedPapers()" class="glass-select"><option value="newest">最近保存</option><option value="oldest">最早保存</option><option value="title">按标题</option></select></label>
                         <span id="savedPaperResultCount" role="status" aria-live="polite"></span>
+                    </div>
+                    <div id="assistantPaperDrafts" role="group" aria-label="助手选题" hidden>
+                        <label for="assistantPaperSelect"><i class="fa-solid fa-list-check" aria-hidden="true"></i> 助手选题</label>
+                        <select id="assistantPaperSelect" class="glass-select"></select>
+                        <button type="button" id="assistantPaperLoad" class="records-secondary-action">载入选题</button>
+                        <button type="button" id="assistantPaperRemove" class="records-secondary-action">移除暂存</button>
+                        <small>载入后可继续编辑，保存试卷才计入使用次数。</small>
                     </div>
                     <div id="savedPapersListContainer" class="records-list-container custom-scrollbar">
                         <div class="records-loading-state ui-state ui-state-loading" role="status" aria-live="polite">
@@ -1434,6 +1472,11 @@
     </div>
 
     <!-- SETTINGS MODAL (API Configuration) - Apple Glass Style -->
+    <dialog id="linkViewer" aria-label="手机配对二维码" aria-hidden="true">
+        <img id="linkLargeQR" alt="放大的手机配对二维码">
+        <button type="button" id="linkZoomClose" class="glass-btn" data-modal-close>收起二维码</button>
+    </dialog>
+
     <div id="settingsModal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="settingsModalTitle" class="fixed inset-0 glass-modal-overlay z-50 flex items-center justify-center hidden opacity-0 transition-opacity duration-300">
         <div class="glass-modal rounded-2xl w-full max-w-5xl p-6 transform scale-95 transition-transform duration-300 flex flex-col max-h-[90vh] overflow-hidden">
             <div class="flex justify-between items-center border-b border-slate-200/50 pb-3 shrink-0">
@@ -1453,6 +1496,14 @@
                         <i class="fa-solid fa-gears"></i>
                         <span>API 接口设置</span>
                     </button>
+                    <button type="button" onclick="switchSettingsTab('assistant')" id="btn-settings-assistant" aria-controls="settings-tab-assistant" class="min-h-[44px] px-4 py-2 border-b-2 border-transparent text-slate-500 hover:text-slate-700 font-medium text-xs transition-all flex items-center space-x-1.5 focus:outline-none">
+                        <i class="fa-solid fa-plug" aria-hidden="true"></i>
+                        <span>AI 助手接入</span>
+                    </button>
+                    <button type="button" onclick="switchSettingsTab('mobile')" id="btn-settings-mobile" aria-controls="settings-tab-mobile" class="min-h-[44px] px-4 py-2 border-b-2 border-transparent text-slate-500 hover:text-slate-700 font-medium text-xs transition-all flex items-center space-x-1.5 focus:outline-none">
+                        <i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i>
+                        <span>手机连接</span>
+                    </button>
                     <button type="button" onclick="switchSettingsTab('metadata')" id="btn-settings-metadata" class="px-4 py-2 border-b-2 border-transparent text-slate-500 hover:text-slate-700 font-medium text-xs transition-all flex items-center space-x-1.5 focus:outline-none">
                         <i class="fa-solid fa-tags"></i>
                         <span>自定义维度配置</span>
@@ -1471,7 +1522,7 @@
                 <div id="settingsScrollableBody" class="flex-1 overflow-y-auto pr-1 space-y-5 scrollbar-thin py-2">
 
                 <!-- API Keys & Models Tab Content -->
-                <div id="settings-tab-api" class="space-y-4">
+                <fieldset id="settings-tab-api" class="min-w-0 space-y-4">
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <!-- Column 1: API Keys -->
                         <div class="space-y-4">
@@ -1686,11 +1737,165 @@
                             所有 API 配置信息均保存在您的本地 <code>.env</code> 文件中。可选择 DeepSeek Flash、硅基流动或阿里百炼的多模态模型识别公式与图文。
                         </span>
                     </div>
-                </div>
+                </fieldset>
                 <!-- End of settings-tab-api -->
 
+                <section id="settings-tab-assistant" class="hidden" aria-labelledby="btn-settings-assistant">
+                    <div class="mb-assistant-heading">
+                        <div>
+                            <h4>连接本机题库</h4>
+                            <p>可查题看图、参考旧卷选题、录入题目和导出试卷。</p>
+                        </div>
+                        <span><i class="fa-solid fa-lock" aria-hidden="true"></i> 本地 MCP</span>
+                    </div>
+                    <div class="mb-assistant-layout">
+                        <div id="assistantClients" role="group" aria-label="选择 AI 助手">
+                            <button type="button" data-client="workbuddy" aria-pressed="true">WorkBuddy</button>
+                            <button type="button" data-client="doubao" aria-pressed="false">豆包工作</button>
+                            <button type="button" data-client="antigravity" aria-pressed="false">Antigravity</button>
+                            <button type="button" data-client="codex" aria-pressed="false">Codex</button>
+                            <button type="button" data-client="claude_desktop" aria-pressed="false">Claude Desktop</button>
+                            <button type="button" data-client="claude_code" aria-pressed="false">Claude Code</button>
+                            <button type="button" data-client="other" aria-pressed="false">其他助手</button>
+                        </div>
+                        <div class="mb-assistant-main">
+                            <div class="mb-assistant-title">
+                                <h5 id="assistantName">WorkBuddy</h5>
+                                <span id="assistantState"></span>
+                            </div>
+                            <p id="assistantGuide"></p>
+                            <div id="assistantFields" hidden></div>
+                            <div class="mb-assistant-actions">
+                                <button type="button" id="assistantConfigure" class="mb-assistant-primary" hidden>一键配置</button>
+                                <button type="button" id="assistantCheck">检测本机服务</button>
+                                <button type="button" id="assistantRemove" hidden>移除配置</button>
+                            </div>
+                            <p id="assistantFeedback" role="status" aria-live="polite" aria-atomic="true"></p>
+                            <details id="assistantManual" hidden>
+                                <summary>查看手动配置</summary>
+                                <p id="assistantTarget"></p>
+                                <pre id="assistantCode" tabindex="0"></pre>
+                                <button type="button" data-copy="assistantCode">复制配置</button>
+                            </details>
+                            <div class="mb-assistant-try" id="assistantExamples" hidden>
+                                <label for="assistantExampleKind"><strong>新建对话试一试</strong></label>
+                                <select class="glass-select" id="assistantExampleKind"></select>
+                                <div><p id="assistantExample"></p>
+                                    <button type="button" data-copy="assistantExample">复制提问</button>
+                                </div>
+                            </div>
+                            <div class="mb-correction-entry">
+                                <button type="button" id="assistantOpenCorrections">原题校订</button>
+                                <p>逐题对照助手建议，勾选后应用。已应用的修改可以撤回。</p>
+                            </div>
+                            <details id="assistantOutputs" class="mb-assistant-history">
+                                <summary>导出文件</summary>
+                                <p>本机所有助手生成的文件都在这里。移除文件不会删题或更改试卷记录。</p>
+                                <button type="button" id="assistantRefreshExports">刷新文件</button>
+                                <p id="assistantExportMessage" role="status"></p>
+                                <div id="assistantExportList"></div>
+                            </details>
+                        </div>
+                    </div>
+                    <div class="mb-assistant-note">
+                        <i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+                        <p>助手可读取题目、试卷记录和已分享的选题篮，暂存选题、提交校订建议、查重后新增题目并生成文件。只有你在网页确认后才会修改原题。云端模型可能收到所取资料，仅连接可信助手。</p>
+                    </div>
+                </section>
+
+                <section id="settings-tab-mobile" class="hidden" aria-labelledby="btn-settings-mobile">
+                    <div class="ml-header">
+                        <div>
+                            <div class="ml-row">
+                                <h4>MathBank Link</h4>
+                                <span id="linkStatus" role="status">正在检查</span>
+                            </div>
+                            <p id="linkSummary">用手机查题、组卷，或拍照录入这份题库。</p>
+                        </div>
+                        <button type="button" class="ml-primary" id="linkToggle" disabled>开启手机连接</button>
+                    </div>
+                    <div id="linkAlert" role="alert" hidden></div>
+                    <div id="linkIntro" hidden>
+                        <ul class="ml-methods" role="list" aria-label="手机连接方式">
+                            <li>
+                                <h5><i class="fa-solid fa-wifi" aria-hidden="true"></i>局域网直连</h5>
+                                <p>安卓手机和电脑连入同一局域网，电脑选好本机地址。<br>手机打开 <span>MathBank Link</span>，选<span>「局域网」扫码</span>，无需登录。</p>
+                            </li>
+                            <li>
+                                <h5><i class="fa-solid fa-globe" aria-hidden="true"></i>跨网连接</h5>
+                                <p>外出访问或使用 iPhone 时，两端登录同一 Tailscale 私网。<br>安卓选<span>「应用内连接」</span>，iPhone 用官方 Tailscale 和 Safari。</p>
+                            </li>
+                        </ul>
+                        <p class="ml-pairing-note" role="note"><strong>两种方式需分别授权。</strong>首次配对时，先核对两端的六位数，再为手机设置权限。新设备默认只能看演示题。</p>
+                    </div>
+                    <div id="linkActive" hidden>
+                        <div class="ml-toolbar">
+                            <label for="linkNetwork">本机地址</label>
+                            <select id="linkNetwork" aria-label="局域网本机地址"></select>
+                            <button type="button" id="linkLan"><i class="fa-solid fa-wifi" aria-hidden="true"></i> 局域网直连</button>
+                            <button type="button" id="linkTail"><i class="fa-solid fa-globe" aria-hidden="true"></i> 跨网连接</button>
+                            <button type="button" id="linkPause" class="ml-text" hidden>暂停连接</button>
+                        </div>
+                        <div class="ml-columns">
+                            <div class="ml-connect">
+                                <div id="linkSetup">
+                                    <h5 id="linkStep"></h5>
+                                    <p id="linkHint"></p>
+                                    <a id="linkLogin" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden></a>
+                                </div>
+                                <div id="linkPair" hidden>
+                                    <h5 id="linkPairTitle">添加手机</h5>
+                                    <p id="linkPairHint"></p>
+                                    <button type="button" id="linkZoom" hidden aria-label="放大配对二维码" aria-haspopup="dialog" data-tooltip="点击放大二维码">
+                                        <img id="linkQR" hidden alt="手机配对二维码">
+                                    </button>
+                                    <div class="ml-row">
+                                        <button type="button" class="ml-primary" id="linkInvite">允许新配对</button>
+                                        <span id="linkTimer"></span>
+                                    </div>
+                                    <p id="linkFirewall" hidden>首次连接如有防火墙提示，请核对 MathBankPrivateNode，仅在可信网络允许连接。</p>
+                                    <div class="ml-address">
+                                        <span id="linkAddress"></span>
+                                        <button id="linkCopy" type="button" class="ml-text" hidden>复制地址</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="ml-devices">
+                                <div id="linkRequests" hidden>
+                                    <h5>确认配对</h5>
+                                    <p>请确认设备和两端的六位数字一致。</p>
+                                    <div id="linkPending" aria-live="polite"></div>
+                                </div>
+                                <h5>已配对设备 <span id="linkCount"></span></h5>
+                                <p id="linkEmpty">手机申请配对后，在这里确认并设置权限。</p>
+                                <div id="linkDevices"></div>
+                                <div id="linkGrant" hidden>
+                                    <label for="linkScope" id="linkScopeLabel">题库权限</label>
+                                    <select id="linkScope">
+                                        <option value="sample">仅演示</option>
+                                        <option value="read">只读查题</option>
+                                        <option value="paper">查题和组卷</option>
+                                        <option value="edit">允许录入和编辑</option>
+                                        <option value="ocr">允许识图</option>
+                                    </select>
+                                    <p id="linkScopeHelp"></p>
+                                    <div class="ml-row">
+                                        <button id="linkSave" class="ml-primary" type="button">保存权限</button>
+                                        <button id="linkCancel" type="button">取消</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="linkNotice" role="status" aria-live="polite"></div>
+                    <div class="ml-footer">
+                        <label id="linkAutoLabel" hidden><input id="linkAuto" type="checkbox"> 随这份题库自动开启</label>
+                        <p>使用时请保持电脑唤醒。关闭设置不影响连接，关闭题库会停止连接。</p>
+                    </div>
+                </section>
+
                 <!-- Metadata Tab Content (JSON Editor) -->
-                <div id="settings-tab-metadata" class="hidden space-y-4">
+                <fieldset id="settings-tab-metadata" class="min-w-0 hidden space-y-4">
                     <div class="flex flex-col items-start gap-3 lg:flex-row lg:items-center lg:justify-between">
                         <div>
                             <h4 class="text-xs font-bold text-slate-700 flex items-center space-x-2">
@@ -1741,7 +1946,7 @@
                         <p>3. <strong>curriculum</strong>: 树状大纲目录结构。格式为：<code>"学段名称": {"章节名称": ["知识点/小节1", "知识点/小节2"]}</code>。修改并保存后，AI 智能分类与试卷智能拆解将立刻感知并应用新大纲！</p>
                         <p>4. <strong>curriculum_version</strong>: 当前教材版本编码（A 人教A、B 人教B、S 苏教、H 沪教、N 北师大、X 湘教）。编辑目录名称时保留此项；切换教材请载入对应预设。</p>
                     </div>
-                </div>
+                </fieldset>
                 <!-- End of settings-tab-metadata -->
 
                 <!-- Library sharing uses its own actions and never submits API settings. -->
@@ -2217,11 +2422,46 @@
             <div id="importWorkspaceContent" class="import-workspace-content flex-1 flex overflow-hidden">
                 <!-- Left Pane: Inputs (Text sources and images) -->
                 <div id="importInputPane" class="import-source-pane w-5/12 border-r border-slate-200 p-6 overflow-y-auto space-y-4 bg-white/50 flex flex-col">
+                    <details id="assistantImportPanel" class="import-config-card shrink-0 text-xs">
+                        <summary>AI 助手录入 <span>使用助手账号 · 不调用题库模型 API</span></summary>
+                        <p>先在「系统设置 → AI 助手接入」连接助手。可以直接发题给助手，也可以选择材料，复制任务到助手中发送。</p>
+                        <p class="mb-assistant-billing">请在助手中使用订阅账号登录，额度和费用以助手套餐为准。正式入库时请保持题库服务运行，疑似重复题会留下供核对。</p>
+                        <div class="mb-assistant-import-actions">
+                            <input id="assistantMaterialFile" type="file" accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.md,.tex,.txt" hidden>
+                            <button type="button" id="assistantPickMaterial" class="glass-btn-primary">选择材料</button>
+                            <button type="button" id="assistantRefreshBatches" class="glass-btn">刷新录入结果</button>
+                        </div>
+                        <small>支持 PDF、Word、图片、Markdown、TeX、TXT。</small>
+                        <p id="assistantIntakeMessage" role="status" aria-live="polite"></p>
+                        <div id="assistantMaterials"></div>
+                        <div id="assistantBatches"></div>
+                        <small>材料与题卡留在本机，按需移除。原有「开始解析」和题卡里的 AI 操作仍使用题库 API。</small>
+                    </details>
                     <details id="documentProjectsPanel" class="import-config-card shrink-0 text-xs">
                         <summary class="cursor-pointer font-semibold text-slate-700">本地 PDF 工程 · 保留 7 天</summary>
                         <p class="mt-2 text-[11px] text-slate-500">原 PDF、识别工作稿和校对稿保存在本机服务，最后使用后保留 7 天。</p>
                         <button id="documentProjectsRefresh" type="button" class="glass-btn rounded-lg px-3 py-2 my-2 text-xs font-semibold">刷新工程列表</button>
                         <div id="documentProjectsList" class="space-y-2"></div>
+                    </details>
+                    <details id="documentQueuePanel" class="import-config-card shrink-0 text-xs">
+                        <summary class="cursor-pointer py-2 font-semibold">批量导入 <span class="document-queue-types">Word / PDF / LaTeX / Markdown</span></summary>
+                        <div class="document-queue-tools">
+                            <button id="documentQueueAdd" type="button" class="glass-btn"><i class="fa-solid fa-plus" aria-hidden="true"></i> 添加试卷</button>
+                            <button id="documentQueueAddFolder" type="button" class="glass-btn"><i class="fa-regular fa-folder-open" aria-hidden="true"></i> 选择 LaTeX 文件夹</button>
+                            <input id="documentQueueFiles" type="file" accept=".docx,.pdf,.tex,.md,.zip" multiple hidden aria-label="添加试卷到队列">
+                            <input id="documentQueueFolder" type="file" webkitdirectory multiple hidden aria-label="添加一个 LaTeX 工程文件夹">
+                        </div>
+                        <p class="document-queue-help">可多选或拖入试卷。LaTeX 工程按一卷处理，请选含 main.tex 和子目录的文件夹或 ZIP。</p>
+                        <p class="document-queue-help">正文会发给拆题模型，请逐卷核对后入库。PDF 仅留在本页，其他格式刷新后可找回。</p>
+                        <div class="document-queue-tools">
+                            <label for="documentQueueConcurrency">同时处理</label>
+                            <select id="documentQueueConcurrency" class="glass-select" aria-label="同时处理的试卷数"></select>
+                            <button id="documentQueueStart" type="button" class="glass-btn-primary" disabled>开始 / 继续队列</button>
+                            <button id="documentQueuePause" type="button" class="glass-btn" disabled>暂停派发</button>
+                        </div>
+                        <div id="documentQueueSummary" role="status">0 份试卷</div>
+                        <progress id="documentQueueProgress" aria-label="已处理试卷" value="0" max="1" hidden></progress>
+                        <ul id="documentQueueList" aria-label="试卷处理队列"></ul>
                     </details>
                     <!-- Step 1: Title -->
                     <div class="import-config-card space-y-1.5 shrink-0">
@@ -2235,21 +2475,9 @@
                         <label class="block text-xs font-bold text-slate-500 shrink-0">上传试卷文件</label>
                         <div id="texDropzone" class="border-2 border-dashed border-slate-200 hover:border-brand-500/80 rounded-xl p-3.5 text-center cursor-pointer transition-all duration-200 bg-white hover:bg-brand-50/20 flex flex-col justify-center items-center shrink-0 mb-2">
                             <i class="fa-solid fa-file-lines text-slate-400 text-xl mb-1.5" id="texFileIcon"></i>
-                            <span class="text-xs text-slate-600 font-medium" id="texFileName">点击或拖放 .tex / .md / .pdf / .docx 试卷文件</span>
+                            <span class="text-xs text-slate-600 font-medium" id="texFileName">点击或拖放 .tex / .md / .pdf / .docx 试卷，多选加入队列</span>
                         </div>
-                        <input id="texFileInput" type="file" accept=".tex,.md,.MD,.pdf,.docx,text/markdown,application/x-tex,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden">
-                        <details id="documentQueuePanel" class="my-2 shrink-0 text-xs">
-                            <summary class="cursor-pointer py-2 font-semibold">批量导入 Word 与 PDF</summary>
-                            <p class="my-2 text-slate-500 dark:text-slate-300">按顺序拆题，逐卷核对后入库。刷新可找回 Word 队列。PDF 队列和稿件保留在当前页面。</p>
-                            <input id="documentQueueFiles" type="file" accept=".docx,.pdf" multiple
-                                   class="my-2 min-h-[44px] w-full min-w-0 text-xs" aria-label="添加 Word 或 PDF 到队列">
-                            <div class="flex flex-wrap items-center gap-2">
-                                <button id="documentQueueStart" type="button" class="glass-btn min-h-[44px] px-3 py-2" disabled>开始 / 继续队列</button>
-                                <button id="documentQueuePause" type="button" class="glass-btn min-h-[44px] px-3 py-2" disabled>当前卷完成后暂停</button>
-                                <span id="documentQueueSummary" role="status">0 份试卷</span>
-                            </div>
-                            <ul id="documentQueueList" class="max-h-60 overflow-y-auto" aria-label="试卷处理队列"></ul>
-                        </details>
+                        <input id="texFileInput" type="file" accept=".tex,.md,.MD,.pdf,.docx,.zip,text/markdown,application/x-tex,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple class="hidden">
                         <details id="importSourceDetails" class="import-source-details"><summary id="importSourceLabel">粘贴或编辑 LaTeX 源码</summary>
                         <div class="flex items-center gap-2 my-2">
                             <label for="importSourceFormat" class="text-[11px] text-slate-500">文本格式</label>
@@ -2287,7 +2515,7 @@
                     <div id="docxVerificationContainer" hidden class="import-config-card hidden p-3 bg-slate-50/80 border border-slate-200/60 rounded-xl shrink-0">
                         <label class="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
                             <input type="checkbox" id="docxVerifySuspicions" checked class="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500">
-                            <span><span class="font-semibold">自动核对疑点</span><span class="block mt-1 text-[10px] text-slate-500 leading-normal">对照 Word 原页核对疑点；明确差异自动修正并复核，最多 3 轮，通过后不再提示。</span></span>
+                            <span><span class="font-semibold">自动核对疑点</span><span class="block mt-1 text-[10px] text-slate-500 leading-normal">AI 对照 Word 原页修正公式等差异，最多 3 轮，并尝试补全分类。仅采用复核通过的修正，可能增加模型用量。</span></span>
                         </label>
                     </div>
 
@@ -2376,7 +2604,7 @@
                         </div>
                         <label class="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
                             <input type="checkbox" id="pdfVerifySuspicions" checked class="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500">
-                            <span><span class="font-semibold">自动核对疑点</span><span id="pdfVerifySuspicionsNote" class="block mt-1 text-[10px] text-slate-500 leading-normal">对照原页核对疑点，保留待核对说明；题文可在本地校对后入库。</span></span>
+                            <span><span class="font-semibold">自动核对疑点</span><span id="pdfVerifySuspicionsNote" class="block mt-1 text-[10px] text-slate-500 leading-normal">AI 精读可疑公式，检查配图并按需重裁，尝试补全分类。仅采用复核通过的修正，可能增加模型用量。</span></span>
                         </label>
                     </div>
 
@@ -2401,8 +2629,8 @@
                             <i class="fa-solid fa-robot animate-bounce"></i>
                         </div>
                         <div>
-                            <h2 class="ui-state-title font-bold text-slate-700 text-sm">等待拆解</h2>
-                            <p class="ui-state-description text-xs text-slate-500 max-w-sm mt-1.5 leading-relaxed">
+                            <h2 id="importPlaceholderTitle" class="ui-state-title font-bold text-slate-700 text-sm">等待拆解</h2>
+                            <p id="importPlaceholderText" class="ui-state-description text-xs text-slate-500 max-w-sm mt-1.5 leading-relaxed">
                                 上传 PDF、Word、TeX 或 MD 文件，或展开文本输入区选择格式并粘贴内容，再点击“开始解析”。
                             </p>
                         </div>
@@ -2439,7 +2667,7 @@
                     <!-- Parsed Questions List Container -->
                     <div id="parsedQuestionsWrapper" class="flex-1 flex flex-col space-y-4 hidden">
                         <!-- Top actions bar -->
-                        <div class="flex flex-wrap items-center justify-between gap-3 shrink-0 bg-white/70 backdrop-blur-sm p-3.5 border border-white/50 rounded-xl shadow-sm">
+                        <div class="import-review-tools flex flex-wrap items-center justify-between gap-3 shrink-0 bg-white/70 backdrop-blur-sm p-3.5 border border-white/50 rounded-xl shadow-sm">
                             <div class="flex items-center space-x-3.5">
                                 <div class="flex items-center space-x-2">
                                     <span class="text-xs font-bold text-slate-700">拆解结果审查</span>
@@ -2567,14 +2795,136 @@
 
     <!-- MAIN APP JAVASCRIPT -->
     <script src="/static/js/api.js"></script>
+    <script src="/static/js/assistant-setup.js"></script>
+    <script src="/static/js/mobile-link.js"></script>
     <script src="/static/js/knowledge-points.js"></script>
     <script src="/static/js/editor.js"></script>
     <script src="/static/js/ocr.js"></script>
     <script src="/static/js/import.js"></script>
     <script src="/static/js/document-import-session.js"></script>
     <script src="/static/js/document-import-queue.js"></script>
+    <script src="/static/js/assistant-workspace.js"></script>
+    <script src="/static/js/assistant-review.js"></script>
+    <dialog id="paperQuestionDialog" class="paper-dialog paper-question-dialog" aria-labelledby="paperQuestionDialogTitle">
+        <form id="paperQuestionForm" class="paper-dialog-body">
+            <div class="paper-dialog-header">
+                <h2 id="paperQuestionDialogTitle">编辑本卷题文</h2>
+                <button type="button" class="glass-btn" data-paper-dialog-close aria-label="取消本卷题文编辑">取消</button>
+            </div>
+            <p class="text-sm">可改题干、选项和 LaTeX 公式。改动仅用于本卷，原有答案和解析请一并核对。</p>
+            <label for="paperQuestionContent" class="text-sm font-semibold">题文</label>
+            <textarea id="paperQuestionContent" rows="10" maxlength="500000" required spellcheck="false"></textarea>
+            <div class="paper-dialog-actions">
+                <button type="button" id="paperQuestionReset" class="glass-btn">取回题库原文</button>
+                <button type="submit" class="glass-btn-primary">应用到本卷</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="paperPdfDialog" class="paper-dialog paper-pdf-dialog" aria-labelledby="paperPdfDialogTitle">
+        <div class="paper-dialog-body">
+            <div class="paper-dialog-header">
+                <h2 id="paperPdfDialogTitle">成品 PDF</h2>
+                <div class="paper-dialog-actions">
+                    <a id="paperPdfOpen" class="glass-btn" target="_blank" rel="noopener" hidden>新标签页打开</a>
+                    <a id="paperPdfDownload" class="glass-btn-primary" hidden>下载 PDF</a>
+                    <button type="button" class="glass-btn" data-paper-dialog-close autofocus>返回编辑</button>
+                </div>
+            </div>
+            <p id="paperPdfStatus" role="status"></p>
+            <section id="paperPdfDiagnostic" role="alert" hidden></section>
+            <iframe id="paperPdfFrame" title="成品试卷 PDF" hidden></iframe>
+        </div>
+    </dialog>
     <script src="/static/js/paper.js"></script>
+    <script src="/static/js/paper-selection-review.js"></script>
+    <dialog id="studioDialog" class="lesson-studio" aria-labelledby="studioTitle">
+        <div class="lesson-shell">
+            <header class="lesson-bar">
+                <h1 id="studioTitle">讲题台</h1>
+                <span id="studioOrigin"></span>
+                <div class="lesson-tools">
+                    <button id="studioFont" type="button" aria-pressed="false">大字</button>
+                    <button id="studioFullscreen" type="button" aria-pressed="false">全屏</button>
+                    <button id="studioClose" type="button" aria-label="退出讲题" title="退出讲题" autofocus><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+                </div>
+            </header>
+            <div class="lesson-desk">
+                <div class="lesson-panes">
+                    <section class="lesson-reading" id="studioReading" tabindex="0" aria-labelledby="studioQuestion">
+                        <div class="lesson-page">
+                            <div class="lesson-title"><h2 id="studioQuestion">正在读题…</h2><p id="studioMeta"></p></div>
+                            <div id="studioStem" class="question-stem-preview preview-box"></div>
+                            <p id="studioStatus" role="status"></p>
+                            <button id="studioRetry" type="button" hidden>重新读取</button>
+                            <svg id="studioInkSheet" class="lesson-ink-sheet" aria-hidden="true"><defs></defs><g></g><circle hidden></circle></svg>
+                        </div>
+                    </section>
+                    <section class="lesson-reading" id="studioSolution" tabindex="0" aria-labelledby="studioSolutionTitle" hidden>
+                        <div class="lesson-page">
+                            <h2 id="studioSolutionTitle">答案与解析</h2>
+                            <div id="studioAnswer" class="question-stem-preview preview-box"></div>
+                            <svg id="studioAnswerInk" class="lesson-ink-sheet" aria-hidden="true"><defs></defs><g></g><circle hidden></circle></svg>
+                        </div>
+                    </section>
+                </div>
+                <nav id="studioNavigator" class="lesson-navigator" aria-labelledby="studioNavigatorTitle" hidden>
+                    <div class="lesson-navigator-heading">
+                        <h2 id="studioNavigatorTitle">试卷题目</h2>
+                        <span id="studioPosition" aria-live="polite"></span>
+                    </div>
+                    <ol id="studioQuestionList" class="lesson-question-list"></ol>
+                    <div class="lesson-paging">
+                        <button type="button" id="studioPrev" aria-label="上一题" title="上一题（←）"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+                        <button type="button" id="studioNext" aria-label="下一题" title="下一题（→）"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+                    </div>
+                </nav>
+            </div>
+            <footer class="lesson-footer">
+                <div class="lesson-annotation" role="group" aria-label="临时批注，退出讲题后清空">
+                    <div class="lesson-annotation-modes" role="group" aria-label="批注模式">
+                        <button id="studioSelect" type="button" data-ink-mode="select" aria-pressed="true" title="选择与滚动"><i class="fa-solid fa-arrow-pointer" aria-hidden="true"></i><span>选择</span></button>
+                        <button id="studioPen" type="button" data-ink-mode="pen" aria-pressed="false" aria-expanded="false" aria-controls="studioInkOptions" title="画笔与设置"><i class="fa-solid fa-pen" aria-hidden="true"></i><span>画笔</span></button>
+                        <div class="lesson-eraser-tool">
+                            <button id="studioEraser" type="button" data-ink-mode="eraser" aria-pressed="false" aria-expanded="false" aria-controls="studioEraserOptions" title="板擦与设置"><i class="fa-solid fa-eraser" aria-hidden="true"></i><span>板擦</span></button>
+                            <div id="studioEraserOptions" class="lesson-ink-options" role="group" aria-label="板擦大小" hidden>
+                                <div class="lesson-ink-options-group">
+                                    <button type="button" data-eraser-width="16" aria-pressed="false" aria-label="小板擦" title="小板擦"><span class="lesson-eraser-sample" style="--sample-size: 12px"></span></button>
+                                    <button type="button" data-eraser-width="32" aria-pressed="true" aria-label="中板擦" title="中板擦"><span class="lesson-eraser-sample" style="--sample-size: 19px"></span></button>
+                                    <button type="button" data-eraser-width="56" aria-pressed="false" aria-label="大板擦" title="大板擦"><span class="lesson-eraser-sample" style="--sample-size: 26px"></span></button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="studioInkOptions" class="lesson-ink-options" role="group" aria-label="画笔设置" hidden>
+                        <div class="lesson-ink-options-group" role="group" aria-label="笔迹粗细">
+                            <button type="button" data-pen-width="3" aria-pressed="true" aria-label="细笔" title="细笔"><span class="lesson-width-sample" style="--sample-size: 3px"></span></button>
+                            <button type="button" data-pen-width="5" aria-pressed="false" aria-label="中笔" title="中笔"><span class="lesson-width-sample" style="--sample-size: 5px"></span></button>
+                            <button type="button" data-pen-width="8" aria-pressed="false" aria-label="粗笔" title="粗笔"><span class="lesson-width-sample" style="--sample-size: 8px"></span></button>
+                        </div>
+                        <div class="lesson-ink-options-group" role="group" aria-label="笔迹颜色">
+                            <button type="button" data-pen-color="#da3c3b" aria-pressed="true" aria-label="红色" title="红色"><span class="lesson-color-sample" style="--ink-sample: #da3c3b"></span></button>
+                            <button type="button" data-pen-color="#c87514" aria-pressed="false" aria-label="橙色" title="橙色"><span class="lesson-color-sample" style="--ink-sample: #c87514"></span></button>
+                            <button type="button" data-pen-color="#3182dc" aria-pressed="false" aria-label="蓝色" title="蓝色"><span class="lesson-color-sample" style="--ink-sample: #3182dc"></span></button>
+                            <button type="button" data-pen-color="#ffffff" aria-pressed="false" aria-label="白色" title="白色"><span class="lesson-color-sample" style="--ink-sample: #fff"></span></button>
+                            <button type="button" data-pen-color="#252a29" aria-pressed="false" aria-label="黑色" title="黑色"><span class="lesson-color-sample" style="--ink-sample: #252a29"></span></button>
+                            <label class="lesson-custom-color" title="自定义颜色">
+                                <span class="lesson-color-sample lesson-custom-sample" aria-hidden="true"></span>
+                                <input id="studioCustomColor" type="color" value="#7853b6" aria-label="自定义画笔颜色">
+                            </label>
+                        </div>
+                    </div>
+                    <div class="lesson-annotation-history" role="group" aria-label="批注编辑">
+                        <button id="studioInkUndo" type="button" disabled><i class="fa-solid fa-rotate-left" aria-hidden="true"></i><span>撤销</span></button>
+                        <button id="studioInkRedo" type="button" disabled><i class="fa-solid fa-rotate-right" aria-hidden="true"></i><span>重做</span></button>
+                        <button id="studioInkClear" type="button" disabled title="清空本题批注"><i class="fa-solid fa-trash-can" aria-hidden="true"></i><span>清空</span></button>
+                    </div>
+                </div>
+                <button type="button" id="studioReveal" aria-controls="studioSolution" aria-expanded="false"><i class="fa-solid fa-table-columns" aria-hidden="true"></i><span>答案分栏</span></button>
+            </footer>
+        </div>
+    </dialog>
     <script src="/static/js/dashboard.js"></script>
+    <script src="/static/js/lesson-studio.js"></script>
     <script src="/static/js/workspace.js"></script>
     <!-- QA_START -->
     <script src="/static/js/qa-data.js"></script>

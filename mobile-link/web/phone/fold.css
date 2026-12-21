@@ -1,0 +1,97 @@
+/* A book spread appears only when two useful panes fit. Compact screens
+   keep the original document, sticky toolbar and fixed navigation. */
+.bk-work,.bk-panes{min-width:0}
+.fold-strip,.fold-choices,.fold-switch,.fold-inkbar{display:flex;align-items:center}
+.fold-strip{justify-content:space-between;gap:6px;padding:5px 0;min-width:0}
+.fold-choices{gap:4px}
+.fold-choices strong{color:#234969;padding-left:6px}
+#bank .fold-strip button{border-radius:10px;min-height:44px;white-space:nowrap;padding:0 13px;color:#45627f;font-size:14px}
+#bank .fold-mode[aria-pressed=true]{background:#155aba;color:#fff}
+#bank .fold-mode:disabled{opacity:.55;cursor:default}
+#bank .fold-width,#bank .fold-direction{color:#18599c}
+#bank .fold-switch{gap:1px}
+#bank .fold-width::before,#bank .fold-direction::before{content:'';width:16px;height:14px;border:1.65px solid currentColor;border-radius:3px}
+#bank .fold-direction::before{background:linear-gradient(transparent 44%,currentColor 44% 56%,transparent 56%)}
+#bank .fold-stacked .fold-direction::before{background:linear-gradient(90deg,transparent 45%,currentColor 45% 55%,transparent 55%)}
+body.inBank.fold-wide{overflow:hidden;overscroll-behavior:none}
+.inBank.fold-wide .page{position:relative;min-height:0;height:100vh;height:100dvh;max-width:1320px;padding-inline:max(14px,var(--link-left)) max(14px,var(--link-right));overflow:hidden}
+.inBank.fold-wide header{height:54px;border-bottom:1px solid var(--line);padding-inline:4px}
+.inBank.fold-wide main,.inBank.fold-wide #online,.inBank.fold-wide #bank,.inBank.fold-wide .bk-work{display:flex;flex-direction:column;min-height:0;min-width:0;flex:1}
+.inBank.fold-wide .link{position:absolute;top:calc(4px + var(--link-top));left:calc(219px + var(--link-left));right:calc(125px + var(--link-right));border:0;gap:8px}
+.inBank.fold-wide .device{margin:0 0 0 auto}
+.inBank.fold-wide .device strong{font-size:13px}
+.inBank.fold-wide #path{font-size:12px}
+.inBank.fold-wide #routeInfo{position:absolute;right:14px;top:calc(43px + var(--link-top));width:min(410px,92%);z-index:28;box-shadow:0 6px 28px #1433521e}
+.inBank.fold-wide #bank{padding:0}
+.inBank.fold-wide .bk-nav{position:static;margin:0;max-width:none;flex:none;gap:6px;background:transparent;padding:5px 0 calc(5px + var(--link-bottom))}
+.inBank.fold-wide #bank .bk-tab{flex-direction:row;gap:7px;font-size:14px;padding:0 8px}
+.inBank.fold-wide #bank .bk-tab[aria-current]{background:#e1edfc}
+.inBank.fold-wide .bk-tab svg{height:20px;width:20px}
+.inBank.fold-wide .bk-tab small{position:static}
+.inBank.fold-wide .bk-panes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);gap:18px;flex:1;min-height:0;padding-bottom:8px;position:relative;overflow:hidden}
+.inBank.fold-wide .fold-stacked .fold-strip{order:1;border-top:1px solid var(--line)}
+.inBank.fold-wide .bk-panes::before{content:'';position:absolute;left:50%;top:4px;bottom:10px;width:1px;background:#dae4ef}
+.inBank.fold-wide .fold-stacked .bk-panes{grid-template-columns:minmax(0,1fr);grid-template-rows:var(--fold-first,1fr) minmax(0,1fr)}
+.inBank.fold-wide .fold-stacked .bk-panes::before{height:1px;width:100%;left:0;top:calc(var(--fold-first,45%) + 9px);bottom:auto}
+.inBank.fold-wide .bk-panes>*{min-width:0;min-height:0;overflow:auto;position:relative;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#b6c6d8 transparent;scroll-padding:50px 0 20px;overflow-anchor:none}
+.inBank.fold-wide .bk-panes>:first-child{grid-column:1}
+@media(max-width:599px){.inBank.fold-wide .fold-strip{display:none}}
+.inBank.fold-wide #bank .bk-toolbar{top:0;margin:0 0 8px;gap:4px;padding:0 4px;min-height:45px}
+.inBank.fold-wide #bank .bk-toolbar button{padding:0 7px;min-width:44px;font-size:14px}
+.inBank.fold-wide #bank .bk-actions{gap:5px;flex-wrap:wrap}
+.inBank.fold-wide #bank .bk-order{font-size:12px;white-space:nowrap}
+.inBank.fold-wide #bank .bk-panes .bk-panel{padding:14px;margin:0 0 12px}
+.inBank.fold-wide #bank .bk-panes .bk-question{padding:5px 12px 10px;border-radius:14px}
+.inBank.fold-wide #bank .bk-question .bk-tools{display:none}
+.inBank.fold-wide #bank .bk-question .bk-source{margin:3px 0 0}
+.inBank.fold-wide #bank .bk-question .bk-stem{font-size:15px;min-height:44px}
+.inBank.fold-wide #bank .bk-question .bk-stem .bk-math{font-size:15px;line-height:1.65}
+.inBank.fold-wide #bank .bk-question .bk-between{min-height:39px}
+.inBank.fold-wide #bank .bk-question[aria-current]{border-color:#4784d3;box-shadow:inset 3px 0 #2266c1;background:#eef5ff}
+.inBank.fold-wide #bank .bk-question.fold-locked{border-color:#2c9384;background:#eaf7f3}
+.inBank.fold-wide #bank .bk-question.bk-expanded .bk-tools{display:flex}
+.inBank.fold-wide #bank .bk-pick-actions{position:sticky;bottom:0;margin-bottom:0;padding:4px 0}
+.inBank.fold-wide #bank .bk-filter :is(input,select,button){scroll-margin-bottom:65px}
+.inBank.fold-wide #bank .bk-meta{margin-bottom:7px}
+.inBank.fold-wide #bank h1{font-size:21px}
+.inBank.fold-wide #bank h2{font-size:17px}
+.inBank.fold-wide #bank .bk-search{margin-top:10px}
+.inBank.fold-wide #bank .bk-body[data-scene=home]>.bk-between:first-child{min-height:44px;padding-inline:4px}
+.inBank.fold-wide #bank .bk-math{font-size:16.5px;line-height:1.82}
+.inBank.fold-wide #bank .bk-math .bk-picture{max-height:34vh}
+.inBank.fold-wide #bank .bk-reveal{margin-bottom:0}
+.inBank.fold-wide #bank .bk-reveal summary{font-size:15px;color:#146757}
+.inBank.fold-wide #bank [data-mode=browse] .fold-current .bk-back,
+.inBank.fold-wide #bank [data-mode=compare] .fold-current .bk-back{display:none}
+#bank .fold-fixed .bk-toolbar strong{color:#096b5e}
+.fold-pick-label{background:#e0f2ec;border-radius:10px;padding:9px 12px;margin-bottom:6px;color:#116459;font-size:14px;font-weight:600}
+.fold-solution,.fold-preview,.fold-blank,.fold-pad{background:white;border-radius:16px;border:1px solid var(--line)}
+.fold-blank{display:grid;place-items:center;color:#546f85}
+.inBank.fold-wide #bank .fold-solution .bk-panel{border:none;box-shadow:none;padding:0 16px 14px;margin:0}
+.inBank.fold-wide #bank .fold-preview{padding:0 16px}
+.inBank.fold-wide #bank :is(.fold-solution,.fold-preview) .bk-reveal{border:0;margin:0}
+.inBank.fold-wide #bank :is(.fold-solution,.fold-preview) summary{position:sticky;top:0;z-index:2;background:white;border-bottom:1px solid var(--line);margin-bottom:8px}
+.inBank.fold-wide .bk-panes>.fold-pad{display:flex;flex-direction:column;overflow:hidden}
+.fold-inkbar{flex-wrap:wrap;flex:none;padding:4px 7px;border-bottom:1px solid var(--line);gap:1px}
+#bank .fold-inkbar button{min-width:42px;min-height:44px;padding:0 7px;font-size:14px;border-radius:10px;color:#244567}
+#bank .fold-inkbar button.red{color:#ae3a33}
+#bank .fold-pen::before{content:'';width:11px;height:11px;background:currentColor;border-radius:50%}
+#bank .fold-inkbar button[aria-pressed=true]{background:#e2efff;box-shadow:inset 0 0 0 1px #a2c0e2}
+#bank .fold-inkbar button.red[aria-pressed=true]{background:#fff1ef;box-shadow:inset 0 0 0 1px #dea69f}
+#bank .fold-pen.rubber::before{display:none}
+#bank .fold-inkbar button:disabled{color:#93a4b7;cursor:default}
+.fold-inkbar .fold-history:nth-child(4){margin-left:auto}
+.fold-sheet{position:relative;isolation:isolate;min-height:0;flex:1;background:radial-gradient(circle,#cfdeec 1px,transparent 1.1px) 0 0/19px 19px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.fold-sheet canvas{display:block;position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.fold-inkhint{position:absolute;inset:0;display:flex;gap:4px;align-items:center;justify-content:center;flex-direction:column;font-size:17px;color:#47627b;pointer-events:none}
+.fold-inkhint small{font-size:13px}
+@media(max-width:730px){
+ #bank .fold-strip button{padding:0 9px;font-size:14px;gap:5px}
+ .inBank.fold-wide .link{left:202px;right:107px;gap:4px}
+ .inBank.fold-wide #bank .bk-toolbar button{font-size:13px;padding:0 4px}
+ .inBank.fold-wide #bank .bk-actions{gap:3px}
+ .inBank.fold-wide #bank .bk-panes .bk-panel{padding:12px}
+ .inBank.fold-wide #bank .bk-panes .bk-question{padding:4px 10px 9px}
+ #bank .fold-inkbar button{font-size:13px;padding:0 5px;gap:4px}
+ .fold-inkbar{padding-inline:3px}
+}

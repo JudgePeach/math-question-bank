@@ -247,14 +247,14 @@ def test_pdf_cancel_during_ocr_prevents_paid_split_and_stays_cancelled():
 
 @pytest.mark.parametrize("page_range", ["0", "4", "2-1", "a", "1,,2"])
 def test_invalid_pdf_page_range_is_rejected(page_range):
-    from main import parse_page_range
+    from mathbank.document_pdf_worker import parse_page_range
 
     with pytest.raises(ValueError):
         parse_page_range(page_range, total_pages=3)
 
 
 def test_late_cancel_does_not_delete_completed_task_assets():
-    from main import DOCUMENT_TASKS, TMP_UPLOAD_DIR, cancel_pdf_task
+    from main import DOCUMENT_TASKS, TMP_UPLOAD_DIR, _document_task_service
 
     task_id = "test-late-cancel"
     if DOCUMENT_TASKS.exists(task_id):
@@ -270,7 +270,7 @@ def test_late_cancel_does_not_delete_completed_task_assets():
     DOCUMENT_TASKS.complete(task_id, questions=[])
 
     try:
-        response = cancel_pdf_task(task_id)
+        response = _document_task_service().cancel(task_id)
         assert response.status_code == 409
         assert asset.is_file()
         assert DOCUMENT_TASKS.snapshot(task_id)["status"] == "completed"

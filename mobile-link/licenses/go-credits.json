@@ -1,0 +1,434 @@
+{
+  "filippo.io/edwards25519": {
+    "version": "v1.2.0",
+    "lines": [
+      "Copyright (c) 2016 The Go Authors. All rights reserved.",
+      "Copyright (c) 2017 The Go Authors. All rights reserved.",
+      "Copyright (c) 2019 The Go Authors. All rights reserved.",
+      "Copyright (c) 2021 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067"
+    }
+  },
+  "github.com/alexbrainman/sspi": {
+    "version": "v0.0.0-20250919150558-7d374ff0d59e",
+    "lines": [
+      "Copyright 2015 The Go Authors. All rights reserved.",
+      "Copyright 2016 The Go Authors. All rights reserved.",
+      "Copyright 2018 The Go Authors. All rights reserved.",
+      "Copyright 2021 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "dd26a7abddd02e2d0aba97805b31f248ef7835d9e10da289b22e3b8ab78b324d"
+    }
+  },
+  "github.com/coder/websocket": {
+    "version": "v1.8.15",
+    "lines": [],
+    "notices": {
+      "LICENSE.txt": "cc0975a5f6305145bdd7b41ce9479632fdac3870e6ac4281f28017f18c767c4e"
+    }
+  },
+  "github.com/dblohm7/wingoes": {
+    "version": "v0.0.0-20260526185140-fb298caac7ca",
+    "lines": [
+      "Copyright (c) 2022 Tailscale Inc & AUTHORS. All rights reserved.",
+      "Copyright (c) 2023 Tailscale Inc & AUTHORS. All rights reserved.",
+      "Copyright (c) 2024 Tailscale Inc & AUTHORS. All rights reserved.",
+      "Copyright (c) Tailscale Inc & AUTHORS"
+    ],
+    "notices": {
+      "LICENSE": "d92e8b4d5e41d2effe12a1df45143765c2256bb915553a4515a16ffd9603c06a"
+    }
+  },
+  "github.com/fxamacker/cbor/v2": {
+    "version": "v2.9.3",
+    "lines": [
+      "Copyright (c) Faye Amacker. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "78cad457d5ea7318230f3d969d4cdf29cef45524a1fc8ca3a97646da1ad7a841"
+    }
+  },
+  "github.com/gaissmai/bart": {
+    "version": "v0.29.0",
+    "lines": [
+      "Copyright (c) 2026 Karl Gaissmaier"
+    ],
+    "notices": {
+      "LICENSE": "8fc2dc86e3a004c34bf613d4f72365ca4c16a35d26fbc4ce1d8deac83c6eae15"
+    }
+  },
+  "github.com/go-json-experiment/json": {
+    "version": "v0.0.0-20260820222146-c27c302e5fc3",
+    "lines": [
+      "Copyright 2025 The Go Authors. All rights reserved.",
+      "Copyright 2026 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "AUTHORS": "5aa3167c44245f0b12b27195d85c6a8c8e067cfdd511059daa4d7b3c5b232129",
+      "LICENSE": "14a34c4db2d21bf9cf80d028b802cd22fed9bf597a6c2db7ce30ee6ffd04967a"
+    }
+  },
+  "github.com/golang/groupcache": {
+    "version": "v0.0.0-20241129210726-2c02b8208cf8",
+    "lines": [
+      "Copyright 2013 Google Inc."
+    ],
+    "notices": {
+      "LICENSE": "73ba74dfaa520b49a401b5d21459a8523a146f3b7518a833eea5efa85130bf68"
+    }
+  },
+  "github.com/google/btree": {
+    "version": "v1.1.3",
+    "lines": [
+      "Copyright 2014-2022 Google Inc."
+    ],
+    "notices": {
+      "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    }
+  },
+  "github.com/hdevalence/ed25519consensus": {
+    "version": "v0.2.0",
+    "lines": [
+      "Copyright 2016 Henry de Valence. All rights reserved.",
+      "Copyright 2016 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "789be8b214a1871d8d1a5ab157f8f4ad74cd889087762bd5cced07ed589b6bc7"
+    }
+  },
+  "github.com/klauspost/compress": {
+    "version": "v1.20.2",
+    "lines": [
+      "Copyright 2011 The Snappy-Go Authors. All rights reserved.",
+      "Copyright 2016 The Snappy-Go Authors. All rights reserved.",
+      "Copyright 2018 Klaus Post. All rights reserved.",
+      "Copyright 2019+ Klaus Post. All rights reserved.",
+      "Copyright 2020+ Klaus Post. All rights reserved.",
+      "Copyright 2025+ Klaus Post. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "0d9e582ee4bff57bf1189c9e514e6da7ce277f9cd3bc2d488b22fbb39a6d87cf",
+      "internal/snapref/LICENSE": "f69f157b0be75da373605dbc8bbf142e8924ee82d8f44f11bcaf351335bf98cf",
+      "zstd/internal/xxhash/LICENSE.txt": "f566a9f97bacdaf00d9f21dd991e81dc11201c4e016c86b470799429a1c9a79c"
+    }
+  },
+  "github.com/mdlayher/socket": {
+    "version": "v0.7.0",
+    "lines": [],
+    "notices": {
+      "LICENSE.md": "7ac20f598f63dfd35c7c6c3844073af0bebfa436cfe58b91af9ac17cd727ea42"
+    }
+  },
+  "github.com/mitchellh/go-ps": {
+    "version": "v1.0.0",
+    "lines": [],
+    "notices": {
+      "LICENSE.md": "3c377fad2e5ae1d7081c7c2f16da867a87cca1d1f5f1aa7ed0b8a16bb553142a"
+    }
+  },
+  "github.com/pires/go-proxyproto": {
+    "version": "v0.15.0",
+    "lines": [],
+    "notices": {
+      "LICENSE": "666f1951be1d543e744818d232bb311a4a310fd1d344288642c796fca39af3c7"
+    }
+  },
+  "github.com/skip2/go-qrcode": {
+    "version": "v0.0.0-20200617195104-da1b6568686e",
+    "lines": [
+      "Copyright 2014 Tom Harwood"
+    ],
+    "notices": {
+      "LICENSE": "4cdab772de606bdf53e174b2f5d6a2c398156380ca1f763122198cece531d02c"
+    }
+  },
+  "github.com/tailscale/certstore": {
+    "version": "v0.1.1-0.20260409135935-3638fb84b77d",
+    "lines": [],
+    "notices": {
+      "LICENSE.md": "e4a0c3d87230b78d441e4666fba1ab95211fd1e9be76bf445d664685ae0a9e48"
+    }
+  },
+  "github.com/tailscale/go-winio": {
+    "version": "v0.0.0-20231025203758-c4f33415bf55",
+    "lines": [],
+    "notices": {
+      "LICENSE": "cf248820bf1178370bb4f1670a59f8748d46bc96d0f64080cd631511c6046409"
+    }
+  },
+  "github.com/tailscale/hujson": {
+    "version": "v0.0.0-20260727124030-b80ff77dac4f",
+    "lines": [
+      "Copyright (c) 2021 Tailscale Inc & AUTHORS All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "a125b6c2721809b6c2a8761771932611833008ed8697d752b3e35d36e4bbd83e"
+    }
+  },
+  "github.com/tailscale/peercred": {
+    "version": "v0.0.0-20250107143737-35a0c7bd7edc",
+    "lines": [
+      "Copyright (c) 2021 AUTHORS All rights reserved."
+    ],
+    "notices": {
+      "AUTHORS": "81d284fb6b7880f5954de296cbaf53a66a082d15d46b7fd7ce464ddc69104a8f",
+      "LICENSE": "8e0db394107481655ef6a46baace86aaead5fc9b4c5ce83b9fa16037e891d03c"
+    }
+  },
+  "github.com/tailscale/wireguard-go": {
+    "version": "v0.0.0-20261204003109-5d2f71d36889",
+    "lines": [
+      "Copyright (C) 2017-2023 WireGuard LLC. All Rights Reserved.",
+      "Copyright (c) Tailscale Inc & contributors",
+      "Copyright 2015 Microsoft",
+      "Copyright 2021 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "91276db973f25602d1aa43491f59cbc84cb88e6f151e1d0cc82a755563ce0195"
+    }
+  },
+  "github.com/x448/float16": {
+    "version": "v0.8.4",
+    "lines": [
+      "Copyright 2019 Montgomery Edwards⁴⁴⁸ and Faye Amacker"
+    ],
+    "notices": {
+      "LICENSE": "a555f1194fdac34da70fb416968f7e2217b02352c26c1eac2fa45fcb4290ae8d"
+    }
+  },
+  "go4.org/mem": {
+    "version": "v0.0.0-20240501181205-ae6ca9944745",
+    "lines": [
+      "Copyright 2020 The Go4 AUTHORS"
+    ],
+    "notices": {
+      "LICENSE": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    }
+  },
+  "go4.org/netipx": {
+    "version": "v0.0.0-20260823151212-3075585bcbeb",
+    "lines": [
+      "Copyright 2020 The Inet.Af AUTHORS. All rights reserved.",
+      "Copyright 2021 The Inet.Af AUTHORS. All rights reserved."
+    ],
+    "notices": {
+      "AUTHORS": "7868b053d41a7d213354d2c0417ca82c3a045d7cf5f9c2e3bb749b3882c52136",
+      "LICENSE": "1bfc4f32f4ec8ca8fce54bd2d97784f003786753a69a78ca74ffae1574037fb9"
+    }
+  },
+  "golang.org/x/crypto": {
+    "version": "v0.61.0",
+    "lines": [
+      "Copyright 2012 The Go Authors. All rights reserved.",
+      "Copyright 2014 The Go Authors. All rights reserved.",
+      "Copyright 2016 The Go Authors. All rights reserved.",
+      "Copyright 2017 The Go Authors. All rights reserved.",
+      "Copyright 2018 The Go Authors. All rights reserved.",
+      "Copyright 2019 The Go Authors. All rights reserved.",
+      "Copyright 2025 The Go Authors. All rights reserved.",
+      "Copyright 2026 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    }
+  },
+  "golang.org/x/exp": {
+    "version": "v0.0.0-20260908205506-85c1c2202aba",
+    "lines": [
+      "Copyright 2021 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    }
+  },
+  "golang.org/x/image": {
+    "version": "v0.49.0",
+    "lines": [
+      "Copyright 2015 The Go Authors. All rights reserved.",
+      "Copyright 2016 The Go Authors. All rights reserved.",
+      "Copyright 2017 The Go Authors. All rights reserved.",
+      "Copyright 2019 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    }
+  },
+  "golang.org/x/mobile": {
+    "version": "v0.0.0-20261210021432-8278c22f72ca",
+    "lines": [
+      "Copyright 2014 The Go Authors. All rights reserved.",
+      "Copyright 2015 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    }
+  },
+  "golang.org/x/net": {
+    "version": "v0.65.0",
+    "lines": [
+      "Copyright 2009 The Go Authors. All rights reserved.",
+      "Copyright 2011 The Go Authors. All rights reserved.",
+      "Copyright 2012 The Go Authors. All rights reserved.",
+      "Copyright 2013 The Go Authors. All rights reserved.",
+      "Copyright 2014 The Go Authors. All rights reserved.",
+      "Copyright 2015 The Go Authors. All rights reserved.",
+      "Copyright 2016 The Go Authors. All rights reserved.",
+      "Copyright 2017 The Go Authors. All rights reserved.",
+      "Copyright 2018 The Go Authors. All rights reserved.",
+      "Copyright 2019 The Go Authors. All rights reserved.",
+      "Copyright 2020 The Go Authors. All rights reserved.",
+      "Copyright 2021 The Go Authors. All rights reserved.",
+      "Copyright 2025 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    }
+  },
+  "golang.org/x/oauth2": {
+    "version": "v0.37.0",
+    "lines": [
+      "Copyright 2014 The Go Authors. All rights reserved.",
+      "Copyright 2017 The Go Authors. All rights reserved.",
+      "Copyright 2023 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+    }
+  },
+  "golang.org/x/sync": {
+    "version": "v0.25.0",
+    "lines": [
+      "Copyright 2016 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    }
+  },
+  "golang.org/x/sys": {
+    "version": "v0.51.0",
+    "lines": [
+      "Copyright 2009 The Go Authors. All rights reserved.",
+      "Copyright 2009,2010 The Go Authors. All rights reserved.",
+      "Copyright 2010 The Go Authors. All rights reserved.",
+      "Copyright 2011 The Go Authors. All rights reserved.",
+      "Copyright 2012 The Go Authors. All rights reserved.",
+      "Copyright 2014 The Go Authors. All rights reserved.",
+      "Copyright 2015 The Go Authors. All rights reserved.",
+      "Copyright 2016 The Go Authors. All rights reserved.",
+      "Copyright 2017 The Go Authors. All rights reserved.",
+      "Copyright 2018 The Go Authors. All rights reserved.",
+      "Copyright 2019 The Go Authors. All rights reserved.",
+      "Copyright 2020 The Go Authors. All rights reserved.",
+      "Copyright 2021 The Go Authors. All rights reserved.",
+      "Copyright 2022 The Go Authors. All rights reserved.",
+      "Copyright 2023 The Go Authors. All rights reserved.",
+      "Copyright 2024 The Go Authors. All rights reserved.",
+      "Copyright 2025 The Go Authors. All rights reserved.",
+      "Copyright 2026 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    }
+  },
+  "golang.org/x/term": {
+    "version": "v0.49.0",
+    "lines": [
+      "Copyright 2011 The Go Authors. All rights reserved.",
+      "Copyright 2013 The Go Authors. All rights reserved.",
+      "Copyright 2019 The Go Authors. All rights reserved.",
+      "Copyright 2021 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    }
+  },
+  "golang.org/x/text": {
+    "version": "v0.45.0",
+    "lines": [
+      "Copyright 2011 The Go Authors. All rights reserved.",
+      "Copyright 2013 The Go Authors. All rights reserved.",
+      "Copyright 2015 The Go Authors. All rights reserved.",
+      "Copyright 2016 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    }
+  },
+  "golang.org/x/time": {
+    "version": "v0.16.0",
+    "lines": [
+      "Copyright 2015 The Go Authors. All rights reserved.",
+      "Copyright 2022 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    }
+  },
+  "golang.zx2c4.com/wintun": {
+    "version": "v0.0.0-20230126152724-0fa3db229ce2",
+    "lines": [
+      "Copyright (C) 2017-2021 WireGuard LLC. All Rights Reserved."
+    ],
+    "notices": {
+      "LICENSE": "91276db973f25602d1aa43491f59cbc84cb88e6f151e1d0cc82a755563ce0195"
+    }
+  },
+  "golang.zx2c4.com/wireguard/windows": {
+    "version": "v1.0.1",
+    "lines": [
+      "Copyright (C) 2019-2026 WireGuard LLC. All Rights Reserved."
+    ],
+    "notices": {
+      "COPYING": "fb2a821211c8d0022e3e630a126783b23b58c6dc21c1855154fc77c9c6452166"
+    }
+  },
+  "gvisor.dev/gvisor": {
+    "version": "v0.0.0-20261117040555-0303b2605d5e",
+    "lines": [
+      "Copyright 2009 The Go Authors. All rights reserved.",
+      "Copyright 2018 The gVisor Authors.",
+      "Copyright 2019 The gVisor Authors.",
+      "Copyright 2020 The gVisor Authors.",
+      "Copyright 2021 The gVisor Authors.",
+      "Copyright 2022 The gVisor Authors.",
+      "Copyright 2023 The gVisor Authors.",
+      "Copyright 2024 The gVisor Authors.",
+      "Copyright 2025 The gVisor Authors.",
+      "Copyright 2026 The gVisor Authors."
+    ],
+    "notices": {
+      "AUTHORS": "16818597d03ff1b20e9a5e6eeedb3108acde75ec30c3edba534892b1a66b1e71",
+      "LICENSE": "0fbab5c58efbdf6d31e8085214f2dd821659c03d73cff3ed2b08e98826ea1cd9"
+    }
+  },
+  "tailscale.com": {
+    "version": "v1.106.7",
+    "lines": [
+      "Copyright (c) Tailscale Inc & contributors",
+      "Copyright 2009 The Go Authors. All rights reserved.",
+      "Copyright 2011 The Go Authors. All rights reserved.",
+      "Copyright 2013 The Go Authors. All rights reserved.",
+      "Copyright 2015 The Go Authors. All rights reserved.",
+      "Copyright 2016 The Go Authors. All rights reserved.",
+      "Copyright 2018 The Go Authors. All rights reserved.",
+      "Copyright 2019 The Go Authors. All rights reserved."
+    ],
+    "notices": {
+      "LICENSE": "a7ca6186a7963a0a60740f6047760eecd7a0234e8c38bd7e1e0bbcb324bda45b",
+      "PATENTS": "debc5ca73d082a6c7de743fecdba6f75deafdf9200acfbddeb8ca32d66e6e128"
+    }
+  }
+}

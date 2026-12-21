@@ -1,6 +1,8 @@
 import ast
 import asyncio
 
+import pytest
+
 from mathbank.curriculums import CURRICULUM_NAMES, get_curriculum_preset, load_curriculum
 from mathbank.paths import (
     CURRICULUMS_DIR,
@@ -110,34 +112,36 @@ def test_editor_identity_and_meta_preview_have_single_sources():
 
 
 def test_multimodal_ai_routes_use_shared_provider_resolvers():
-    main_source = (PROJECT_ROOT / "main.py").read_text(encoding="utf-8")
+    ocr_source = (PROJECT_ROOT / "mathbank" / "ocr_api.py").read_text(encoding="utf-8")
+    tikz_source = (PROJECT_ROOT / "mathbank" / "tikz_api.py").read_text(encoding="utf-8")
 
     for legacy_helper in (
         "def ocr_via_siliconflow",
         "def ocr_via_ali_bailian",
         "def ocr_via_zhongzhan",
     ):
-        assert legacy_helper not in main_source
+        assert legacy_helper not in ocr_source
 
-    assert "def ocr_via_provider" in main_source
-    assert "resolve_ocr_provider(engine)" in main_source
-    assert "resolve_ocr_provider(prefer_engine)" in main_source
-    module = ast.parse(main_source)
+    assert "def ocr_via_provider" in ocr_source
+    assert "resolve_ocr_provider(engine)" in ocr_source
+    assert "resolve_ocr_provider(prefer_engine)" in ocr_source
+    module = ast.parse(ocr_source)
     pdf_ocr = next(node for node in module.body if isinstance(node, ast.FunctionDef)
                    and node.name == "ocr_pdf_page_image")
     calls = {node.func.id for node in ast.walk(pdf_ocr)
              if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
     assert "resolve_ocr_provider" in calls
     assert "resolve_ocr_fallbacks" not in calls, "PDF retries must not expand across providers"
-    assert main_source.count("resolve_draw_provider(prefer_draw)") == 2
+    assert tikz_source.count("resolve_draw_provider(prefer_draw)") == 2
 
 
 def test_all_text_ai_routes_parse_models_with_the_shared_effort_rules():
-    main_source = (PROJECT_ROOT / "main.py").read_text(encoding="utf-8")
-
-    assert "parse_effort=False" not in main_source
-    assert "robust_request_post" not in main_source
-    assert "apply_model_thinking_policy" in main_source
+    for module in ("ai_question_api", "paper_parse", "document_text_api", "paper_selection_api",
+                   "paper_export_api", "ocr_api", "tikz_api"):
+        source = (PROJECT_ROOT / "mathbank" / (module + ".py")).read_text(encoding="utf-8")
+        assert "parse_effort=False" not in source
+        assert "robust_request_post" not in source
+        assert "apply_model_thinking_policy" in source
 
 
 def test_bailian_model_presets_are_current_and_task_specific():
@@ -165,31 +169,43 @@ def test_blocking_upload_and_ai_handlers_run_in_fastapi_worker_threads():
     import inspect
     import main
 
-    for handler_name in (
-        "upload_image",
-        "upload_tex_source",
-        "upload_batch_images",
-        "upload_pdf_task",
-        "upload_docx_task",
-        "ai_solve",
-        "ai_classify",
-        "ai_parse_paper",
-    ):
-        assert not inspect.iscoroutinefunction(getattr(main, handler_name))
+    def registered_handlers(routes):
+        for route in routes:
+            if hasattr(route, "original_router"):
+                yield from registered_handlers(route.original_router.routes)
+            elif hasattr(route, "endpoint"):
+                yield route.name, route.endpoint
+
+    handlers = dict(registered_handlers(main.app.routes))
+    for name in ("upload_image", "upload_pdf_task", "upload_docx_task", "upload_text_task", "upload_tex_source",
+                 "upload_markdown_source", "upload_batch_images", "ai_parse_paper", "ai_solve", "ai_classify"):
+        assert not inspect.iscoroutinefunction(handlers[name]), name
 
 
 def test_paper_parsers_use_defensive_ai_json_parser():
     def called_functions(path, name):
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == name)
+        function = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == name)
         return {node.func.id for node in ast.walk(function)
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
 
-    for handler in ("parse_paper_text_internal", "ai_parse_paper"):
-        assert "parse_paper_completion" in called_functions(PROJECT_ROOT / "main.py", handler)
+    for module_name, handler in (("paper_parse.py", "parse_paper_text_internal"),
+                                 ("document_text_api.py", "parse_text_paper")):
+        assert "parse_paper_completion" in called_functions(PROJECT_ROOT / "mathbank" / module_name, handler)
     assert "parse_ai_json" in called_functions(
         PROJECT_ROOT / "mathbank" / "paper_parse.py", "parse_paper_completion"
     )
+
+
+def test_application_routes_are_implemented_in_domain_modules():
+    from fastapi.routing import APIRoute, iter_route_contexts
+    from main import app
+
+    endpoints = [context.route for context in iter_route_contexts(app.routes)
+                 if isinstance(context.route, APIRoute)]
+    assert endpoints
+    assert [route.path for route in endpoints
+            if not route.endpoint.__module__.startswith("mathbank.")] == []
 
 
 def test_backend_modules_and_cli_tools_live_in_packages():
@@ -231,6 +247,7 @@ def test_server_holds_restore_runtime_lock_before_database_initialization():
 
 def test_lifespan_owns_post_startup_maintenance(monkeypatch):
     import main
+    from types import SimpleNamespace
 
     calls = []
 
@@ -242,7 +259,7 @@ def test_lifespan_owns_post_startup_maintenance(monkeypatch):
             calls.append(("task_shutdown", wait))
 
     class FakeThread:
-        def __init__(self, *, target, name, daemon):
+        def __init__(self, *, target, name, daemon, args=()):
             calls.append(("thread_created", target.__name__, name, daemon))
 
         def start(self):
@@ -250,7 +267,7 @@ def test_lifespan_owns_post_startup_maintenance(monkeypatch):
 
     monkeypatch.setattr(main, "IS_TESTING", False)
     monkeypatch.setattr(main, "DOCUMENT_TASKS", FakeTasks())
-    monkeypatch.setattr(main.threading, "Thread", FakeThread)
+    monkeypatch.setattr(main, "threading", SimpleNamespace(Thread=FakeThread))
 
     async def exercise_lifespan():
         async with main.app_lifespan(main.app):
@@ -272,23 +289,32 @@ def test_lifespan_owns_post_startup_maintenance(monkeypatch):
     ]
 
 
+def _stub_startup_backups(monkeypatch, calls, run_once):
+    from types import SimpleNamespace
+    from mathbank import library_maintenance
+
+    stop = SimpleNamespace(wait=lambda _seconds: calls.append("sleep"), is_set=lambda: False)
+    monkeypatch.setattr(library_maintenance, "threading", SimpleNamespace(
+        Thread=lambda **_kwargs: SimpleNamespace(start=lambda: None)
+    ))
+    return SimpleNamespace(stop=stop, run_once=run_once, poll=lambda: None)
+
+
 def test_post_startup_maintenance_backs_up_before_mutating(monkeypatch):
     import main
+    from mathbank import library_maintenance
 
     calls = []
-    monkeypatch.setattr(main.time, "sleep", lambda _seconds: calls.append("sleep"))
+    backups = _stub_startup_backups(monkeypatch, calls, lambda: calls.append("backup"))
     monkeypatch.setattr(
-        main, "create_full_backup_if_due", lambda: calls.append("backup")
+        library_maintenance, "heal_database_curriculum_names", lambda: calls.append("heal")
+    )
+    monkeypatch.setattr(library_maintenance, "clean_orphaned_images", lambda *_: calls.append("clean"))
+    monkeypatch.setattr(
+        library_maintenance, "recalibrate_usage_counts", lambda: calls.append("recalibrate")
     )
     monkeypatch.setattr(
-        main, "heal_database_curriculum_names", lambda: calls.append("heal")
-    )
-    monkeypatch.setattr(main, "clean_orphaned_images", lambda: calls.append("clean"))
-    monkeypatch.setattr(
-        main, "recalibrate_usage_counts", lambda: calls.append("recalibrate")
-    )
-    monkeypatch.setattr(
-        main,
+        library_maintenance,
         "rebuild_all_missing_fingerprints",
         lambda *_args, **_kwargs: calls.append("fingerprints") or {"backfilled": 0},
     )
@@ -296,7 +322,7 @@ def test_post_startup_maintenance_backs_up_before_mutating(monkeypatch):
         main, "print_optional_tool_diagnostics", lambda: calls.append("tools")
     )
 
-    main.start_startup_cleanup()
+    main.start_startup_cleanup(backups)
 
     assert calls == [
         "sleep",
@@ -309,63 +335,44 @@ def test_post_startup_maintenance_backs_up_before_mutating(monkeypatch):
     ]
 
 
-def test_post_startup_maintenance_stops_mutation_when_backup_fails(monkeypatch):
+@pytest.mark.parametrize("raise_error", [True, False])
+def test_post_startup_maintenance_stops_mutation_when_backup_fails(monkeypatch, raise_error):
     import main
+    from mathbank import library_maintenance
 
     calls = []
-    monkeypatch.setattr(main.time, "sleep", lambda _seconds: calls.append("sleep"))
-
     def fail_backup():
         calls.append("backup")
-        raise OSError("backup unavailable")
+        if raise_error:
+            raise OSError("backup unavailable")
+        return False
 
-    monkeypatch.setattr(main, "create_full_backup_if_due", fail_backup)
+    backups = _stub_startup_backups(monkeypatch, calls, fail_backup)
     monkeypatch.setattr(
-        main, "heal_database_curriculum_names", lambda: calls.append("heal")
+        library_maintenance, "heal_database_curriculum_names", lambda: calls.append("heal")
     )
-    monkeypatch.setattr(main, "clean_orphaned_images", lambda: calls.append("clean"))
+    monkeypatch.setattr(library_maintenance, "clean_orphaned_images", lambda *_: calls.append("clean"))
     monkeypatch.setattr(
-        main, "recalibrate_usage_counts", lambda: calls.append("recalibrate")
+        library_maintenance, "recalibrate_usage_counts", lambda: calls.append("recalibrate")
     )
     monkeypatch.setattr(
         main, "print_optional_tool_diagnostics", lambda: calls.append("tools")
     )
 
-    main.start_startup_cleanup()
+    main.start_startup_cleanup(backups)
 
-    assert calls == ["sleep", "backup", "tools"]
+    assert calls == (["sleep", "backup", "tools"] if raise_error else ["sleep", "backup"])
 
 
 def test_metadata_load_does_not_run_full_database_heal_before_ready():
-    main_source = (PROJECT_ROOT / "main.py").read_text(encoding="utf-8")
-    metadata_start = main_source.index("def load_or_init_metadata()")
-    metadata_end = main_source.index("def get_active_version_code()", metadata_start)
-    assert "heal_database_curriculum_names()" not in main_source[
-        metadata_start:metadata_end
-    ]
+    from mathbank.curriculum_api import CurriculumSettings
+    import inspect
 
-
-def test_application_routes_are_implemented_in_domain_modules():
-    from fastapi.routing import APIRoute, iter_route_contexts
-    from main import app
-
-    expected = {
-        ("/api/paper/questions", "GET"): "mathbank.paper_api",
-        ("/api/paper/save", "POST"): "mathbank.paper_api",
-        ("/api/papers", "GET"): "mathbank.paper_api",
-        ("/api/papers/{paper_id}", "GET"): "mathbank.paper_api",
-        ("/api/papers/{paper_id}", "DELETE"): "mathbank.paper_api",
-        ("/api/questions/{question_id}/delete-impact", "GET"): "mathbank.question_delete_api",
-        ("/api/questions/{question_id}", "DELETE"): "mathbank.question_delete_api",
-        ("/api/settings", "GET"): "mathbank.settings_api",
-        ("/api/settings/save", "POST"): "mathbank.settings_api",
-    }
-    endpoints = [
-        ((route.path, method), route.endpoint.__module__)
-        for context in iter_route_contexts(app.routes)
-        if isinstance(route := context.route, APIRoute)
-        for method in route.methods
-        if (route.path, method) in expected
-    ]
-    assert len(endpoints) == len(expected)
-    assert dict(endpoints) == expected
+    assert "heal_database_curriculum_names" not in inspect.getsource(CurriculumSettings.load_or_init_metadata)
+    # The full table scan belongs to post-startup maintenance.
+    main = ast.parse((PROJECT_ROOT / "main.py").read_text(encoding="utf-8"))
+    assert not any(
+        isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)
+        and isinstance(statement.value.func, ast.Name) and statement.value.func.id == "heal_database_curriculum_names"
+        for statement in main.body
+    )

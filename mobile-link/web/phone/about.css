@@ -1,0 +1,41 @@
+.header-actions{display:flex;align-items:center;gap:8px}
+#aboutOpen{color:#476381;padding:0 4px}
+.inBank.fold-wide .link{right:calc(169px + var(--link-right))}
+body.about-open{overflow:hidden}
+#aboutPage{position:fixed;z-index:100;top:0;right:0;bottom:0;left:0;background:#f5f8fc;color:var(--ink);overscroll-behavior:none;overflow:hidden;padding:var(--link-top) var(--link-right) var(--link-bottom) var(--link-left)}
+.about-frame{height:100%;display:flex;flex-direction:column;max-width:800px;margin:auto}
+.about-top{flex:none;display:grid;align-items:center;grid-template-columns:84px 1fr 84px;min-height:54px;border-bottom:1px solid var(--line)}
+#aboutBack{font-size:16px}
+#aboutTitle{margin:0;text-align:center;font-size:18px;letter-spacing:0;line-height:1.4}
+#aboutContent{flex:1;display:flex;min-height:0}
+.about-index,.about-detail{width:100%;min-width:0;overflow-y:auto;overscroll-behavior:contain;padding:20px max(15px,4%) 48px;overflow-wrap:anywhere}
+.about-summary{display:flex;align-items:center;gap:16px}
+.about-summary img{border-radius:15px}
+#aboutPage h2{font-size:19px;margin:0;line-height:1.4}
+#aboutPage .about-summary h2{font-size:23px;letter-spacing:-.6px}
+.about-summary p,.about-caption,.about-purpose{font-size:14px;color:var(--muted);line-height:1.65}
+.about-caption{margin:8px 0 14px}
+.about-heading{display:flex;justify-content:space-between;gap:9px;align-items:baseline;margin:24px 0 0}
+.about-heading span{font-size:14px;color:var(--green);font-weight:600}
+#aboutPage h3{font-size:14px;color:#48617a;font-weight:600;line-height:1.45;margin:20px 0 7px}
+.about-box,.about-doc{background:white;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+#aboutPage .about-row{border-radius:0;padding:13px 16px;gap:10px;width:100%;min-height:64px;text-align:left;justify-content:space-between;color:var(--ink);font-weight:400}
+.about-row+.about-row{border-top:1px solid var(--line)}
+.about-row:after{content:'';width:8px;height:8px;flex:none;border:solid #69819a;border-width:1.6px 1.6px 0 0;transform:rotate(45deg);margin-right:3px}
+#aboutPage .about-row:focus-visible{outline-offset:-3px}
+.about-labels{min-width:0;overflow-wrap:anywhere}
+.about-labels strong{display:block;font-size:16px;line-height:1.4}
+.about-labels small{display:block;color:var(--muted);font-size:13px;margin-top:4px;line-height:1.5}
+#aboutPage .about-search{margin:0;border-radius:12px;padding:10px 12px;font-size:16px}
+.about-empty{font-size:15px;text-align:center;margin:30px 0;color:var(--muted)}
+.about-detail>.about-box{padding:16px}
+.about-edition{font-size:14px;line-height:1.5;color:#15569f;margin:9px 0}
+.about-id,.about-source{font:13px/1.55 ui-monospace,monospace;color:#49657d;word-break:break-all}
+.about-id{margin-top:5px}
+.about-source{margin-top:9px;user-select:text}
+.about-doc{margin-top:14px}
+#aboutPage .about-doc h3{margin:0;padding:12px 14px;background:#edf3fb;color:#294e77}
+.about-doc pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.58;padding:14px;font:13px/1.55 ui-monospace,Menlo,Consolas,monospace;color:#243a51;user-select:text;tab-size:2}
+@media(max-width:374px){.header-actions{gap:0}.header-actions .quiet{font-size:13px}.brand{font-size:16px}.brand img{width:28px;height:28px;margin-right:6px}}
+@media(max-width:730px){.inBank.fold-wide .link{right:calc(155px + var(--link-right))}}
+@media(min-width:660px){.about-index,.about-detail{padding-block:26px 60px}.about-doc pre{padding:20px;font-size:14px}.about-summary{gap:18px}}

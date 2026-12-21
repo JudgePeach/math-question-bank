@@ -1,20 +1,10 @@
         function setupUploadHandlers() {
-            // Setup Illustration drag and drop
             const illDropZone = document.getElementById('illustrationDropZone');
-            const illFileInput = document.getElementById('illustrationFileInput');
-            
-            illDropZone.onclick = () => illFileInput.click();
-            
-            illFileInput.onchange = () => {
-                if (illFileInput.files.length > 0) {
-                    uploadIllustration(illFileInput.files[0]);
-                    illFileInput.value = ''; // Reset so same file can be uploaded again
-                }
-            };
-            
-            setupDragDropListeners(illDropZone, (file) => uploadIllustration(file));
-            setupPasteListener(illDropZone, (file) => uploadIllustration(file));
-            setupPasteListener(document.getElementById('editContent'), (file) => uploadIllustration(file));
+            const imageAnswerDropZone = document.getElementById('imageAnswerDropZone');
+            const content = document.getElementById('editContent');
+            const answer = document.getElementById('editAnswerMarkdown');
+            setupEditorImages(illDropZone, document.getElementById('illustrationFileInput'), content, uploadIllustration);
+            setupEditorImages(imageAnswerDropZone, document.getElementById('imageAnswerFileInput'), answer, uploadAnswerImage);
 
             // Setup OCR drag and drop
             const ocrDropZone = document.getElementById('ocrDropZone');
@@ -47,27 +37,6 @@
             
             setupDragDropListeners(contentOcrDropZone, (file) => runContentOcr(file));
             setupPasteListener(contentOcrDropZone, (file) => runContentOcr(file));
-
-            // Setup Image Answer Drag and Drop
-            setupPasteListener(document.getElementById('editAnswerMarkdown'), uploadAnswerImage);
-            const imageAnswerDropZone = document.getElementById('imageAnswerDropZone');
-            const imageAnswerFileInput = document.getElementById('imageAnswerFileInput');
-            
-            if (imageAnswerDropZone) {
-                imageAnswerDropZone.onclick = () => imageAnswerFileInput.click();
-                
-                imageAnswerFileInput.onchange = () => {
-                    if (imageAnswerFileInput.files.length > 0) {
-                        for (let i = 0; i < imageAnswerFileInput.files.length; i++) {
-                            uploadAnswerImage(imageAnswerFileInput.files[i]);
-                        }
-                        imageAnswerFileInput.value = ''; // Reset so same file can be uploaded again
-                    }
-                };
-                
-                setupDragDropListeners(imageAnswerDropZone, (file) => uploadAnswerImage(file));
-                setupPasteListener(imageAnswerDropZone, (file) => uploadAnswerImage(file));
-            }
 
             // Keyboard accessibility for drag & drop zones (allowing Enter or Space key to trigger file selection)
             [illDropZone, ocrDropZone, contentOcrDropZone, imageAnswerDropZone].forEach(zone => {
@@ -114,11 +83,17 @@
                         'textarea, select, input:not([type="checkbox"]):not([type="radio"]), [role="textbox"]'
                     )) return;
 
-                const item = Array.from(e.clipboardData?.items || []).find(
-                    entry => entry.kind === 'file' && entry.type.startsWith('image/')
-                );
-                const imageFile = item?.getAsFile();
-                if (!imageFile) return;
+                const files = editorTransferImages(e.clipboardData);
+                if (!files.length) return;
+                // SVG is an illustration even when the OCR tab is visible.
+                if (files.some(isSvgFile)) {
+                    const upload = content.offsetParent ? uploadIllustration : answer.offsetParent ? uploadAnswerImage : null;
+                    if (!upload) return;
+                    e.preventDefault();
+                    uploadEditorFiles(files, upload);
+                    return;
+                }
+                const imageFile = files[0];
 
                 const targets = [
                     { element: illDropZone, handler: uploadIllustration },
@@ -147,6 +122,79 @@
             });
         }
         document.addEventListener('DOMContentLoaded', setupUploadHandlers, { once: true });
+
+        function isSvgFile(file) {
+            return file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+        }
+
+        function editorTransferImages(transfer, dropping = false) {
+            if (!transfer) return [];
+            const files = Array.from(transfer.files || []);
+            if (!files.length) {
+                for (const item of transfer.items || []) {
+                    if (item.kind !== 'file') continue;
+                    const file = item.getAsFile();
+                    if (file) files.push(file);
+                }
+            }
+            const vectors = files.filter(isSvgFile);
+            if (vectors.length) return dropping ? files : vectors;
+            // Some drawing tools put SVG source and a PNG preview on the
+            // clipboard together. Never inject clipboard markup into the DOM.
+            for (const type of ['image/svg+xml', 'text/plain', 'text/html']) {
+                let source = transfer.getData?.(type)?.trim();
+                if (!source) continue;
+                if (type === 'text/html') {
+                    const fragment = source.match(/<!--StartFragment-->([\s\S]*?)<!--EndFragment-->/);
+                    if (fragment) source = fragment[1].trim();
+                }
+                const root = source.replace(/^<\?xml\s[^?]*\?>\s*/, '').replace(/^<!--[\s\S]*?-->\s*/, '');
+                if (/^<svg[\s>]/.test(root) && source.endsWith('</svg>')) {
+                    return [new File([source], 'clipboard.svg', {type: 'image/svg+xml'})];
+                }
+            }
+            return dropping ? files : files.filter(file => file.type.startsWith('image/'));
+        }
+
+        async function uploadEditorFiles(files, upload) {
+            const session = EditorState.snapshot();
+            for (const file of files) {
+                if (!EditorState.isCurrent(session)) break;
+                await upload(file);
+            }
+        }
+
+        function setupEditorImages(zone, input, textarea, upload) {
+            zone.onclick = () => input.click();
+            input.onchange = () => {
+                uploadEditorFiles(Array.from(input.files), upload);
+                input.value = '';
+            };
+            for (const target of [zone, textarea]) {
+                target.addEventListener('paste', event => {
+                    const files = editorTransferImages(event.clipboardData);
+                    if (!files.length) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    uploadEditorFiles(files, upload);
+                });
+                target.addEventListener('dragover', event => {
+                    if (target === textarea && !event.dataTransfer.types.includes('Files') &&
+                        !event.dataTransfer.types.includes('image/svg+xml')) return;
+                    event.preventDefault();
+                    target.classList.add('border-brand-500', 'bg-brand-50/20');
+                });
+                const clear = () => target.classList.remove('border-brand-500', 'bg-brand-50/20');
+                target.addEventListener('dragleave', clear);
+                target.addEventListener('drop', event => {
+                    clear();
+                    const images = editorTransferImages(event.dataTransfer, true);
+                    if (!images.length && target === textarea) return;
+                    event.preventDefault();
+                    uploadEditorFiles(images, upload);
+                });
+            }
+        }
 
         function setupDragDropListeners(zone, onFileReceived) {
             ['dragenter', 'dragover'].forEach(eventName => {
@@ -367,39 +415,31 @@
 
         // 1. Upload Illustration handler
         function uploadIllustration(file) {
-            if (!file.type.startsWith('image/')) {
+            return uploadEditorImage(file, insertImageTag);
+        }
+
+        async function uploadEditorImage(file, insert) {
+            if (!file.type.startsWith('image/') && !isSvgFile(file)) {
                 showToast('请上传有效的图片格式！', 'error');
                 return;
             }
-            
             const formData = new FormData();
             formData.append('file', file);
-            const editorSession = EditorState.snapshot();
-            
-            showToast('正在上传插图...', 'info');
-            
-            fetch('/api/upload', {
-                method: 'POST',
-                body: formData
-            })
-            .then(r => r.json())
-            .then(data => {
-                if (!EditorState.isCurrent(editorSession)) return;
-                if (data.status === 'success') {
-                    showToast('图片上传成功！');
-                    uploadedImages.push(data.file_path);
-                    renderIllustrationBadges();
-                    
-                    // Insert image markdown tag into textarea where cursor is
-                    insertImageTag(data.file_path);
-                } else {
+            const session = EditorState.snapshot();
+            showToast('正在上传图片...', 'info');
+            try {
+                const response = await fetch('/api/upload', {method: 'POST', body: formData});
+                const data = await response.json();
+                if (!EditorState.isCurrent(session)) return;
+                if (data.status !== 'success') {
                     showToast(data.message, 'error');
+                    return;
                 }
-            })
-            .catch(err => {
-                if (!EditorState.isCurrent(editorSession)) return;
-                showToast('上传图片出错: ' + err, 'error');
-            });
+                insert(data.file_path);
+                showToast(data.vector ? '已插入 SVG，Word 和 PDF 导出将保留矢量图。' : '图片上传成功！');
+            } catch (err) {
+                if (EditorState.isCurrent(session)) showToast('上传图片出错: ' + err, 'error');
+            }
         }
 
         function insertImageTag(filePath) {
@@ -419,6 +459,8 @@
             // Put cursor right after inserted image
             const newCursorPos = startPos + markdownTag.length;
             textarea.setSelectionRange(newCursorPos, newCursorPos);
+            window.syncEditorImageReferences();
+            renderIllustrationBadges();
         }
 
         const EDITOR_FIGURE_SIZE_LABELS = {
@@ -435,9 +477,10 @@
         };
 
         function currentEditorFigureLayout() {
-            const snapshot = window.FigureLayoutState && typeof window.FigureLayoutState.snapshot === 'function'
-                ? window.FigureLayoutState.snapshot()
-                : {};
+            return editorFigureLayout(window.FigureLayoutState?.snapshot?.() || {});
+        }
+
+        function editorFigureLayout(snapshot) {
             const align = ['right', 'bottom_left', 'center', 'bottom_right'].includes(snapshot.figure_align)
                 ? snapshot.figure_align
                 : 'right';
@@ -472,7 +515,7 @@
             return source.slice(firstImageIndex).replace(imagePattern, '').trim().length === 0;
         }
 
-        function applyEditorFigureLayoutPreview(targetContainer = null, sourceText = null) {
+        function applyEditorFigureLayoutPreview(targetContainer = null, sourceText = null, options = {}) {
             const textarea = document.getElementById('editContent');
             if (!textarea && sourceText === null) return;
             const source = String(sourceText === null ? (textarea && textarea.value || '') : sourceText);
@@ -482,7 +525,7 @@
             const detachedMatches = parts ? matches.filter(match => match.index >= parts.tailStart) : matches;
             const containersForAnchors = targetContainer ? [targetContainer]
                 : ['contentPreview', 'paperContent'].map(id => document.getElementById(id));
-            if (parts) containersForAnchors.forEach(container => {
+            if (parts && !options.readOnly) containersForAnchors.forEach(container => {
                 if (!container) return;
                 const images = Array.from(container.querySelectorAll('img'));
                 images.forEach((image, index) => {
@@ -502,7 +545,7 @@
 
             // Keep table/interleaved images at their authored anchors, matching
             // the paper preview's existing semantic-position safeguard.
-            const layout = currentEditorFigureLayout();
+            const layout = options.figureLayout ? editorFigureLayout(options.figureLayout) : currentEditorFigureLayout();
             const count = detachedMatches.length;
             const effectiveAlign = count > 1 && layout.align === 'right' ? 'center' : layout.align;
             const baseDimensions = editorFigureDimensions(layout.size, effectiveAlign, count);
@@ -528,17 +571,19 @@
                     container.style.display = '';
                 }
                 images.forEach(image => {
-                    image.dataset.editorFigureLayout = 'true';
-                    image.dataset.editorImageKey = '';
-                    image.setAttribute('role', 'button');
-                    image.setAttribute('tabindex', '0');
-                    image.setAttribute(
-                        'aria-label',
-                        `调整插图排版：${EDITOR_FIGURE_ALIGN_LABELS[layout.align]}，${EDITOR_FIGURE_SIZE_LABELS[layout.size]}`
-                    );
-                    image.setAttribute('title', '点击调整插图排版；按住 Cmd/Ctrl 点击查看原图');
-                    image.classList.remove('cursor-zoom-in');
-                    image.classList.add('cursor-pointer');
+                    if (!options.readOnly) {
+                        image.dataset.editorFigureLayout = 'true';
+                        image.dataset.editorImageKey = '';
+                        image.setAttribute('role', 'button');
+                        image.setAttribute('tabindex', '0');
+                        image.setAttribute(
+                            'aria-label',
+                            `调整插图排版：${EDITOR_FIGURE_ALIGN_LABELS[layout.align]}，${EDITOR_FIGURE_SIZE_LABELS[layout.size]}`
+                        );
+                        image.setAttribute('title', '点击调整插图排版；按住 Cmd/Ctrl 点击查看原图');
+                        image.classList.remove('cursor-zoom-in');
+                        image.classList.add('cursor-pointer');
+                    }
                     const wrapper = image.parentElement;
                     if (wrapper) {
                         wrapper.style.textAlign = effectiveAlign === 'center'
@@ -787,35 +832,7 @@
 
         // 1.5 Image Answer (No OCR) handler
         function uploadAnswerImage(file) {
-            if (!file.type.startsWith('image/')) {
-                showToast('请上传有效的图片格式！', 'error');
-                return;
-            }
-            
-            const formData = new FormData();
-            formData.append('file', file);
-            const editorSession = EditorState.snapshot();
-            
-            showToast('正在上传图片解答...', 'info');
-            
-            fetch('/api/upload', {
-                method: 'POST',
-                body: formData
-            })
-            .then(r => r.json())
-            .then(data => {
-                if (!EditorState.isCurrent(editorSession)) return;
-                if (data.status === 'success') {
-                    showToast('图片解答上传成功！');
-                    insertAnswerImageTag(data.file_path);
-                } else {
-                    showToast(data.message, 'error');
-                }
-            })
-            .catch(err => {
-                if (!EditorState.isCurrent(editorSession)) return;
-                showToast('上传图片出错: ' + err, 'error');
-            });
+            return uploadEditorImage(file, insertAnswerImageTag);
         }
 
         function insertAnswerImageTag(filePath) {

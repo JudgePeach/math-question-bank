@@ -431,6 +431,22 @@ def analyze_word_source_dependencies(source: str, questions: Sequence[Mapping]) 
         if index is None:
             continue
         text = match.group()
+        if text == "同上":
+            # A worked solution can explicitly repeat the identical statement
+            # (including its formula) in two cases. Only a complete, verbatim
+            # earlier occurrence in that same owned answer resolves the cue.
+            bounds = questions[index].get("answer_source_range")
+            if bounds and bounds[0] < match.start() < bounds[1]:
+                tail = source[match.end():min(bounds[1], match.end() + 256)]
+                claim = re.match(r"[，,]\s*([^。；;\n]{8,200}[。；;])", tail)
+                if (claim and "$" in claim[1] and not _IMAGE.search(claim[1])
+                        and "题" not in claim[1].replace("题意", "") and "同上" not in claim[1]
+                        and source.count(claim[1], bounds[0], match.start()) == 1):
+                    report.setdefault("local_solution_references", []).append({
+                        "owner_id": entries[index]["id"], "source_range": list(match.span()),
+                        "prior_start": source.index(claim[1], bounds[0], match.start()),
+                    })
+                    continue
         if re.fullmatch(r"(?:以上|上述)[ \t]*数据|根据上表", text) and entries[index]["start"] <= match.start() < entries[index]["end"]:
             if index not in local_data_proofs:
                 entry = entries[index]

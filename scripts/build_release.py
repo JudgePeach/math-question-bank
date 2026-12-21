@@ -19,7 +19,7 @@ import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from mathbank import __version__
+from mathbank import __version__, mobile_components as mobile
 from mathbank.paths import BUILD_CACHE_DIR, DIST_DIR as PROJECT_DIST_DIR, PROJECT_ROOT
 
 
@@ -142,6 +142,9 @@ INTERNAL_TOOL_RELEASE_PATHS = frozenset({
     "scripts/resources",
     "scripts/migrate_word_math_private_chars.py",
     "scripts/build_release.py",
+    "scripts/build_mobile_link.py",
+    "scripts/build_math_fonts.py",
+    "mobile-link",
 })
 FORBIDDEN_RELEASE_PARTS = {
     ".DS_Store",
@@ -634,7 +637,8 @@ def _release_ignore(directory, names):
             or name.endswith((".pyc", ".pyo"))
             or (
                 relative_directory is not None
-                and _is_internal_tool_release_path(relative_directory / name)
+                and (_is_internal_tool_release_path(relative_directory / name)
+                     or (relative_directory / name).as_posix().casefold() == mobile.BUNDLE_PREFIX)
             )
         ):
             ignored.add(name)
@@ -764,6 +768,55 @@ def _release_files(root):
     return sorted(path for path in Path(root).rglob("*") if path.is_file())
 
 
+def _stage_mobile_component(root, platform_name):
+    # Build from source, never from the user's old .app, APK or build directory.
+    from scripts.build_mobile_link import build
+    build(mobile.TARGETS[platform_name], Path(root) / mobile.BUNDLE_PREFIX)
+
+
+def _check_mobile_directory(name):
+    if not (name + "/").casefold().startswith(mobile.BUNDLE_PREFIX + "/"):
+        return
+    targets = {target for group in mobile.TARGETS.values() for target in group}
+    if name != mobile.BUNDLE_PREFIX and name not in {f"{mobile.BUNDLE_PREFIX}/{t}" for t in targets}:
+        raise RuntimeError("unexpected MathBank Link directory")
+
+
+def _check_mobile_members(names, platform_name):
+    expected = mobile.bundle_files(platform_name)
+    actual = {n for n in names if n.casefold().startswith(mobile.BUNDLE_PREFIX + "/")}
+    if expected != actual:
+        raise RuntimeError("invalid MathBank Link files: " + str(sorted(expected ^ actual)[:12]))
+
+
+def _check_mobile_archive(archive, infos, platform_name):
+    _check_mobile_members(infos, platform_name)
+    for target in mobile.TARGETS[platform_name]:
+        prefix = f"{mobile.BUNDLE_PREFIX}/{target}/"
+        binary = infos[prefix + mobile.binary_name(target)]
+        metadata = infos[prefix + mobile.MANIFEST]
+        notices = infos[prefix + mobile.NOTICES]
+        if (not 1 << 20 <= binary.file_size <= 96 << 20 or metadata.file_size > 1024
+                or not 0 < notices.file_size <= 4 << 20):
+            raise RuntimeError("invalid MathBank Link file size")
+        if platform_name == "macos" and (binary.create_system != 3 or not (binary.external_attr >> 16) & 0o111):
+            raise RuntimeError("MathBank Link component is not executable")
+        try:
+            with archive.open(binary) as stream:
+                header = stream.read(4096)
+                mobile.check_binary(header, target)
+                digest = hashlib.sha256(header)
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if json.loads(archive.read(metadata)) != {
+                "protocol": mobile.PROTOCOL, "target": target, "sha256": digest.hexdigest(),
+                "notices": hashlib.sha256(archive.read(notices)).hexdigest(),
+            }:
+                raise ValueError
+        except ValueError as exc:
+            raise RuntimeError("invalid MathBank Link component") from exc
+
+
 def assert_release_tree_clean(root, platform_name):
     """Enforce release allowlist invariants before an archive can be created."""
     root = Path(root)
@@ -798,10 +851,18 @@ def assert_release_tree_clean(root, platform_name):
     if missing:
         raise RuntimeError(f"release staging tree is missing required files: {missing}")
 
+    _check_mobile_members(relative_files, platform_name)
+    try:
+        for target in mobile.TARGETS[platform_name]:
+            mobile.verify_component(root / mobile.BUNDLE_PREFIX, target)
+    except (ValueError, OSError) as exc:
+        raise RuntimeError("invalid MathBank Link component") from exc
     violations = []
     for directory in root.rglob("*"):
-        if directory.is_dir() and _is_internal_tool_release_path(directory.relative_to(root)):
-            violations.append(directory.relative_to(root).as_posix())
+        if directory.is_dir():
+            _check_mobile_directory(directory.relative_to(root).as_posix())
+            if _is_internal_tool_release_path(directory.relative_to(root)):
+                violations.append(directory.relative_to(root).as_posix())
     for file_path in _release_files(root):
         relative_path = file_path.relative_to(root)
         persistence_violation = _release_path_violation(relative_path)
@@ -974,6 +1035,7 @@ def verify_zip_archive(zip_path, required_members):
                     "finished release archive contains forbidden artifacts: " + name
                 )
             if info.is_dir():
+                _check_mobile_directory(name)
                 continue
             collision_key = name.casefold()
             if collision_key in collision_keys:
@@ -1029,6 +1091,7 @@ def verify_zip_archive(zip_path, required_members):
             raise RuntimeError("finished release manifest version does not match the app")
         if manifest.get("platform") not in {"macos", "windows-x64"}:
             raise RuntimeError("finished release manifest platform is invalid")
+        _check_mobile_archive(zip_ref, file_infos, manifest["platform"])
         overlay = manifest.get("overlay")
         expected_managed_roots = _overlay_managed_roots(manifest.get("platform"))
         if overlay != {
@@ -1193,6 +1256,7 @@ def _build_archive(staging_root, archive_stem, platform_name, launcher_name):
 def zip_release():
     print("[build] Zipping Windows release package...")
     validate_windows_runtime(BUILD_DIR)
+    _stage_mobile_component(BUILD_DIR, "windows-x64")
     return _build_archive(
         BUILD_DIR,
         os.path.join(DIST_DIR, "MathBank-Windows-x64"),
@@ -1208,6 +1272,7 @@ def zip_macos_release():
     launcher_path = os.path.join(macos_build_dir, "启动题库系统.command")
     os.chmod(launcher_path, 0o755)
     try:
+        _stage_mobile_component(macos_build_dir, "macos")
         return _build_archive(
             macos_build_dir,
             os.path.join(DIST_DIR, "MathBank-macOS"),

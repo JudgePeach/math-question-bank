@@ -538,11 +538,13 @@ window.normalizeEditorFractions = normalizeEditorFractions;
 
             const minRatio = Number(resizer1.getAttribute('aria-valuemin')) || 34;
             const maxRatio = Number(resizer1.getAttribute('aria-valuemax')) || 72;
-            const defaultRatio = 45;
+            const defaultRatio = () => document.documentElement.classList.contains('theme-folio') ? 38 : 45;
+            let customSplit = false;
             let isDragging = false;
 
             function setBankSplitRatio(value, { notify = false } = {}) {
-                const ratio = Math.min(maxRatio, Math.max(minRatio, Number(value) || defaultRatio));
+                customSplit = true;
+                const ratio = Math.min(maxRatio, Math.max(minRatio, Number(value) || defaultRatio()));
                 workspace.style.setProperty('--bank-list-track', `${ratio}fr`);
                 workspace.style.setProperty('--bank-detail-track', `${100 - ratio}fr`);
                 resizer1.setAttribute('aria-valuenow', String(Math.round(ratio)));
@@ -594,18 +596,28 @@ window.normalizeEditorFractions = normalizeEditorFractions;
             resizer1.addEventListener('keydown', event => {
                 if (!['ArrowLeft', 'ArrowRight', 'Home'].includes(event.key)) return;
                 event.preventDefault();
-                const currentRatio = Number(resizer1.getAttribute('aria-valuenow')) || defaultRatio;
+                const currentRatio = Number(resizer1.getAttribute('aria-valuenow')) || defaultRatio();
                 const nextRatio = event.key === 'Home'
-                    ? defaultRatio
+                    ? defaultRatio()
                     : currentRatio + (event.key === 'ArrowLeft' ? -2 : 2);
                 setBankSplitRatio(nextRatio, { notify: true });
+                if (event.key === 'Home') customSplit = false;
             });
 
             resizer1.addEventListener('dblclick', () => {
-                setBankSplitRatio(defaultRatio, { notify: true });
+                setBankSplitRatio(defaultRatio(), { notify: true });
+                customSplit = false;
             });
 
             window.setBankSplitRatio = setBankSplitRatio;
+            const syncThemeRatio = () => {
+                if (customSplit) return;
+                workspace.style.removeProperty('--bank-list-track');
+                workspace.style.removeProperty('--bank-detail-track');
+                resizer1.setAttribute('aria-valuenow', String(defaultRatio()));
+            };
+            syncThemeRatio();
+            window.addEventListener('mathbank-theme-changed', syncThemeRatio);
         }
 
         // Copy Original LaTeX content to Clipboard
@@ -1269,6 +1281,7 @@ window.normalizeEditorFractions = normalizeEditorFractions;
             setupBankSearchControls();
             setupSourceFilterAutocomplete();
             initResizers();
+            initSidebarExcerptLayout();
             setupRealtimePreviews();
             backupEditorState(null, null);
             updateDraftCountBadge();
@@ -1333,6 +1346,8 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                 pointButton.disabled = !isAvailable;
                 document.getElementById('paperPointSummary').hidden = !isAvailable;
             }
+            const studioButton = document.getElementById('studioFromBank');
+            if (studioButton) studioButton.disabled = !isAvailable || EditorState.mode !== 'question';
         }
 
         function openQuestionEditorModal(panelId = 'content') {
@@ -1365,9 +1380,9 @@ window.normalizeEditorFractions = normalizeEditorFractions;
         }
 
         function finishCloseQuestionEditorModal() {
-            window.dismissPointPicker?.('edit');
             const modal = document.getElementById('editorSection');
             if (!modal || modal.classList.contains('hidden')) return;
+            window.dismissPointPicker?.('edit');
             modal.classList.add('hidden');
             modal.setAttribute('aria-hidden', 'true');
             document.body.classList.remove('question-editor-open');
@@ -1589,7 +1604,8 @@ window.normalizeEditorFractions = normalizeEditorFractions;
             // Populate form fields
             document.getElementById('editContent').value = draft.content || '';
             setEditorMetadataValue(document.getElementById('editQType'), draft.question_type || 'single_choice');
-            setEditorMetadataValue(document.getElementById('editDifficulty'), draft.difficulty || 'easy_error');
+            const draftDifficulty = draft.difficulty || (draft.saved_question_id ? '' : 'easy_error');
+            setEditorMetadataValue(document.getElementById('editDifficulty'), draftDifficulty);
             document.getElementById('editSource').value = draft.source || '';
             document.getElementById('editAnswerMarkdown').value = draft.answer_markdown || '';
             document.getElementById('editReview').value = draft.review || '';
@@ -1690,6 +1706,105 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                     c.className = "p-3.5 mx-1.5 rounded-xl border glass-card hover:bg-white cursor-pointer transition-all duration-200 shadow-sm flex flex-col space-y-2 select-none group relative border-slate-200";
                 }
             });
+        }
+
+        function renderSidebarQuestionTags(tags) {
+            const tagList = (tags || '').split(/[,，]+/).map(tag => tag.trim()).filter(Boolean);
+            const visibleTags = tagList.slice(0, 2).map(tag => `
+                <span class="text-[9px] font-bold text-amber-600 bg-amber-50 border border-amber-300/60 px-1.5 py-0.5 rounded-full flex items-center space-x-0.5"><i class="fa-solid fa-tag text-[7px] text-amber-500 mr-0.5"></i><span class="max-w-[80px] truncate">${window.MathBankSafe.escapeText(tag)}</span></span>
+            `).join('');
+            const hiddenCount = tagList.length - 2;
+            if (hiddenCount <= 0) return visibleTags;
+
+            const tooltip = window.MathBankSafe.escapeAttribute(tagList.join('、'));
+            return `${visibleTags}
+                <div class="flex items-center" onclick="event.stopPropagation()">
+                    <span data-tooltip="${tooltip}" data-tooltip-variant="question-tags" class="text-[9px] font-bold text-amber-600 bg-amber-100 border border-amber-300/60 px-1.5 py-0.5 rounded-full cursor-default flex items-center shadow-sm hover:bg-amber-200 transition-colors">+${hiddenCount}</span>
+                </div>`;
+        }
+
+        function sidebarQuestionExcerptHtml(content, placeholder, className = '') {
+            const classes = `card-formula-render text-xs text-slate-700 leading-relaxed font-medium ${className}`;
+            if (content.includes('choices-grid')) {
+                return `<div class="${classes} question-choice-preview">${content}</div>`;
+            }
+            return `<div class="${classes} sidebar-question-excerpt">
+                <div class="sidebar-question-excerpt-content">${content || placeholder}</div>
+                <span class="sidebar-question-excerpt-ellipsis" aria-hidden="true"></span>
+            </div>`;
+        }
+
+        function renderSidebarQuestionMath(card) {
+            const excerpt = card.querySelector('.sidebar-question-excerpt-content, .question-choice-preview');
+            try {
+                renderMathInElement(excerpt, {
+                    delimiters: [
+                        {left: '$$', right: '$$', display: false},
+                        {left: '$', right: '$', display: false},
+                        {left: '\\(', right: '\\)', display: false},
+                        {left: '\\[', right: '\\]', display: false}
+                    ],
+                    throwOnError: false
+                });
+            } catch (error) {
+                console.error('KaTeX sidebar rendering error: ', error);
+            }
+        }
+
+        let sidebarExcerptFrame = null;
+
+        function scheduleSidebarExcerptLayout() {
+            if (sidebarExcerptFrame !== null) return;
+            sidebarExcerptFrame = requestAnimationFrame(() => {
+                sidebarExcerptFrame = null;
+                const list = document.getElementById('questionsList');
+                if (list.clientWidth) layoutSidebarMathExcerpts(list);
+            });
+        }
+
+        function layoutSidebarMathExcerpts(list) {
+            const excerpts = [...list.querySelectorAll('.sidebar-question-excerpt-content')]
+                .filter(excerpt => excerpt.querySelector('.katex'));
+            if (!excerpts.length) return;
+
+            // Use the browser's line heights, including tall equations. Batch
+            // each layout pass across the page of cards.
+            excerpts.forEach(excerpt => {
+                excerpt.parentElement.classList.remove('is-truncated');
+                excerpt.classList.remove('is-unclamped');
+                excerpt.style.removeProperty('max-height');
+            });
+            const clampedHeights = excerpts.map(excerpt => excerpt.clientHeight);
+            excerpts.forEach(excerpt => excerpt.classList.add('is-unclamped'));
+            const truncated = excerpts.filter((excerpt, index) => excerpt.clientHeight > clampedHeights[index]
+                || excerpt.scrollWidth > excerpt.clientWidth + 1);
+
+            // Remeasure with room for the marker, then clip without letting
+            // the browser draw its own ellipsis inside KaTeX.
+            excerpts.forEach(excerpt => excerpt.classList.remove('is-unclamped'));
+            truncated.forEach(excerpt => excerpt.parentElement.classList.add('is-truncated'));
+            const visibleHeights = truncated.map(excerpt => getComputedStyle(excerpt).height);
+            truncated.forEach((excerpt, index) => {
+                excerpt.style.maxHeight = visibleHeights[index];
+                excerpt.classList.add('is-unclamped');
+            });
+        }
+
+        function initSidebarExcerptLayout() {
+            const list = document.getElementById('questionsList');
+            if (typeof ResizeObserver === 'function') {
+                let width;
+                const observer = new ResizeObserver(([entry]) => {
+                    if (entry.contentRect.width === width) return;
+                    width = entry.contentRect.width;
+                    scheduleSidebarExcerptLayout();
+                });
+                observer.observe(list);
+            }
+            list.addEventListener('load', scheduleSidebarExcerptLayout, true);
+            window.addEventListener('resize', scheduleSidebarExcerptLayout);
+            window.addEventListener('mathbank-theme-changed', scheduleSidebarExcerptLayout);
+            document.fonts?.addEventListener?.('loadingdone', scheduleSidebarExcerptLayout);
         }
 
         function loadDrafts() {
@@ -1801,37 +1916,11 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                 
                 const cleanContent = parseMarkdownWithMath(item.content || '', item.image_layouts || {});
                 
-                let tagsHtml = '';
-                if (item.tags) {
-                    const tagList = item.tags.split(/[,，]+/).map(t => t.trim()).filter(t => t.length > 0);
-                    if (tagList.length > 0) {
-                        const displayTags = tagList.slice(0, 2);
-                        const hiddenCount = tagList.length - 2;
-                        
-                        displayTags.forEach(tag => {
-                            tagsHtml += `<span class="text-[9px] font-bold text-amber-600 bg-amber-50 border border-amber-300/60 px-1.5 py-0.5 rounded-full flex items-center space-x-0.5"><i class="fa-solid fa-tag text-[7px] text-amber-500 mr-0.5"></i><span class="max-w-[80px] truncate">${window.MathBankSafe.escapeText(tag)}</span></span>`;
-                        });
-                        
-                        if (hiddenCount > 0) {
-                            const fullTagsHtml = tagList.map(tag => `<span class="inline-flex items-center whitespace-nowrap"><i class="fa-solid fa-tag text-[7px] text-amber-500/80 mr-1"></i>${window.MathBankSafe.escapeText(tag)}</span>`).join('<span class="mx-1.5 text-amber-300/50">|</span>');
-                            tagsHtml += `
-                            <div class="relative flex items-center" onclick="event.stopPropagation()">
-                                <span class="peer text-[9px] font-bold text-amber-600 bg-amber-100 border border-amber-300/60 px-1.5 py-0.5 rounded-full cursor-default flex items-center shadow-sm hover:bg-amber-200 transition-colors">+${hiddenCount}</span>
-                                <div class="absolute top-full right-0 mt-1.5 w-max max-w-[220px] bg-amber-50 border border-amber-200/80 text-amber-800 text-[10px] px-2.5 py-1.5 rounded-lg shadow-md opacity-0 pointer-events-none peer-hover:opacity-100 transition-opacity duration-150 z-50 font-medium invisible peer-hover:visible">
-                                    <div class="flex flex-wrap items-center leading-relaxed">
-                                        ${fullTagsHtml}
-                                    </div>
-                                </div>
-                            </div>`;
-                        }
-                    }
-                }
-
                 itemCard.innerHTML = `
                     <div class="flex items-start justify-between">
                         <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 shrink-0 mt-0.5">草稿 • ${window.MathBankSafe.escapeText(typeText)}</span>
                         <div class="flex items-center gap-1.5 justify-end flex-wrap flex-1 ml-2">
-                            ${tagsHtml}
+                            ${renderSidebarQuestionTags(item.tags)}
                             ${difficultyBadge}
                             <!-- Delete Button -->
                             <button type="button" aria-label="删除草稿" class="delete-draft-btn text-slate-400 hover:text-red-500 p-0.5 rounded hover:bg-slate-100 transition-all opacity-0 group-hover:opacity-100" title="删除草稿">
@@ -1839,7 +1928,7 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                             </button>
                         </div>
                     </div>
-                    <div class="text-xs text-slate-700 leading-relaxed font-medium ${cleanContent.includes('choices-grid') ? 'question-choice-preview' : 'line-clamp-2'} card-formula-render">${cleanContent || '[未填题干]'}</div>
+                    ${sidebarQuestionExcerptHtml(cleanContent, '[未填题干]')}
                     <div class="flex justify-between items-center text-[9px] text-slate-400 border-t pt-1.5">
                         <span class="truncate max-w-[120px] font-semibold text-emerald-600"><i class="fa-solid fa-box mr-0.5"></i>${window.MathBankSafe.escapeText(item.category_knowledge || item.category_chapter || '未分类')}</span>
                         <span class="font-mono text-slate-400">${window.MathBankSafe.escapeText(item.source ? item.source.substring(0, 12) : '草稿暂存')}</span>
@@ -1854,20 +1943,7 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                     });
                 }
                 
-                // Render KaTeX inline for this card
-                try {
-                    renderMathInElement(itemCard.querySelector('.card-formula-render'), {
-                        delimiters: [
-                            {left: '$$', right: '$$', display: false},
-                            {left: '$', right: '$', display: false},
-                            {left: '\\(', right: '\\)', display: false},
-                            {left: '\\[', right: '\\]', display: false}
-                        ],
-                        throwOnError: false
-                    });
-                } catch(e) {
-                    console.error('KaTeX sidebar rendering error: ', e);
-                }
+                renderSidebarQuestionMath(itemCard);
                 
                 itemCard.onclick = () => {
                     checkAndSwitch(() => selectDraft(item));
@@ -1876,6 +1952,7 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                 qListContainer.appendChild(itemCard);
                 adaptChoicesGridLayout(itemCard);
             });
+            scheduleSidebarExcerptLayout();
             
             renderSidebarPagination(totalItems, currentDraftPage, 'drafts');
         }
@@ -2373,46 +2450,20 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                         
                         const cleanContent = parseMarkdownWithMath(item.content || '', item.image_layouts || {});
                         
-                        let tagsHtml = '';
-                        if (item.tags) {
-                            const tagList = item.tags.split(/[,，]+/).map(t => t.trim()).filter(t => t.length > 0);
-                            if (tagList.length > 0) {
-                                const displayTags = tagList.slice(0, 2);
-                                const hiddenCount = tagList.length - 2;
-                                
-                                displayTags.forEach(tag => {
-                                    tagsHtml += `<span class="text-[9px] font-bold text-amber-600 bg-amber-50 border border-amber-300/60 px-1.5 py-0.5 rounded-full flex items-center space-x-0.5"><i class="fa-solid fa-tag text-[7px] text-amber-500 mr-0.5"></i><span class="max-w-[80px] truncate">${window.MathBankSafe.escapeText(tag)}</span></span>`;
-                                });
-                                
-                                if (hiddenCount > 0) {
-                                    const fullTagsHtml = tagList.map(tag => `<span class="inline-flex items-center whitespace-nowrap"><i class="fa-solid fa-tag text-[7px] text-amber-500/80 mr-1"></i>${window.MathBankSafe.escapeText(tag)}</span>`).join('<span class="mx-1.5 text-amber-300/50">|</span>');
-                                    tagsHtml += `
-                                    <div class="relative flex items-center" onclick="event.stopPropagation()">
-                                        <span class="peer text-[9px] font-bold text-amber-600 bg-amber-100 border border-amber-300/60 px-1.5 py-0.5 rounded-full cursor-default flex items-center shadow-sm hover:bg-amber-200 transition-colors">+${hiddenCount}</span>
-                                        <div class="absolute top-full right-0 mt-1.5 w-max max-w-[220px] bg-amber-50 border border-amber-200/80 text-amber-800 text-[10px] px-2.5 py-1.5 rounded-lg shadow-md opacity-0 pointer-events-none peer-hover:opacity-100 transition-opacity duration-150 z-50 font-medium invisible peer-hover:visible">
-                                            <div class="flex flex-wrap items-center leading-relaxed">
-                                                ${fullTagsHtml}
-                                            </div>
-                                        </div>
-                                    </div>`;
-                                }
-                            }
-                        }
-
                         itemCard.innerHTML = `
                             <div class="bank-question-card-header flex items-start justify-between">
                                 <span class="bank-question-type text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-500 shrink-0 mt-0.5">${window.MathBankSafe.escapeText(typeText)}</span>
                                 <div class="bank-question-badges flex items-center gap-1.5 justify-end flex-wrap flex-1 ml-2">
-                                    <div class="bank-question-tags">${tagsHtml}</div>
+                                    <div class="bank-question-tags">${renderSidebarQuestionTags(item.tags)}</div>
                                     ${difficultyBadge}
-                                    <span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-brand-50 text-brand-600 shadow-sm">#${window.MathBankSafe.escapeText(item.seq_num)}</span>
+                                    <button type="button" class="bank-open-question" aria-label="打开第 ${window.MathBankSafe.escapeText(item.seq_num)} 题详情"><span aria-hidden="true">#</span>${window.MathBankSafe.escapeText(item.seq_num)}</button>
                                     <!-- Delete Button -->
                                     <button type="button" aria-label="删除题目" onclick="event.stopPropagation(); deleteQuestion(${item.id})" class="text-slate-400 hover:text-red-500 p-0.5 rounded hover:bg-slate-100 transition-all opacity-0 group-hover:opacity-100" title="删除">
                                         <i class="fa-solid fa-trash-can text-[10px]"></i>
                                     </button>
                                 </div>
                             </div>
-                            <div class="bank-question-excerpt text-xs text-slate-700 leading-relaxed font-medium ${cleanContent.includes('choices-grid') ? 'question-choice-preview' : 'line-clamp-2'} card-formula-render">${cleanContent || '[空白题干]'}</div>
+                            ${sidebarQuestionExcerptHtml(cleanContent, '[空白题干]', 'bank-question-excerpt')}
                             <div class="bank-question-meta flex justify-between items-center text-[9px] text-slate-400 border-t pt-1.5">
                                 <span class="truncate max-w-[120px] font-semibold"><i class="fa-solid fa-folder-open mr-0.5"></i>${window.MathBankSafe.escapeText(item.category_knowledge || item.category_chapter || '未分类')}</span>
                                 <span class="font-mono text-slate-400">${window.MathBankSafe.escapeText(item.source ? item.source.substring(0, 12) : '本地录入')}</span>
@@ -2421,20 +2472,7 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                         `;
                         
                         renderKnowledgePointBadges(itemCard, item.knowledge_points || [], KnowledgePointState.filter('bank'), true);
-                        // Render KaTeX inline for this card
-                        try {
-                            renderMathInElement(itemCard.querySelector('.card-formula-render'), {
-                                delimiters: [
-                                    {left: '$$', right: '$$', display: false},
-                                    {left: '$', right: '$', display: false},
-                                    {left: '\\(', right: '\\)', display: false},
-                                    {left: '\\[', right: '\\]', display: false}
-                                ],
-                                throwOnError: false
-                            });
-                        } catch(e) {
-                            console.error('KaTeX sidebar rendering error: ', e);
-                        }
+                        renderSidebarQuestionMath(itemCard);
                         
                         itemCard.onclick = () => {
                             checkAndSwitch(() => selectQuestion(item));
@@ -2443,6 +2481,7 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                         qListContainer.appendChild(itemCard);
                         adaptChoicesGridLayout(itemCard);
                     });
+                    scheduleSidebarExcerptLayout();
 
                     if (shouldAutoSelectFirstQuestion) {
                         // Initial list hydration is background work, not a
@@ -2570,9 +2609,8 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                 return;
             }
 
-            const seqBadge = EditorState.seqNum != null
-                ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">编号：#${escapeEditorMetaText(EditorState.seqNum)}</span>`
-                : '<span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-200 text-slate-500">编号：新题目</span>';
+            const seqText = EditorState.seqNum != null ? '#' + escapeEditorMetaText(EditorState.seqNum) : '新题目';
+            const seqBadge = `<span class="bank-seq-badge text-[10px] font-bold px-2 py-0.5 rounded-md ${EditorState.seqNum != null ? 'bg-slate-100 text-slate-700' : 'bg-slate-200 text-slate-500'}"><span class="classic-only">编号：</span>${seqText}</span>`;
 
             const createdAtBadge = EditorState.createdAt
                 ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 inline-flex items-center"><i class="fa-regular fa-clock mr-1"></i>${escapeEditorMetaText(String(EditorState.createdAt).slice(0, 10))}</span>`
@@ -3850,7 +3888,12 @@ window.normalizeEditorFractions = normalizeEditorFractions;
 
             // Safely escape raw < and > inside math environments to \lt and \gt without lookbehind regex for maximum browser compatibility
             clean = replaceDelimitedMathForPreview(clean, function(match, inner, opening, closing) {
-                let safeInner = inner.replace(/\\</g, '@@ESCAPED_LESS@@')
+                // A legacy import can place HTML inside a TeX formula.
+                // Translate simple attached scripts before escaping comparisons.
+                const withScripts = inner.replace(
+                    /<(sub|sup)(?:\s[^<>]*)?>\s*([A-Za-z0-9.+\u2212-]+)\s*<\/\1\s*>/gi,
+                    (whole, kind, body) => (kind.toLowerCase() === 'sub' ? '_{' : '^{') + body + '}');
+                let safeInner = withScripts.replace(/\\</g, '@@ESCAPED_LESS@@')
                                      .replace(/</g, '\\lt ')
                                      .replace(/@@ESCAPED_LESS@@/g, '\\<')
                                      .replace(/\\>/g, '@@ESCAPED_GREAT@@')
@@ -3891,8 +3934,17 @@ window.normalizeEditorFractions = normalizeEditorFractions;
             let tempText = clean;
             tempText = replaceDelimitedMathForPreview(tempText, savePlaceholder);
             
-            // Strip author-supplied HTML before generating safe preview markup.
-            tempText = tempText.replace(/<[^>]*>/g, '');
+            // Preserve imported scripts as attribute-free HTML. Other raw
+            // tags still follow the existing removal and sanitizer path.
+            tempText = tempText.replace(/<!--[\s\S]*?-->|<[^<>]*>|[<>]/g, tag => {
+                const opening = /^<(sub|sup)(?:\s[^>]*)?>$/i.exec(tag);
+                if (opening) return '<' + opening[1].toLowerCase() + '>';
+                const closing = /^<\/(sub|sup)\s*>$/i.exec(tag);
+                if (closing) return '</' + closing[1].toLowerCase() + '>';
+                if (tag === '<') return '&lt;';
+                if (tag === '>') return '&gt;';
+                return '';
+            });
 
             // exam-zh defines \paren outside math mode, while KaTeX does not.
             // Convert only the protected-and-sanitized text portion into the
@@ -4224,6 +4276,16 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                 tempText = tempText.split(marker).join(html);
             });
 
+            // HTML scripts share KaTeX's italic glyphs for unambiguous
+            // variables. Keep numeric terms, operators and descriptive labels upright.
+            tempText = tempText.replace(/<(sub|sup)>([^<>\r\n]+)<\/\1>/g, (whole, tag, index) => {
+                const variable = /[A-Za-z\u03B1-\u03C9]/g;
+                const terms = index.trim().replace(/^[+\-\u2212＋－]/, '').split(/[+\-\u2212＋－]/);
+                const simpleTerm = /^(?:\d+(?:\.\d+)?(?:[ \t]*[A-Za-z\u03B1-\u03C9])?|[A-Za-z\u03B1-\u03C9])$/;
+                if (!terms.every(term => simpleTerm.test(term.trim()))) return whole;
+                return '<' + tag + '>' + index.replace(variable, '<span class="mb-script-variable">$&</span>') + '</' + tag + '>';
+            });
+
             // A table owns its rows, so prose line folding and subquestion
             // inference above cannot alter its cells. Each cell still uses
             // the same formula, image and literal protections. The final
@@ -4473,6 +4535,32 @@ window.normalizeEditorFractions = normalizeEditorFractions;
             }
         };
 
+        window.renderReadOnlyQuestionStem = function (stem, item, isCurrent) {
+            stem.style.removeProperty('display');
+            renderQuestionPreviewContent(stem, item.content, {
+                imageLayouts: item.image_layouts,
+                ...(isCurrent ? {referenceContext: {field:'content', source:item.content, sourceQuestionId:item.id,
+                    references:item.question_references || [], isCurrent}} : {}),
+            });
+            window.applyEditorFigureLayoutPreview(stem, item.content, {figureLayout:item, readOnly:true});
+            const safe = window.MathBankSafe.safeImageUrl;
+            const other = new Set([
+                ...window.MathBankImageAssets.spans(item.answer_markdown).map(image => safe(image.path)),
+                ...window.MathBankImageAssets.spans(item.review).map(image => safe(image.path)),
+                ...(item.answer_tikz_assets || []).map(asset => safe(asset.image_path)),
+            ]);
+            const shown = new Set(Array.from(stem.querySelectorAll('img'), img => safe(img.getAttribute('src'))));
+            for (const path of item.image_paths || []) {
+                const src = safe(path);
+                if (!src || shown.has(src) || other.has(src)) continue;
+                shown.add(src);
+                const img = document.createElement('img');
+                img.src = src;
+                img.alt = '题目配图';
+                img.loading = 'lazy';
+                stem.append(img);
+            }
+        };
 
         // Format raw OCR questions by detecting choice options and introducing nice line breaks
         function formatQuestionContent(text) {

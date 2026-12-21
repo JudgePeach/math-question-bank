@@ -1,12 +1,13 @@
 """Word imports keep source bodies local and bound paid fallback attempts."""
 from copy import deepcopy
+import hashlib
 import json
 import uuid
 
 import pytest
 
 import main
-from mathbank import docx_helper
+from mathbank import document_docx_worker, docx_helper
 from mathbank.task_manager import TaskCancelled
 
 
@@ -27,7 +28,7 @@ class Response:
 
 def setup_word(monkeypatch, tmp_path):
     native = docx_helper._new_diagnostics()
-    monkeypatch.setattr(main, "extract_docx_markdown", lambda *_args, **_kwargs: {
+    monkeypatch.setattr(document_docx_worker, "extract_docx_markdown", lambda *_args, **_kwargs: {
         "success": True, "markdown": SOURCE, "image_paths": [], "image_count": 0,
         "diagnostics": deepcopy(native),
     })
@@ -43,16 +44,44 @@ def setup_word(monkeypatch, tmp_path):
     return fields
 
 
-def run_task(on_created=lambda _task_id: None):
+def run_task(on_created=lambda _task_id: None, *, resume_state=None):
     task_id = "metadata-flow-" + uuid.uuid4().hex
     main.DOCUMENT_TASKS.create(task_id, document_type="docx", temp_assets=[])
     on_created(task_id)
     try:
         main.run_docx_parsing_task(task_id, b"isolated-test", "试题.docx",
-                                   docx_verify_suspicions=False)
+                                   docx_verify_suspicions=False, resume_state=resume_state)
         return main.DOCUMENT_TASKS.snapshot(task_id)
     finally:
         main.DOCUMENT_TASKS.remove(task_id)
+
+
+@pytest.mark.parametrize("changed_field", [None, "source_sha256", "source_markdown"])
+def test_resumed_word_split_checks_source_and_makes_no_new_model_request(monkeypatch, tmp_path, changed_field):
+    fields = setup_word(monkeypatch, tmp_path)
+    checkpoint = {
+        "source_sha256": hashlib.sha256(b"isolated-test").hexdigest(),
+        "source_markdown": SOURCE,
+        "split_questions": [{"content": SOURCE.removeprefix("1. "), "answer_markdown": "", "referenced_images": [], **fields}],
+        "preserved_indices": [],
+    }
+    if changed_field:
+        checkpoint[changed_field] = "changed"
+    saved = deepcopy(checkpoint)
+
+    def unexpected_request(*args, **kwargs):
+        pytest.fail("Restoring an accepted split must not make a new model request")
+
+    monkeypatch.setattr(document_docx_worker, "post_chat_completion", unexpected_request)
+    monkeypatch.setattr(main, "parse_paper_text_internal", unexpected_request)
+    task = run_task(resume_state=checkpoint)
+    assert checkpoint == saved
+    if changed_field:
+        assert task["status"] == "error" and "不能复用旧拆题结果" in task["error"]
+    else:
+        assert task["status"] == "completed", task.get("error")
+        assert task["data"][0]["content"] == checkpoint["split_questions"][0]["content"]
+        assert task["docx_resume_state"] == checkpoint
 
 
 def test_verified_source_has_one_metadata_post_and_no_source_echo(monkeypatch, tmp_path):
@@ -65,7 +94,7 @@ def test_verified_source_has_one_metadata_post_and_no_source_echo(monkeypatch, t
         items = json.loads(payload["messages"][1]["content"])["items"]
         return Response({"items": [{"id": item["id"], **fields} for item in items]})
 
-    monkeypatch.setattr(main, "post_chat_completion", post)
+    monkeypatch.setattr(document_docx_worker, "post_chat_completion", post)
     task = run_task()
     assert task["status"] == "completed"
     assert len(calls) == 1
@@ -88,7 +117,7 @@ def test_unknown_metadata_id_stops_without_guessing_or_full_source_rewrite(monke
         return Response({"questions": [{"content": "已知 $x=1$，求 $x+1$ 的值。",
                                         "answer_markdown": "", "referenced_images": [], "source": "", **fields}]})
 
-    monkeypatch.setattr(main, "post_chat_completion", post)
+    monkeypatch.setattr(document_docx_worker, "post_chat_completion", post)
     task = run_task()
     assert task["status"] == "error"
     assert len(calls) == 1
@@ -101,7 +130,7 @@ def test_optional_metadata_error_keeps_word_source_and_only_one_post(monkeypatch
     fields = setup_word(monkeypatch, tmp_path)
     if mistake == "explicit_type":
         native = docx_helper._new_diagnostics()
-        monkeypatch.setattr(main, "extract_docx_markdown", lambda *_a, **_k: {
+        monkeypatch.setattr(document_docx_worker, "extract_docx_markdown", lambda *_a, **_k: {
             "success": True, "markdown": "三、解答题\n" + SOURCE, "image_paths": [],
             "image_count": 0, "diagnostics": deepcopy(native)})
     calls = []
@@ -114,7 +143,7 @@ def test_optional_metadata_error_keeps_word_source_and_only_one_post(monkeypatch
         elif mistake == "explicit_type": rows[0]["question_type"] = "single_choice"
         else: rows[0]["reason"] = "untrusted optional diagnostic"
         return Response({"items": rows})
-    monkeypatch.setattr(main, "post_chat_completion", post)
+    monkeypatch.setattr(document_docx_worker, "post_chat_completion", post)
     task = run_task()
     assert task["status"] == "completed", task
     assert len(calls) == 1 and task["diagnostics"]["word_source_metadata"]["status"] == "used"
@@ -134,7 +163,7 @@ def test_plan_preparation_failure_preserves_the_original_split_path(monkeypatch,
     def broken_plan(*_args, **_kwargs):
         raise ValueError("local preparation failure")
 
-    monkeypatch.setattr(main, "prepare_word_source_metadata", broken_plan)
+    monkeypatch.setattr(document_docx_worker, "prepare_word_source_metadata", broken_plan)
     captured = []
     monkeypatch.setattr(main, "parse_paper_text_internal", lambda *_a, **_k: captured.append(True) or [
         {"content": "已知 $x=1$，求 $x+1$ 的值。", "answer_markdown": "",
@@ -152,7 +181,7 @@ def test_cancelled_metadata_request_never_starts_full_source_fallback(monkeypatc
         main.DOCUMENT_TASKS.cancel(active[0])
         raise TaskCancelled("isolated cancellation")
 
-    monkeypatch.setattr(main, "request_word_source_metadata", cancel)
+    monkeypatch.setattr(document_docx_worker, "request_word_source_metadata", cancel)
     monkeypatch.setattr(main, "parse_paper_text_internal", lambda *_a, **_k: pytest.fail("Cancelled task retried"))
     task = run_task(active.append)
     assert task["status"] == "cancelled"
@@ -168,7 +197,7 @@ def test_network_failure_after_cancellation_does_not_send_another_post(monkeypat
         main.DOCUMENT_TASKS.cancel(active[0])
         raise requests.ConnectionError("request failed after the cancellation")
 
-    monkeypatch.setattr(main, "post_chat_completion", failed_post)
+    monkeypatch.setattr(document_docx_worker, "post_chat_completion", failed_post)
     task = run_task(active.append)
     assert task["status"] == "cancelled"
     assert len(calls) == 1

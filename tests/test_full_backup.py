@@ -1136,16 +1136,19 @@ def test_tolerant_backup_does_not_swallow_other_asset_failures(tmp_path, monkeyp
         image.symlink_to(tmp_path / "absent.png")
     else:
         image.write_bytes(b"image")
-        original_copy = backup_module.shutil.copy2
-        def fail_copy(source, target, *args, **kwargs):
-            if Path(source) == image:
-                if kind == "permission":
-                    raise PermissionError(errno.EACCES, "denied")
-                if kind == "disk":
-                    raise OSError(errno.ENOSPC, "full")
-                raise FileNotFoundError(errno.ENOENT, "output unavailable")
-            return original_copy(source, target, *args, **kwargs)
-        monkeypatch.setattr(backup_module.shutil, "copy2", fail_copy)
+        original_open = zipfile.ZipFile.open
+        failure = {
+            "permission": PermissionError(errno.EACCES, "denied"),
+            "disk": OSError(errno.ENOSPC, "full"),
+            "output_missing": FileNotFoundError(errno.ENOENT, "output unavailable"),
+        }[kind]
+
+        def fail_archive_write(archive, name, mode="r", *args, **kwargs):
+            if mode == "w" and getattr(name, "filename", name) == "uploads/figure.png":
+                raise failure
+            return original_open(archive, name, mode, *args, **kwargs)
+
+        monkeypatch.setattr(zipfile.ZipFile, "open", fail_archive_write)
     _create_database(database, image_paths=["/static/uploads/figure.png"])
     with pytest.raises((RuntimeError, OSError)):
         create_full_backup(output_dir=tmp_path / "snapshots", database_path=database,
@@ -1154,23 +1157,43 @@ def test_tolerant_backup_does_not_swallow_other_asset_failures(tmp_path, monkeyp
     assert not list((tmp_path / "snapshots").glob("mathbank-backup-*.zip"))
 
 
-def test_tolerant_backup_records_source_disappearing_during_copy(tmp_path, monkeypatch):
+def test_tolerant_backup_records_source_disappearing_before_archive_write(tmp_path, monkeypatch):
     database, uploads = tmp_path / "bank.db", tmp_path / "uploads"
     uploads.mkdir()
     image = uploads / "figure.png"
     image.write_bytes(b"image")
     _create_database(database, image_paths=["/static/uploads/figure.png"])
-    original_copy = backup_module.shutil.copy2
-    def remove_source(source, target, *args, **kwargs):
-        if Path(source) == image:
+    original_open = os.open
+
+    def remove_source(source, *args, **kwargs):
+        if source == image:
             image.unlink()
-            raise FileNotFoundError(errno.ENOENT, "source disappeared")
-        return original_copy(source, target, *args, **kwargs)
-    monkeypatch.setattr(backup_module.shutil, "copy2", remove_source)
+        return original_open(source, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", remove_source)
     archive = create_full_backup(output_dir=tmp_path / "snapshots", database_path=database,
         uploads_dir=uploads, metadata_path=tmp_path / "missing.json", retention=None,
         allow_missing_uploads=True)
     assert verify_full_backup(archive)["database"]["missing_uploads"] == ["uploads/figure.png"]
+
+
+def test_full_backup_failure_during_final_verification_leaves_no_published_archive(tmp_path, monkeypatch):
+    database, uploads, snapshots = tmp_path / "bank.db", tmp_path / "uploads", tmp_path / "snapshots"
+    uploads.mkdir()
+    (uploads / "figure.png").write_bytes(b"image")
+    _create_database(database, image_paths=["/static/uploads/figure.png"])
+
+    def reject_archive(path):
+        assert not list(snapshots.glob("*.zip"))
+        assert not list(snapshots.glob(".mathbank-backup-*"))
+        assert verify_full_backup(path)["upload_file_count"] == 1
+        raise RuntimeError("simulated verification failure")
+
+    monkeypatch.setattr(backup_module, "verify_full_backup", reject_archive)
+    with pytest.raises(RuntimeError, match="simulated verification failure"):
+        create_full_backup(output_dir=snapshots, database_path=database, uploads_dir=uploads,
+                           metadata_path=tmp_path / "missing.json")
+    assert not list(snapshots.iterdir())
 
 
 def test_standard_backup_archives_only_referenced_production_rasters(tmp_path):

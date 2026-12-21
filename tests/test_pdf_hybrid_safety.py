@@ -259,16 +259,16 @@ def test_pdf_task_completion_executed_tail_preserves_partial_flag_and_notice(
     """Execute the actual PDF completion tail without importing app/main/DB.
 
     The HTTP/planner tests above exercise the real request. This isolates the
-    final task/UI contract directly from main's current source statements.
+    final task/UI contract directly from the PDF worker's current source statements.
     """
     import ast
     from pathlib import Path
     from types import SimpleNamespace
-    tree=ast.parse((Path(__file__).resolve().parents[1]/'main.py').read_text())
+    tree=ast.parse((Path(__file__).resolve().parents[1]/'mathbank'/'document_pdf_worker.py').read_text())
     function=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='run_pdf_parsing_task')
     completion=next(node for node in ast.walk(function) if isinstance(node,ast.Call)
         and isinstance(node.func,ast.Attribute) and node.func.attr=='complete'
-        and isinstance(node.func.value,ast.Name) and node.func.value.id=='DOCUMENT_TASKS'
+        and isinstance(node.func.value,ast.Name) and node.func.value.id=='tasks'
         and any(keyword.arg=='data' and isinstance(keyword.value,ast.Name) and keyword.value.id=='final_questions'
                 for keyword in node.keywords))
     # Execute the continuous tail, including its input assignments and guards.
@@ -288,7 +288,7 @@ def test_pdf_task_completion_executed_tail_preserves_partial_flag_and_notice(
     diagnostics={'pdf_hybrid':{'partial':hybrid_partial,
         'failed_group_ids':['failed-source-group'] if hybrid_partial else []},
         'pdf_question_validation':{'rejected_count':rejected_count}}
-    namespace={'DOCUMENT_TASKS':tasks,'diagnostics':diagnostics,'task_id':'pdf-ui-completion','final_questions':data,
+    namespace={'tasks':tasks,'diagnostics':diagnostics,'task_id':'pdf-ui-completion','final_questions':data,
                'generate_answers':False,'page_urls':['test-page'],'target_page_indices':[0],'temp_assets':[],
                'review_preview_published':False,
                'recovery':{'quarantined_ranges':[(1,2)]} if quarantined else None}

@@ -582,6 +582,7 @@ def prepare_docx_source_evidence(
     docx_bytes: bytes, *, output_dir: Path, url_prefix: str, task_id: str,
     check_cancelled: Callable[[], None] = _no_cancel, register_asset: Callable[[str], None],
     renderer_path: str | None = None, cached_evidence: dict | None = None,
+    formula_detail: bool = False,
 ) -> dict:
     """Prepare all original Word pages once, with bounded/cancellable local work."""
     check_cancelled()
@@ -633,13 +634,22 @@ def prepare_docx_source_evidence(
                 if document.needs_pass or not 1 <= len(document) <= MAX_PAGES:
                     raise _EvidenceError("原Word渲染结果加密、无页面或超过40页上限")
                 total_pixels = total_bytes = total_text = 0
+                # Short papers with a missing symbol can use the original
+                # renderer at higher resolution within the existing bounds.
+                # Do not inflate every page of long solution booklets.
+                dpi = RENDER_DPI
+                if formula_detail and len(document) <= 4:
+                    estimates = [math.ceil(p.rect.width * 220 / 72) * math.ceil(p.rect.height * 220 / 72)
+                                 for p in document]
+                    if max(estimates) <= MAX_PAGE_PIXELS and sum(estimates) <= MAX_TOTAL_PIXELS:
+                        dpi = 220
                 nonce = uuid.uuid4().hex[:10]
                 for index, page in enumerate(document):
                     check_cancelled()
                     width, height = page.rect.width, page.rect.height
                     if not all(math.isfinite(value) and value > 0 for value in (width, height)):
                         raise _EvidenceError("原Word渲染页面尺寸无效")
-                    pixels = math.ceil(width / 72 * RENDER_DPI) * math.ceil(height / 72 * RENDER_DPI)
+                    pixels = math.ceil(width / 72 * dpi) * math.ceil(height / 72 * dpi)
                     total_pixels += pixels
                     if pixels > MAX_PAGE_PIXELS or total_pixels > MAX_TOTAL_PIXELS:
                         raise _EvidenceError("原Word页图超过像素处理上限")
@@ -648,8 +658,11 @@ def prepare_docx_source_evidence(
                     if len(text) > MAX_PAGE_TEXT or total_text > MAX_TOTAL_TEXT:
                         raise _EvidenceError("原Word页面文字超过证据缓存上限，未截断保存")
                     font_check = _font_visibility(page)
-                    pixmap = page.get_pixmap(dpi=RENDER_DPI, alpha=False)
+                    pixmap = page.get_pixmap(dpi=dpi, alpha=False)
                     data = pixmap.tobytes("png")
+                    if dpi != RENDER_DPI and len(data) > MAX_PAGE_BYTES:
+                        pixmap = page.get_pixmap(dpi=RENDER_DPI, alpha=False)
+                        data = pixmap.tobytes("png")
                     total_bytes += len(data)
                     if len(data) > MAX_PAGE_BYTES or total_bytes > MAX_TOTAL_IMAGE_BYTES:
                         raise _EvidenceError("原Word页图超过资产缓存大小上限")
@@ -661,10 +674,12 @@ def prepare_docx_source_evidence(
                     register_asset(url)
                     check_cancelled()
                     report["pages"].append({"page_number": index + 1, "text": text, "width": width, "height": height,
+                                            "dpi": pixmap.xres,
                                             "image_path": url, "image_sha256": hashlib.sha256(data).hexdigest(),
                                             "pixel_width": pixmap.width, "pixel_height": pixmap.height, "font_check": font_check})
         report.update(status="ready", page_numbers=[page["page_number"] for page in report["pages"]],
-                      page_images=[page["image_path"] for page in report["pages"]], render_dpi=RENDER_DPI,
+                      page_images=[page["image_path"] for page in report["pages"]],
+                      render_dpi=min(item["dpi"] for item in report["pages"]),
                       manifest_sha256=_manifest_hash(report["pages"]),
                       notes=["页面由LibreOffice直接读取原Word渲染，页码以本次渲染为准，可能与Microsoft Word的分页不同。"])
         if report.get("configured_font_fallbacks"):

@@ -1,4 +1,5 @@
 """Responses wire contract and local streams, based on Arlen-LT's PR #28 tests."""
+import asyncio
 import contextlib
 import json
 import threading
@@ -6,9 +7,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from mathbank.ai_http import AIProviderHTTPError, post_chat_completion
+from mathbank.ai_http import AIProviderHTTPError, open_chat_completion, post_chat_completion
 from mathbank.ai_providers import resolve_draw_provider, resolve_ocr_provider, resolve_text_provider
 from mathbank.ai_responses import responses_payload
+from mathbank.ai_stream import SSECompletion
 
 
 FINAL = {"status": "completed", "output": [{"type": "message", "content": [
@@ -158,14 +160,60 @@ def test_stream_can_receive_text_only_in_terminal_event():
         assert lines[-1] == b"data: [DONE]"
 
 
-def test_existing_relay_base_keeps_chat_completions():
+@pytest.mark.parametrize("mode", ["stream", "buffered", "json"])
+def test_async_client_preserves_the_existing_drawing_response_interface(mode):
+    events = [
+        {"type": "response.output_text.delta", "delta": "答案："},
+        {"type": "response.completed", "response": FINAL},
+    ]
+    with gateway(events, body=FINAL if mode == "json" else None) as (env, received):
+        provider = resolve_draw_provider("ZHONGZHAN_GPT/custom:high", env)
+
+        async def call():
+            async with open_chat_completion(provider, {"model": "custom", "messages": []}, timeout=3) as response:
+                if mode != "stream":
+                    await response.aread()
+                    return response.json()
+                decoder = SSECompletion()
+                async for chunk in response.aiter_bytes(chunk_size=13):
+                    decoder.feed(chunk)
+                assert decoder.done and decoder.finish_reason == "stop"
+                return decoder.response_body()
+
+        result = asyncio.run(call())
+        assert result["choices"][0]["message"]["content"] == "答案：$x=2$"
+        assert len(received) == 1 and received[0][0] == "/v1/responses"
+
+
+def test_async_interrupted_stream_closes_without_fallback():
+    with gateway([{"type": "response.output_text.delta", "delta": "partial"}]) as (env, received):
+        provider = resolve_draw_provider("ZHONGZHAN_GPT/custom", env)
+
+        async def call():
+            async with open_chat_completion(provider, {"model": "custom", "messages": []}, timeout=3) as response:
+                async for _ in response.aiter_bytes():
+                    pass
+
+        with pytest.raises(ValueError, match="连接中断"):
+            asyncio.run(call())
+        assert [request[0] for request in received] == ["/v1/responses"]
+
+
+def test_chat_completions_remains_the_default_for_an_existing_relay_base():
     body = {"choices": [{"message": {"content": "chat result"}, "finish_reason": "stop"}]}
     with gateway(body=body) as (env, received):
         env.pop("ZHONGZHAN_GPT_API_PROTOCOL")
-        provider = resolve_text_provider("ZHONGZHAN_GPT/custom", env)
+        provider = resolve_draw_provider("ZHONGZHAN_GPT/custom", env)
         payload = {"model": "custom", "messages": [{"role": "user", "content": "题目"}]}
+
+        async def call():
+            async with open_chat_completion(provider, payload, timeout=3) as response:
+                await response.aread()
+                return response.json()
+
         assert post_chat_completion(provider, payload, timeout=3).json() == body
-        assert [(url, request) for url, _, request in received] == [("/v1/chat/completions", payload)]
+        assert asyncio.run(call()) == body
+        assert [(url, request) for url, _, request in received] == [("/v1/chat/completions", payload)] * 2
 
 
 def test_setting_is_persisted_and_an_old_client_can_omit_it(tmp_path, monkeypatch):
@@ -174,16 +222,18 @@ def test_setting_is_persisted_and_an_old_client_can_omit_it(tmp_path, monkeypatc
     from mathbank import settings_api
 
     path = tmp_path / ".env"
+    monkeypatch.setattr(settings_api, "ENV_FILE", path)
     monkeypatch.setattr(settings_api.os, "environ", {})
     app = FastAPI()
-    app.include_router(settings_api.create_settings_router(get_env_file=lambda: path))
+    app.get("/settings")(settings_api.get_settings)
+    app.post("/settings")(settings_api.save_settings)
     with TestClient(app) as client:
-        assert client.get("/api/settings").json()["zhongzhan_gpt_api_protocol"] == "auto"
-        assert client.post("/api/settings/save", data={"zhongzhan_gpt_api_protocol": "responses",
+        assert client.get("/settings").json()["zhongzhan_gpt_api_protocol"] == "auto"
+        assert client.post("/settings", data={"zhongzhan_gpt_api_protocol": "responses",
                                              "zhongzhan_claude_api_protocol": "chat_completions"}).status_code == 200
-        assert client.post("/api/settings/save", data={}).status_code == 200
+        assert client.post("/settings", data={}).status_code == 200
         saved = path.read_text()
         assert saved.count("ZHONGZHAN_GPT_API_PROTOCOL=responses") == 1
-        assert client.get("/api/settings").json()["zhongzhan_claude_api_protocol"] == "chat_completions"
-        assert client.post("/api/settings/save", data={"zhongzhan_gpt_api_protocol": "typo"}).status_code == 400
+        assert client.get("/settings").json()["zhongzhan_claude_api_protocol"] == "chat_completions"
+        assert client.post("/settings", data={"zhongzhan_gpt_api_protocol": "typo"}).status_code == 400
         assert path.read_text() == saved

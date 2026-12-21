@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+ <key>CFBundleName</key><string>MathBank Link</string>
+ <key>CFBundleDisplayName</key><string>MathBank Link</string>
+ <key>CFBundleIdentifier</key><string>local.mathbank.link.desktop</string>
+ <key>CFBundlePackageType</key><string>APPL</string>
+ <key>CFBundleExecutable</key><string>MathBankLink</string>
+ <key>CFBundleIconFile</key><string>AppIcon</string>
+ <key>CFBundleVersion</key><string>4</string>
+ <key>CFBundleShortVersionString</key><string>0.2.2</string>
+ <key>LSMinimumSystemVersion</key><string>13.0</string>
+ <key>NSHighResolutionCapable</key><true/>
+ <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+ <key>NSLocalNetworkUsageDescription</key><string>用于与配对的手机在同一网络建立加密直连。</string>
+</dict>
+</plist>

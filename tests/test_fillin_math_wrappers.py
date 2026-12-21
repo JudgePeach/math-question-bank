@@ -1,17 +1,15 @@
 """Fill-in shells are formatting repairs, never broad formula substitutions."""
 
-import ast
 import copy
 import os
-import re
 import shutil
 import subprocess
 
 import pytest
 
-from mathbank.fillin import normalize_fillin_math_wrappers
+from mathbank.fillin import normalize_fillin_macro, normalize_fillin_math_wrappers
 from mathbank.paper_helper import build_latex_document, clean_content_for_latex
-from mathbank.paths import PROJECT_ROOT, TEMPLATES_DIR
+from mathbank.paths import TEMPLATES_DIR
 
 
 SHELLS = [("$", "$"), ("$$", "$$"), (r"\(", r"\)"), (r"\[", r"\]")]
@@ -69,13 +67,7 @@ def test_blank_inside_table_stays_in_its_original_cell():
 
 
 def test_legacy_normalizer_uses_shared_repair_after_converting_blank_glyphs():
-    # Exercise the actual function without importing the live service/DB.
-    module = ast.parse((PROJECT_ROOT / "main.py").read_text())
-    function = next(node for node in module.body
-                    if isinstance(node, ast.FunctionDef) and node.name == "normalize_fillin_macro")
-    namespace = {"re": re}
-    exec(compile(ast.Module(body=[function], type_ignores=[]), "main.py", "exec"), namespace)
-    normalize = namespace["normalize_fillin_macro"]
+    normalize = normalize_fillin_macro
     for raw in (r'$____$', r'$\_\_\_\_$', r'$\underline{\quad}$', r'$\fillin$'):
         assert normalize(raw) == r'\fillin'
         assert normalize(normalize(raw)) == r'\fillin'

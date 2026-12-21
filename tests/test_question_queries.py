@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 
 from mathbank.database import Base, Question
 from mathbank import question_queries
+from mathbank.question_ordering import sequence_mapping, sequence_order
 from mathbank.question_queries import QuestionReadSnapshot, page_questions
 from mathbank.question_references import (
     reference_payloads, sync_question_references, sync_question_source_labels,
@@ -184,12 +185,16 @@ def test_three_matches_keep_first_last_and_clamped_page(query_store, single_scan
         snapshot.close()
 
 
-@pytest.mark.parametrize("custom_order", [False, True])
+@pytest.mark.parametrize("custom_order", [False, True, "mixed"])
 def test_bounded_id_page_uses_existing_order_indexes_without_temporary_sort(query_store, custom_order):
     engine, sessions = query_store
     if not custom_order:
         with sessions() as writer:
             writer.execute(update(Question).values(display_order=None))
+            writer.commit()
+    elif custom_order == "mixed":
+        with sessions() as writer:
+            writer.execute(update(Question).where(Question.id == 8).values(display_order=None))
             writer.commit()
     executed = []
 
@@ -213,13 +218,34 @@ def test_bounded_id_page_uses_existing_order_indexes_without_temporary_sort(quer
         details = "\n".join(str(row[-1]) for row in plan)
         assert "USE TEMP B-TREE" not in details.upper(), details
         assert ("idx_questions_display_order" if custom_order else "idx_questions_created_at_id") in details
+        if custom_order == "mixed":
+            assert "MERGE (UNION ALL)" in details
         snapshot.close()
 
 
-def test_materialized_search_reduces_projection_work_without_schema_or_data_writes(query_store):
+def test_indexed_sequence_ranks_match_full_order_for_ties_nulls_and_large_requests(query_store):
+    _engine, sessions = query_store
+    all_targets = range(101, 731)
+    orders = [None, 150, 150, (1 << 63) - 1]
+    with sessions() as writer:
+        writer.add_all(Question(id=qid, content="fixture", display_order=orders[qid % len(orders)])
+                       for qid in range(101, 701))
+        writer.commit()
+    with sessions() as reader:
+        expected = {qid: rank for rank, qid in enumerate(
+            reader.scalars(select(Question.id).order_by(*sequence_order())), 1)}
+        snapshot = QuestionReadSnapshot(reader)
+        for targets in ([3, 8, 15, 101, 149, 150, 151, 152, 699, 700, 702], all_targets):
+            assert snapshot.sequences(targets) == {qid: expected[qid] for qid in targets if qid in expected}
+        assert sequence_mapping(reader, order_plan=snapshot.order_plan) == expected
+        snapshot.close()
+
+
+@pytest.mark.parametrize("image", ["", " ![图示](/static/uploads/diagram.png)"])
+def test_materialized_search_reduces_projection_work_without_schema_or_data_writes(query_store, image):
     engine, sessions = query_store
     with sessions() as writer:
-        writer.add_all(Question(id=qid, content=f"needle original {qid}", display_order=qid)
+        writer.add_all(Question(id=qid, content=f"needle original {qid}{image}", display_order=qid)
                        for qid in range(30, 42))
         writer.commit()
 
@@ -236,13 +262,13 @@ def test_materialized_search_reduces_projection_work_without_schema_or_data_writ
     before = database_state()
     calls = []
 
-    def counted(value):
+    def counted(value, keyword):
         calls.append(value)
-        return searchable_question_text(value)
+        return searchable_question_text(value, keyword)
 
     with sessions() as reader:
         snapshot = QuestionReadSnapshot(reader)
-        snapshot.raw.create_function(SQLITE_SEARCH_FUNCTION, 1, counted, deterministic=True)
+        snapshot.raw.create_function(SQLITE_SEARCH_FUNCTION, 2, counted, deterministic=True)
         query = apply_question_search(reader.query(Question), "needle", order_plan=snapshot.order_plan)
         ordinary = page_questions(query, snapshot, page=3, page_size=3,
                                   descending=False, single_scan=False)
@@ -253,6 +279,10 @@ def test_materialized_search_reduces_projection_work_without_schema_or_data_writ
         assert [row.id for row in materialized.items] == [row.id for row in ordinary.items]
         assert (materialized.total, materialized.page, materialized.total_pages) == (
             ordinary.total, ordinary.page, ordinary.total_pages)
-        assert 0 < len(calls) < ordinary_calls
+        if image:
+            assert 0 < len(calls) < ordinary_calls
+            assert all(image in value for value in calls)
+        else:
+            assert len(calls) == ordinary_calls == 0
         snapshot.close()
     assert database_state() == before

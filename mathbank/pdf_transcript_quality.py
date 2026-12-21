@@ -141,3 +141,35 @@ def assess_pdf_transcript_quality(markdown):
 def transcript_quality_reasons(markdown):
     """Only definite damage codes; warnings never create an automatic retry."""
     return assess_pdf_transcript_quality(markdown)["failure_codes"]
+
+
+def with_page_quality_retry(validate, prepare_retry):
+    """Use the existing retry budget for pervasive damage, never for layout alone.
+
+    Keep a second complete but suspect transcription reviewable. An invalid
+    envelope, truncation, HTTP failure or cancellation still fails normally.
+    """
+    from .import_formula_review import widespread_command_damage
+
+    rejected = False
+
+    def checked(body):
+        nonlocal rejected
+        result = validate(body)
+        text, layout = result["markdown"], result["layout"]
+        reason = None
+        if widespread_command_damage(text):
+            reason = "本页多个公式的命令被错误转成换行，无法可靠还原，请对照原页。"
+        elif ("choices" in text and not layout["figures"] and "插图待补" not in text
+              and assess_pdf_transcript_quality(text)["retryable_failure"]):
+            reason = "本页选择题存在空选项或选项边界损坏，请对照原页。"
+        if reason:
+            if not rejected:
+                rejected = True
+                prepare_retry("math" if "公式" in reason else "choices")
+                raise ValueError(reason)
+            layout["page_complete"] = False
+            layout["notes"].append("待核对：" + reason)
+        return result
+
+    return checked

@@ -249,6 +249,57 @@ def _drawn_short_label_evidence(page, visible):
         return None
 
 
+def _inline_math_images(page, images):
+    """Recognize inline MathType accents with a matching private-font run.
+
+    A 2x2 carrier alone is not evidence; the soft mask can be a real drawing.
+    Require an equally positioned placeholder and ink in one narrow horizontal
+    band. Do not ask for image blocks on mixed or unbounded image pages.
+    """
+    if (not 1 <= len(images) <= 64 or page.rotation
+            or not all(item.get("width") == item.get("height") == 2 and item.get("has-mask")
+                       and item.get("bpc") == 1 for item in images)):
+        return set()
+    try:
+        from io import BytesIO
+        from PIL import Image
+
+        resources = page.get_images()
+        if not 1 <= len(resources) <= 64:
+            return set()
+        for _, mask, width, height, *_ in resources:
+            if not mask or width != 2 or height != 2:
+                return set()
+            for key, limit in (("Width", 2048), ("Height", 256), ("Length", 8192)):
+                kind, value = page.parent.xref_get_key(mask, key)
+                if kind != "int" or not 0 < int(value) <= limit:
+                    return set()
+        words = [w for w in page.get_text("words") if re.fullmatch(r"\uf0f0{1,48}", w[4])]
+        if not 1 <= len(words) <= 256:
+            return set()
+        blocks = {b["number"]: b for b in page.get_text("dict")["blocks"] if b["type"] == 1}
+        inline = set()
+        for item in images:
+            x, y, right, bottom = item["bbox"]
+            block = blocks.get(item["number"])
+            if (not block or block["transform"] != item["transform"] or not block.get("mask")
+                    or not 5 <= bottom-y <= 24 or not 1.5*(bottom-y) <= right-x <= 200):
+                continue
+            if not any(abs(a-x) <= 1 and y < b < d < bottom and c <= right+1
+                       and .4*(bottom-y) < d-b < .9*(bottom-y) for a,b,c,d,*_ in words):
+                continue
+            with Image.open(BytesIO(block["mask"])) as alpha:
+                if (alpha.mode != "L" or alpha.width > 2048 or alpha.height > 256
+                        or not (box := alpha.getbbox())):
+                    continue
+                if (box[3]-box[1] <= alpha.height * .14 and box[1] >= alpha.height * .35
+                        and box[3] <= alpha.height * .8):
+                    inline.add(item["number"])
+        return inline
+    except (KeyError, AttributeError, TypeError, RuntimeError, OSError, ValueError, OverflowError):
+        return set()
+
+
 def inspect_pdf_page(page, page_index: int) -> dict[str, Any]:
     """Return visible raster occurrences, vector clusters and native text boxes.
 
@@ -262,11 +313,16 @@ def inspect_pdf_page(page, page_index: int) -> dict[str, Any]:
     rect = _page_rect(page)
     warnings: list[str] = []
     raw_candidates: list[tuple[str, Any]] = []
+    images = []
     full_page_image = False
     label_segments = None
 
     try:
-        for item in page.get_image_info():
+        images = list(page.get_image_info())
+        inline = _inline_math_images(page, images)
+        for item in images:
+            if item.get("number") in inline:
+                continue
             image_rect = _display_rect(page, item["bbox"])
             if image_rect is None:
                 continue
@@ -327,6 +383,14 @@ def inspect_pdf_page(page, page_index: int) -> dict[str, Any]:
             "type": kind,
         }
         if kind == "vector":
+            if counts[kind] <= 8 and not full_page_image and not images and not warnings:
+                from .pdf_table_evidence import grid_digest
+                try:
+                    digest = grid_digest(page, candidate_rect, drawings)
+                    if digest:
+                        candidate["_grid_digest"] = digest
+                except (KeyError, ValueError, TypeError, RuntimeError, AttributeError, OverflowError):
+                    pass
             geometry = _candidate_label_geometry(candidate_rect, label_segments, rect, label_work)
             if geometry is not None:
                 candidate["_label_geometry"] = geometry
@@ -630,6 +694,46 @@ def refine_figure_bbox(page_info: dict, bbox, candidate_ids: list[str]) -> dict[
         not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value) and value > 0
         for value in (width, height)
     )
+    # For a single, well evidenced drawing, complete labels *before* deciding
+    # how much blank paper is available. An italic glyph may overhang its
+    # advance box. A caption on one side must not remove the other margins.
+    vector = (candidates[named_boxes[0][0]][0] if len(named_boxes) == 1 else None)
+    geometry = (vector or {}).get("_label_geometry")
+    if (valid_size and vector and vector.get("type") == "vector"
+            and isinstance(geometry, dict) and geometry.get("complete") is True
+            and geometry.get("anchors") and not page_info.get("warnings")
+            and not page_info.get("full_page_image")):
+        before_labels = current
+        current, detached_warnings = _complete_detached_vector_labels(page_info, original, current, candidate_ids)
+        warnings.extend(detached_warnings)
+        # Padding cannot claim new labels, options, prose or other drawings.
+        barriers = [block_box for block_box, _ in texts]
+        barriers.extend(rect for records in candidates.values() for other in records
+                        if other is not vector and (rect := evidence_box(other.get("bbox"))) is not None)
+        ink = named_boxes[0][1]
+        for block_box, prose in texts:
+            if not prose and union(current, block_box) == current:
+                ink = union(ink, block_box)
+        restored = current != before_labels
+        for side, size in enumerate((width, height, width, height)):
+            direction = -1 if side < 2 else 1
+            for margin in (2.5, 1.5, .75):
+                target = max(0, min(1000, ink[side] + direction * margin * 1000 / size))
+                if direction * (target - current[side]) <= 0:
+                    break
+                # An incomplete candidate must never become an excuse to grow
+                # beyond this small margin or bypass the original repair caps.
+                if direction * (target - current[side]) > 2500 / size + 1e-6:
+                    continue
+                proposed = current[:side] + (target,) + current[side+1:]
+                if not bounded(proposed) and not (restored and area(proposed) <= min(
+                        area(original) * 2.2, MAX_FIGURE_AREA_RATIO * 1_000_000)):
+                    continue
+                if not any(overlap(proposed, other) > overlap(current, other) + 1e-6 for other in barriers):
+                    current = proposed
+                    break
+        return {"bbox": [round(v, 4) for v in current], "warnings": list(dict.fromkeys(warnings)),
+                "vector_labels_extended": bool(label_repairs or restored)}
     if valid_size:
         margin_x, margin_y = 1500 / width, 1500 / height  # 1.5 PDF points
         padded = (max(0, current[0] - margin_x), max(0, current[1] - margin_y),
@@ -647,29 +751,103 @@ def refine_figure_bbox(page_info: dict, bbox, candidate_ids: list[str]) -> dict[
     return {"bbox": [round(value, 4) for value in current], "warnings": list(dict.fromkeys(warnings))}
 
 
-def crop_pdf_figure(
-    page,
-    bbox,
-    output_dir: Path,
-    url_prefix: str,
-    asset_prefix: str,
-) -> str:
-    """Render the visible figure region, including text, to a bounded PNG.
+def refine_pdf_material_box(page, bbox, *, page_info=None):
+    """An assistant supplies a region, not a trusted native candidate ID."""
+    info = page_info if page_info is not None else inspect_pdf_page(page, page.number)
+    if info["warnings"] or info["full_page_image"]:
+        return bbox, []
+    x0, y0, x1, y1 = bbox
+    matches = []
+    for candidate in info["candidates"]:
+        a, b, c, d = candidate["bbox"]
+        overlap = max(0, min(x1, c) - max(x0, a)) * max(0, min(y1, d) - max(y0, b))
+        if overlap:
+            if (candidate["type"] != "vector" or not (candidate.get("_label_geometry") or {}).get("anchors")
+                    or overlap < .75 * (c-a) * (d-b) or overlap < .25 * (x1-x0) * (y1-y0)):
+                return bbox, []
+            matches.append(candidate["id"])
+    if len(matches) != 1:
+        return bbox, []
+    adjusted = refine_figure_bbox(info, bbox, matches)["bbox"]
+    prose = []
+    if not page.rotation:
+        # Neighboring paragraphs may protrude into the blank corners of a
+        # plot. A diagram caption, tick or short label is never an exclusion.
+        for block in info["text_blocks"]:
+            a, b, c, d = block["bbox"]
+            text = block["text"].strip()
+            if (len(text) > 24 and re.search(r"[\u4e00-\u9fff]", text)
+                    and max(b, adjusted[1]) < min(d, adjusted[3])
+                    and (a < adjusted[0] < c or a < adjusted[2] < c)
+                    and min(c, adjusted[2]) - max(a, adjusted[0]) < (c-a) / 2):
+                prose.append([a*info["width"]/1000, b*info["height"]/1000,
+                              c*info["width"]/1000, d*info["height"]/1000])
+    return adjusted, prose
 
-    The caller supplies an absolute trusted output directory and registers the
-    returned URL for cleanup immediately. No paths are accepted from the model.
+
+def layout_vector_drawing(page, info, figure, peers):
+    """Match a visual selection to one complete drawing, never to a question.
+
+    Small formula fragments often form extra clusters in a model rectangle.
+    A second plausible drawing, a competing slot or a mixed image vetoes
+    isolation. Keep the ordinary page crop on any missing proof.
     """
+    import pymupdf as fitz
+    from .vector_figures import isolated_pdf_drawing
+
+    if (info.get("warnings") or info.get("full_page_image") or figure.get("native_box")
+            or figure.get("raster_guard") or page.rotation):
+        return None
+    selected = fitz.Rect(_validated_bbox(figure["model_bbox"]))
+    ids = set(figure.get("candidate_ids", []))
+    inventory = info.get("candidates", [])
+    if ids - {item["id"] for item in inventory}:
+        return None
+    targets = []
+    for item in inventory:
+        box = fitz.Rect(item["bbox"])
+        overlap = (selected & box).get_area()
+        if not overlap:
+            continue
+        if item["type"] != "vector":
+            return None
+        if overlap >= .20 * selected.get_area():
+            targets.append(item)
+    if len(targets) != 1:
+        return None
+    target = targets[0]
+    geometry = target.get("_label_geometry") or {}
+    if not geometry.get("anchors") or not geometry.get("complete") or (ids and target["id"] not in ids):
+        return None
+    box = fitz.Rect(target["bbox"])
+    if (selected & box).get_area() < .75 * box.get_area():
+        return None
+    others = [other for other in peers if other is not figure]
+    if any(target["id"] in other.get("candidate_ids", []) or box.intersects(fitz.Rect(other["bbox"]))
+           for other in others):
+        return None
+    # Match the integer outward rounding used for MCP previews.
+    bounds = [math.floor(box.x0), math.floor(box.y0), math.ceil(box.x1), math.ceil(box.y1)]
+    adjusted, prose = refine_pdf_material_box(page, bounds, page_info=info)
+    rect = _page_rect(page)
+    clip = fitz.Rect(*(v * side / 1000 for v, side in zip(adjusted, (rect.width, rect.height) * 2)))
+    scale = CROP_DPI / 72
+    drawing = isolated_pdf_drawing(page, clip, scale, None, prose, max_side=MAX_CROP_SIDE)
+    if not drawing:
+        return None
+    png, pixels = drawing
+    actual = _normalized(fitz.Rect(*(v / scale for v in pixels)) & rect, rect)
+    if any(fitz.Rect(actual).intersects(fitz.Rect(other["bbox"])) for other in others):
+        return None
+    return png, actual, target["id"]
+
+
+def render_figure_region(page, bbox, *, detail=False):
+    """Render a bounded display-space region and expose its exact pixel transform."""
     import pymupdf as fitz
 
     x0, y0, x1, y1 = _validated_bbox(bbox)
     page_rect = _page_rect(page)
-    output_dir = Path(output_dir)
-    if not output_dir.is_absolute() or output_dir.is_symlink():
-        raise ValueError("插图输出目录必须是可信的绝对目录。")
-    if not isinstance(asset_prefix, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", asset_prefix):
-        raise ValueError("插图文件名前缀无效。")
-    if not isinstance(url_prefix, str) or not re.fullmatch(r"/static/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+/?", url_prefix):
-        raise ValueError("插图 URL 前缀必须属于本地静态资源目录。")
     clip = fitz.Rect(
         page_rect.x0 + x0 / 1000 * page_rect.width,
         page_rect.y0 + y0 / 1000 * page_rect.height,
@@ -679,7 +857,7 @@ def crop_pdf_figure(
     # get_pixmap's display-list clip follows the rotated visible page, unlike
     # extraction boxes. Do not derotate this rectangle a second time.
     scale = min(
-        CROP_DPI / 72,
+        (300 if detail else CROP_DPI) / 72,
         (MAX_CROP_SIDE - 2) / clip.width,
         (MAX_CROP_SIDE - 2) / clip.height,
         math.sqrt((MAX_CROP_PIXELS - 4 * MAX_CROP_SIDE) / clip.get_area()),
@@ -687,7 +865,50 @@ def crop_pdf_figure(
     pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=clip, colorspace=fitz.csRGB, alpha=False)
     if min(pixmap.width, pixmap.height) < 2 or max(pixmap.width, pixmap.height) > MAX_CROP_SIDE or pixmap.width * pixmap.height > MAX_CROP_PIXELS:
         raise ValueError("插图渲染尺寸无效或超过安全上限。")
-    png = pixmap.tobytes("png")
+    return clip, pixmap, scale
+
+
+def crop_pdf_figure(
+    page,
+    bbox,
+    output_dir: Path,
+    url_prefix: str,
+    asset_prefix: str,
+    *,
+    detail: bool = False,
+    layout: tuple[dict, dict, list[dict]] | None = None,
+) -> str:
+    """Render the visible figure region, including text, to a bounded PNG.
+
+    The caller supplies an absolute trusted output directory and registers the
+    returned URL for cleanup immediately. No paths are accepted from the model.
+    """
+    x0, y0, x1, y1 = _validated_bbox(bbox)
+    _page_rect(page)
+    output_dir = Path(output_dir)
+    if not output_dir.is_absolute() or output_dir.is_symlink():
+        raise ValueError("插图输出目录必须是可信的绝对目录。")
+    if not isinstance(asset_prefix, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", asset_prefix):
+        raise ValueError("插图文件名前缀无效。")
+    if not isinstance(url_prefix, str) or not re.fullmatch(r"/static/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+/?", url_prefix):
+        raise ValueError("插图 URL 前缀必须属于本地静态资源目录。")
+    if layout is not None:
+        info, figure, peers = layout
+        try:
+            drawing = layout_vector_drawing(page, info, figure, peers)
+        except (ValueError, RuntimeError, OverflowError, TypeError, KeyError):
+            drawing = None
+        if drawing:
+            png, actual, identifier = drawing
+            figure.update(bbox=actual, isolated_form=True, vector_candidate=identifier)
+            return _write_figure(png, output_dir, url_prefix, asset_prefix)
+    clip, pixmap, _ = render_figure_region(page, (x0, y0, x1, y1), detail=detail)
+    from .vector_figures import pdf_figure
+    png = pdf_figure(page, clip, pixmap.tobytes("png"))
+    return _write_figure(png, output_dir, url_prefix, asset_prefix)
+
+
+def _write_figure(png, output_dir, url_prefix, asset_prefix):
     output_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{asset_prefix}_{uuid.uuid4().hex}.png"
     destination = output_dir / filename
@@ -846,6 +1067,24 @@ def _occurrences(text: str, fragment: str):
 
 
 def _anchor_positions(text: str, before: str, after: str) -> list[int]:
+    positions = _exact_anchor_positions(text, before, after)
+    if positions or not before.strip() or not after.strip():
+        return positions
+    # PDF text runs may introduce extra whitespace inside a copied phrase.
+    # Both flanks must be present, adjacent and unique after whitespace
+    # projection. Never discard punctuation, numbers or math delimiters.
+    left, right = "".join(before.split()), "".join(after.split())
+    if min(len(left), len(right)) < 6 or len(left) + len(right) < 22:
+        return []
+    offsets = [i for i, ch in enumerate(text) if not ch.isspace()]
+    projected = "".join(text[i] for i in offsets)
+    hits = _exact_anchor_positions(projected, left, right)
+    if len(hits) != 1:
+        return []
+    return [offsets[hits[0] - 1] + 1]
+
+
+def _exact_anchor_positions(text: str, before: str, after: str) -> list[int]:
     if not before:
         positions = []
         for position in _occurrences(text, after):

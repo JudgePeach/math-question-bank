@@ -12,18 +12,14 @@ import zipfile
 import pytest
 
 from test_library_transfer_api import transfer_api, _export, _import, _seed, _question_count  # noqa: F401
+from mathbank import library_transfer_api
 from mathbank.backup import verify_full_backup
 from mathbank.database import Question
 
 
 @pytest.fixture
 def tasks_api(transfer_api):
-    try:
-        yield transfer_api
-    finally:
-        manager = transfer_api.main._LIBRARY_TRANSFER_TASKS
-        if manager is not None:
-            manager.close()
+    return transfer_api
 
 
 def _start_import(api, archive, task_id=None, *, filename="MathBank.zip", confirm=None):
@@ -69,9 +65,8 @@ def test_retry_after_response_loss_and_renamed_zip_can_confirm_without_upload(ta
     assert not list((api.generated / "library_transfer_tasks").rglob("input.zip"))
     assert set(finished["stage_timings"]) >= {"validating", "backup", "installing", "writing", "fingerprinting", "committing"}
     assert "intent" not in finished and "input.zip" not in json.dumps(finished)
-    assert len(list((api.backups / "snapshots").glob("*.zip"))) == 1
-    api.main._LIBRARY_TRANSFER_TASKS.close()
-    api.main._LIBRARY_TRANSFER_TASKS = None
+    assert len(list((api.backups / "incremental" / "snapshots").glob("*.json.gz"))) == 1
+    api.service.close()
     repeat_id = str(uuid.uuid4())
     warning = _start_import(api, archive, repeat_id, filename="改名了.zip")
     assert warning.status_code == 409 and warning.json()["code"] == "repeat_import"
@@ -82,7 +77,8 @@ def test_retry_after_response_loss_and_renamed_zip_can_confirm_without_upload(ta
     assert [path.read_bytes() for path in staged.iterdir()] == [archive]
     status_url = f"/api/library-transfer/tasks/{repeat_id}"
     assert api.client.get(status_url).json()["status"] == "awaiting_confirmation"
-    assert _question_count(api) == 2 and len(list((api.backups / "snapshots").glob("*.zip"))) == 1
+    assert _question_count(api) == 2
+    assert len(list((api.backups / "incremental" / "snapshots").glob("*.json.gz"))) == 1
     assert _import(api, archive).status_code == 409
     wrong = _start_import(api, archive, repeat_id, confirm="f" * 64)
     assert wrong.status_code == 400 and _question_count(api) == 2
@@ -115,8 +111,7 @@ def test_unconfirmed_archive_is_cleaned_and_never_imported(tasks_api, monkeypatc
     if end == "cancel":
         assert api.client.delete(url, headers=api.headers).status_code == 204
     elif end == "restart":
-        api.main._LIBRARY_TRANSFER_TASKS.close()
-        api.main._LIBRARY_TRANSFER_TASKS = None
+        api.service.close()
     else:
         deadline = time.monotonic() + 2
         while list(directory.iterdir()) and time.monotonic() < deadline:
@@ -124,7 +119,7 @@ def test_unconfirmed_archive_is_cleaned_and_never_imported(tasks_api, monkeypatc
     assert not list(directory.iterdir())
     assert api.client.post(url, headers=api.headers).status_code == 410
     assert _question_count(api) == 2
-    assert len(list((api.backups / "snapshots").glob("*.zip"))) == 1
+    assert len(list((api.backups / "incremental" / "snapshots").glob("*.json.gz"))) == 1
 
 
 def test_existing_background_receipt_warns_without_sqlite_history(tasks_api):
@@ -171,7 +166,7 @@ def test_upload_cleanup_failure_preserves_accepted_response_and_same_uuid_retry(
     assert retry.status_code == 200 and retry.json()["task_id"] == task_id
     assert len(failures) == 2
     assert _question_count(api) == 2
-    assert len(list((api.backups / "snapshots").glob("*.zip"))) == 1
+    assert len(list((api.backups / "incremental" / "snapshots").glob("*.json.gz"))) == 1
 
 
 def test_same_uuid_different_package_or_operation_returns_conflict(tasks_api):
@@ -202,6 +197,7 @@ def test_bad_archive_fails_before_backup_and_remains_queryable(tasks_api):
     assert final["status"] == "failed" and final["error"]["code"] == "validation"
     assert _question_count(api) == 0
     assert not list(api.backups.rglob("*.zip"))
+    assert not list((api.backups / "incremental" / "snapshots").glob("*.json.gz"))
     assert not list(api.uploads.glob("shared_*"))
     assert _start_import(api, b"invalid archive", task_id).status_code == 200
 
@@ -238,8 +234,8 @@ def test_missing_old_images_are_recorded_in_backup_and_do_not_block_append(tasks
     assert str(api.uploads) not in json.dumps(warnings)
     manifest = verify_full_backup(Path(result["backup_path"]))
     assert manifest["database"]["row_counts"]["questions"] == 1
-    with zipfile.ZipFile(result["backup_path"]) as backup:
-        assert "uploads/figure.png" not in backup.namelist()
+    assert manifest["database"]["missing_uploads"] == ["uploads/figure.png"]
+    assert "uploads/figure.png" not in manifest["files"]
     with api.sessions() as session:
         original = session.get(Question, original_id)
         assert {column.name: getattr(original, column.name) for column in Question.__table__.columns} == before
@@ -291,24 +287,24 @@ def test_validation_and_upload_do_not_hold_asset_or_textbook_write_locks(tasks_a
     _seed(api)
     archive = _export(api)
     entered, release = threading.Event(), threading.Event()
-    original = api.main.prepare_library_import
+    original = library_transfer_api.prepare_library_import
     @contextmanager
     def pause(*args, **kwargs):
         entered.set()
         assert release.wait(5)
         with original(*args, **kwargs) as prepared:
             yield prepared
-    monkeypatch.setattr(api.main, "prepare_library_import", pause)
+    monkeypatch.setattr(library_transfer_api, "prepare_library_import", pause)
     response = _start_import(api, archive)
     assert response.status_code == 202
     try:
         assert entered.wait(5)
         # The test thread differs from the worker, so RLock recursion cannot
         # make this pass if validation is inside the asset lifecycle lock.
-        assert api.main.ASSET_LIFECYCLE_LOCK.acquire(timeout=0.5)
-        api.main.ASSET_LIFECYCLE_LOCK.release()
-        assert api.main._METADATA_SAVE_LOCK.acquire(timeout=0.5)
-        api.main._METADATA_SAVE_LOCK.release()
+        assert library_transfer_api.ASSET_LIFECYCLE_LOCK.acquire(timeout=0.5)
+        library_transfer_api.ASSET_LIFECYCLE_LOCK.release()
+        assert api.service.metadata_lock.acquire(timeout=0.5)
+        api.service.metadata_lock.release()
         pending = api.client.get(f"/api/library-transfer/tasks/{response.json()['task_id']}/download")
         assert pending.status_code == 409
     finally:
@@ -321,14 +317,14 @@ def test_two_windows_with_different_uuids_cannot_concurrently_append_the_same_ar
     _seed(api)
     archive = _export(api)
     entered, release = threading.Event(), threading.Event()
-    original = api.main.prepare_library_import
+    original = library_transfer_api.prepare_library_import
     @contextmanager
     def pause(*args, **kwargs):
         entered.set()
         assert release.wait(5)
         with original(*args, **kwargs) as prepared:
             yield prepared
-    monkeypatch.setattr(api.main, "prepare_library_import", pause)
+    monkeypatch.setattr(library_transfer_api, "prepare_library_import", pause)
     first_id, second_id = str(uuid.uuid4()), str(uuid.uuid4())
     response = _start_import(api, archive, first_id)
     assert response.status_code == 202
@@ -361,7 +357,7 @@ def test_real_commit_followed_by_exception_keeps_images_and_warns_against_retry(
     _seed(api)
     archive = _export(api)
     original_image = (api.uploads / "figure.png").read_bytes()
-    real_importer = api.main.import_library_zip
+    real_importer = library_transfer_api.import_library_zip
     def importer_with_late_commit_error(db, *args, **kwargs):
         real_commit = db.commit
         def commit_then_raise():
@@ -372,7 +368,7 @@ def test_real_commit_followed_by_exception_keeps_images_and_warns_against_retry(
             return real_importer(db, *args, **kwargs)
         finally:
             db.commit = real_commit
-    monkeypatch.setattr(api.main, "import_library_zip", importer_with_late_commit_error)
+    monkeypatch.setattr(library_transfer_api, "import_library_zip", importer_with_late_commit_error)
     if endpoint == "task":
         task_id = str(uuid.uuid4())
         response = _start_import(api, archive, task_id)
@@ -401,7 +397,7 @@ def test_real_commit_followed_by_exception_keeps_images_and_warns_against_retry(
 
 def test_oversize_and_invalid_request_id_cleanup_uploads(tasks_api, monkeypatch):
     api = tasks_api
-    monkeypatch.setattr(api.main, "MAX_LIBRARY_ARCHIVE_BYTES", 10)
+    monkeypatch.setattr(library_transfer_api, "MAX_LIBRARY_ARCHIVE_BYTES", 10)
     oversized = _start_import(api, b"x" * 11)
     assert oversized.status_code == 413
     invalid = _start_import(api, b"x", "../unsafe")

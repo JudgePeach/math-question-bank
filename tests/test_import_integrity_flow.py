@@ -40,7 +40,9 @@ def import_flow(client, monkeypatch):
         provider_code="deepseek",
         reasoning_effort=None,
     )
-    monkeypatch.setattr(main, "resolve_text_provider", lambda _model: provider)
+    from mathbank import document_text_api, paper_parse
+    monkeypatch.setattr(paper_parse, "resolve_text_provider", lambda _model: provider)
+    monkeypatch.setattr(document_text_api, "resolve_text_provider", lambda _model: provider)
     monkeypatch.setattr(main, "get_current_curriculum", lambda: {})
 
     def run(channel, source, questions, *, finish_reason="stop", generate_answers=False):
@@ -59,9 +61,13 @@ def import_flow(client, monkeypatch):
                 "usage": {"prompt_tokens": 300, "completion_tokens": 240, "total_tokens": 540},
             })
 
-        monkeypatch.setattr(main, "post_chat_completion", fake_completion)
+        monkeypatch.setattr(paper_parse, "post_chat_completion", fake_completion)
+        monkeypatch.setattr(document_text_api, "post_chat_completion", fake_completion)
         if channel == "word":
-            monkeypatch.setattr(main, "extract_docx_markdown", lambda *_args, **_kwargs: {
+            from mathbank import document_docx_worker
+            monkeypatch.setattr(document_docx_worker, "post_chat_completion", fake_completion)
+            monkeypatch.setattr(document_docx_worker, "resolve_text_provider", lambda _model: provider)
+            monkeypatch.setattr(document_docx_worker, "extract_docx_markdown", lambda *_args, **_kwargs: {
                 "success": True,
                 "markdown": source,
                 "image_paths": [],

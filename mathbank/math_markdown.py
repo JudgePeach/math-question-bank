@@ -234,7 +234,7 @@ def _wrap_math_run(match: re.Match[str]) -> str:
 
 
 def normalize_table_math_wrappers(value: str) -> str:
-    """Remove a math shell containing exactly one complete text-mode table.
+    """Remove a math shell containing one complete text-mode table or choices list.
 
     Model OCR occasionally places a whole tabular inside dollars. Only its
     outer delimiters are removed; cells, their math, images and whitespace are
@@ -308,7 +308,8 @@ def normalize_table_math_wrappers(value: str) -> str:
         while body < len(protected) and protected[body].isspace():
             body += 1
         table = _ENVIRONMENT_TOKEN_RE.match(protected, body)
-        if not table or table.group(1) != "begin" or table.group(2) not in _TABLE_ENVIRONMENTS:
+        if (not table or table.group(1) != "begin"
+                or table.group(2) not in _TABLE_ENVIRONMENTS | {"choices"}):
             closing = {r"\[": r"\]", r"\(": r"\)"}.get(opening, opening)
             end = protected.find(closing, begin)
             while end >= 0 and _is_escaped(protected, end):

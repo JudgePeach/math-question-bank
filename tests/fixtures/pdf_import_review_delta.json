@@ -1,0 +1,253 @@
+{
+  "document_pdf_worker.py": [
+    [
+      10,
+      "import time\n",
+      ""
+    ],
+    [
+      20,
+      "from mathbank.document_classification import complete_placements, revalidate_corrected_points\nfrom mathbank.document_questions import (\n    extract_title_from_latex, process_ocr_illustrations, recover_interior_questions, restore_source_anchors,\n)\n",
+      "from mathbank.document_questions import extract_title_from_latex, process_ocr_illustrations\n"
+    ],
+    [
+      214,
+      "    *, gate, check_cancelled, report_progress, file_bytes=None,\n",
+      "    *, gate, check_cancelled, report_progress,\n"
+    ],
+    [
+      229,
+      "            **({\"pdf_bytes\": file_bytes} if any(\n                (q.get(\"source_review\") or {}).get(\"formula_focus\") for q in questions) else {}),\n",
+      ""
+    ],
+    [
+      480,
+      "    started = previous = time.perf_counter()\n    stage_ms = {}\n\n    def finish_stage(name):\n        # Wall time, not the sum of overlapping page requests. A split-only\n        # retry starts a new clock and never inherits the prior durations.\n        nonlocal previous\n        now = time.perf_counter()\n        stage_ms[name] = round((now - previous) * 1000)\n        previous = now\n",
+      ""
+    ],
+    [
+      930,
+      "        finish_stage(\"extraction\")\n",
+      ""
+    ],
+    [
+      985,
+      "                if pdf_verify_suspicions:\n                    from mathbank.pdf_import_figures import review_suspect_crops\n                    review_suspect_crops(\n                        layout_result, ocr_results, page_images, document=source_pdf, task_id=task_id,\n                        output_dir=Path(temp_upload_dir), url_prefix=f\"/{upload_url_prefix}\",\n                        uploads_dir=uploads_dir, semaphore=ocr_capacity.auxiliary,\n                        register_asset=register_figure_asset, check_cancelled=check_pdf_cancelled,\n                        progress=lambda message: tasks.update(task_id, log=message), post=post_chat_completion,\n                    )\n                from mathbank.pdf_import_figures import group_repeated_margin_warning\n                group_repeated_margin_warning(layout_result, source_pdf, joint_page_results, check_pdf_cancelled)\n",
+      ""
+    ],
+    [
+      1010,
+      "        finish_stage(\"figures\")\n",
+      ""
+    ],
+    [
+      1013,
+      "        if layout_result is not None and recovery is None and source_pages:\n            from mathbank.pdf_exam_structure import numbered_transcript, record_joined_options\n            from mathbank.pdf_transcription_scopes import align_witnessed_pages\n            if any(page[\"origin\"] == \"joint_vision\" for page in source_pages):\n                with fitz.open(stream=file_bytes, filetype=\"pdf\") as source_pdf:\n                    if align_witnessed_pages(source_pdf, source_pages, joint_page_results, diagnostics,\n                            source_document_sha256=hashlib.sha256(file_bytes).hexdigest(),\n                            transcript_normalizer=process_ocr_illustrations, check_cancelled=check_pdf_cancelled):\n                        ocr_results = [page[\"markdown\"] for page in source_pages]\n                        layout_result[\"page_texts\"] = ocr_results\n            formatted = numbered_transcript(source_pages)\n            if formatted:\n                ocr_results, count = formatted\n                diagnostics[\"pdf_numbered_exam\"] = {\"paired_questions\": count}\n                for page, text in zip(source_pages, ocr_results):\n                    page[\"transcribed_markdown\"] = page[\"markdown\"]\n                    page[\"markdown\"] = text\n                layout_result[\"page_texts\"] = ocr_results\n                if record_joined_options(source_pages, layout_result, joint_page_results):\n                    tasks.update(task_id, pdf_layout={\n                        \"schema\": layout_result[\"schema\"], \"pages\": layout_result[\"pages\"],\n                    }, diagnostics=diagnostics)\n",
+      ""
+    ],
+    [
+      1083,
+      "        finish_stage(\"source\")\n",
+      ""
+    ],
+    [
+      1104,
+      "        from mathbank.import_integrity import ImportIntegrity\n        integrity = ImportIntegrity(source_content, kind=\"pdf\")\n",
+      ""
+    ],
+    [
+      1189,
+      "            if (pdf_verify_suspicions and not pdf_preserved_indices and split_retry is None\n                    and recovery is None and not layout_result.get(\"issues\")\n                    and all(b == a + 1 for a, b in zip(target_page_indices, target_page_indices[1:]))\n                    and not diagnostics.get(\"pdf_hybrid\", {}).get(\"partial\")):\n                pdf_preserved_indices = recover_interior_questions(\n                    parsed_questions, source_content, diagnostics, get_curriculum)\n            restore_source_anchors(parsed_questions, source_content, diagnostics, source_assets)\n",
+      ""
+    ],
+    [
+      1197,
+      "            from mathbank.pdf_fidelity import protect_pdf_card_text\n            protect_pdf_card_text(parsed_questions, source_content, diagnostics, source_pages,\n                                  [i + 1 for i in target_page_indices])\n            from mathbank.import_formula_review import mark_formula_risks\n            mark_formula_risks(parsed_questions, diagnostics, layout=layout_result)\n",
+      ""
+    ],
+    [
+      1219,
+      "            if options.get(\"paper_title\"):\n                question[\"source\"] = paper_title\n",
+      ""
+    ],
+    [
+      1232,
+      "        integrity.prepare(final_questions, diagnostics, allow_restore=(\n            layout_result is not None and recovery is None and not pdf_preserved_indices\n            and not diagnostics.get(\"pdf_hybrid\", {}).get(\"partial\")\n            and not diagnostics.get(\"pdf_question_validation\", {}).get(\"rejected_count\")\n            and all(b == a+1 for a,b in zip(target_page_indices, target_page_indices[1:]))))\n",
+      ""
+    ],
+    [
+      1239,
+      "            from mathbank.pdf_answer_pairs import check_answer_pairs\n            check_answer_pairs(final_questions, source_content, diagnostics, source_pages,\n                               [i + 1 for i in target_page_indices])\n            from mathbank.pdf_review_plan import plan_card_checks, retain_layout_reviews\n            plan_card_checks(final_questions, diagnostics, integrity.fields)\n",
+      ""
+    ],
+    [
+      1248,
+      "            complete_placements(final_questions, diagnostics, get_curriculum=get_curriculum,\n                enabled=pdf_verify_suspicions and split_retry is None and recovery is None,\n                model_config=pdf_parse_model, post=post_chat_completion, check_cancelled=check_pdf_cancelled,\n                progress=lambda message: tasks.update(task_id, log=message))\n            finish_stage(\"split\")\n",
+      ""
+    ],
+    [
+      1268,
+      "                    file_bytes=file_bytes,\n",
+      ""
+    ],
+    [
+      1286,
+      "            protect_pdf_card_text(final_questions, source_content, diagnostics, source_pages,\n                                  [i + 1 for i in target_page_indices])\n        from mathbank.import_formula_review import finalize_formula_warnings\n        finalize_formula_warnings(final_questions, diagnostics)\n        integrity.finish(final_questions, diagnostics)\n        revalidate_corrected_points(final_questions)\n        if layout_result is not None:\n            retain_layout_reviews(final_questions, diagnostics)\n            from mathbank.pdf_fidelity import audit_pdf_cards\n            audit_pdf_cards(final_questions, diagnostics, source_pages)\n            refresh_pdf_review_items(final_questions, layout_result, diagnostics)\n",
+      ""
+    ],
+    [
+      1306,
+      "        finish_stage(\"review\" if layout_result is not None else \"split\")\n        diagnostics[\"pdf_stage_ms\"] = {**stage_ms, \"total\": round((previous - started) * 1000)}\n",
+      ""
+    ]
+  ],
+  "pdf_source_verify.py": [
+    [
+      30,
+      "from mathbank.import_formula_review import EMPTY_DENOMINATOR, FORMULA_REASON, has_formula_gap, pdf_detail_evidence\n",
+      ""
+    ],
+    [
+      34,
+      "from mathbank.import_integrity import STRUCTURE_REASON, structural_gap\nfrom mathbank.pdf_review_plan import pending_layout, prioritize\n",
+      ""
+    ],
+    [
+      68,
+      "    FORMULA_REASON, EMPTY_DENOMINATOR, STRUCTURE_REASON,\n",
+      ""
+    ],
+    [
+      185,
+      "def _visual_block_reason(source: str, output: str, *, allow_image_changes: bool = False,\n                         allow_formula_draft: bool = False) -> str | None:\n",
+      "def _visual_block_reason(source: str, output: str, *, allow_image_changes: bool = False) -> str | None:\n"
+    ],
+    [
+      198,
+      "    if not allow_formula_draft and (_UNCERTAIN_TEXT.search(output) or has_formula_gap(output)):\n",
+      "    if _UNCERTAIN_TEXT.search(output):\n"
+    ],
+    [
+      218,
+      "    if not isinstance(review, dict) or review.get(\"required\") is not True:\n        return None\n    mixed = not _reviewable_reasons(review.get(\"reasons\"))\n    if mixed and not pending_layout(index, question, diagnostics, _reviewable_reasons):\n",
+      "    if (not isinstance(review, dict) or review.get(\"required\") is not True\n            or not _reviewable_reasons(review.get(\"reasons\"))):\n"
+    ],
+    [
+      267,
+      "        if _visual_block_reason(source, field_output, allow_image_changes=allow_image_changes,\n                allow_formula_draft=bool(review.get(\"formula_focus\") and FORMULA_REASON in review[\"reasons\"])) is not None:\n",
+      "        if _visual_block_reason(source, field_output, allow_image_changes=allow_image_changes) is not None:\n"
+    ],
+    [
+      284,
+      "    if number in diagnostics.get(\"pdf_labelled_answers_matched\", []):\n        result[\"retain_labelled_answer\"] = True\n    if mixed:\n        result[\"layout_review_pending\"] = True\n    if STRUCTURE_REASON in review[\"reasons\"]:\n        result[\"check_structure\"] = True\n",
+      ""
+    ],
+    [
+      294,
+      "    if review.get(\"formula_focus\") and FORMULA_REASON in review[\"reasons\"]:\n        result[\"formula_focus\"] = deepcopy(review[\"formula_focus\"])\n",
+      ""
+    ],
+    [
+      386,
+      "def _keeps_aligned_math(item, output, diagnostics):\n    \"\"\"A visual rewrite must not undo text bound to original glyphs.\"\"\"\n    from collections import Counter\n    protected = {e[\"formula_sha256\"] for e in diagnostics.get(\"pdf_transcript_alignment\", [])\n                 if e.get(\"formula_sha256\") and e.get(\"page_number\") in item[\"source_pages\"]}\n    lines = {e[\"line_sha256\"] for e in diagnostics.get(\"pdf_transcript_alignment\", [])\n             if e.get(\"line_sha256\") and e.get(\"page_number\") in item[\"source_pages\"]}\n    if not protected and not lines:\n        return True\n\n    def counts(body):\n        result=Counter(key for f in _formulas(body)\n                       if (key := hashlib.sha256(f.formula.encode()).hexdigest()) in protected)\n        if lines:\n            result.update(key for row in body.splitlines()\n                          if (key := hashlib.sha256(row.strip().encode()).hexdigest()) in lines)\n        return result\n\n    for field in (\"content\", \"answer_markdown\"):\n        if item[\"output\"][field] != output[field]:\n            expected = counts(item[\"original\"][field]) & counts(item[\"output\"][field])\n            if expected - counts(output[field]):\n                return False\n    return True\n\n\n",
+      ""
+    ],
+    [
+      417,
+      "            \"source_pages\": source_pages, \"aligned_math\": diagnostics.get(\"pdf_transcript_alignment\"),\n            \"issues\": diagnostics.get(\"unmatched_source\"),\n            \"labelled_answers\": diagnostics.get(\"pdf_labelled_answers_matched\")}\n",
+      "            \"source_pages\": source_pages}\n"
+    ],
+    [
+      526,
+      "    prompt = prompts.build_pdf_source_verification_prompt(prompt_items)\n    if any(item.get(\"retain_labelled_answer\") for item in candidates):\n        prompt += (\"\\nretain_labelled_answer 表示本题完整保留了逐页转录的【答案】和【解析】。\"\n                   \"【标注】【知识点】等教学标签不属于原解，省略它们不算漏答。仍须对照原页核验所有解答细节。\"\n                   \"若原页自身前后矛盾，忠实转录应按一致处理，不得按数学推导改正原页。\")\n    if any(item.get(\"formula_focus\") for item in candidates):\n        prompt += (\"\\n候选中的[公式待核对]、[文字待核对]等并非原件内容。逐字检查标记旁的完整数学式与标点。\"\n                   \"候选仍带标记时不能判 equivalent。原件清晰却存在标记或多抄少抄时判 different，指出具体差异并将对应检查置为 false。\"\n                   \"不得仅因已经标了疑点就视为正确，不确定时仍须判 uncertain。\")\n    if any(item.get(\"check_structure\") for item in candidates):\n        prompt += \"\\n逐个核对题干原页的选项和小问，缺一项即不完整。不得把下一道题、答案中的分步或页码当作小问。\"\n    if any(item.get(\"layout_review_pending\") for item in candidates):\n        prompt += (\"\\nlayout_review_pending 表示本机仍保留版面疑点。照常核对全部六项，包括配图。\"\n                   \"若题文或原解有识别错误，具体说明原页字形和位置。不要依据推理修正原卷自身的笔误或矛盾。\")\n    return prompt\n",
+      "    return prompts.build_pdf_source_verification_prompt(prompt_items)\n"
+    ],
+    [
+      557,
+      "    candidate_image_paths=(), progress=lambda message: None, pdf_bytes=None,\n",
+      "    candidate_image_paths=(), progress=lambda message: None,\n"
+    ],
+    [
+      579,
+      "    for index in prioritize(questions, required):\n",
+      "    for index in required:\n"
+    ],
+    [
+      585,
+      "        if ((baseline is None and candidate.get(\"layout_review_pending\"))\n                or (baseline is not None and not _cached_excerpt_matches(candidate, diagnostics, baseline))):\n",
+      "        if baseline is not None and not _cached_excerpt_matches(candidate, diagnostics, baseline):\n"
+    ],
+    [
+      617,
+      "                                                pdf_bytes=pdf_bytes,\n",
+      ""
+    ],
+    [
+      627,
+      "        if batch_report.get(\"detail_pages\"):\n            report.setdefault(\"detail_pages\", []).extend(batch_report[\"detail_pages\"])\n        if batch_report.get(\"option_detail_pages\"):\n            report.setdefault(\"option_detail_pages\", []).extend(batch_report[\"option_detail_pages\"])\n",
+      ""
+    ],
+    [
+      645,
+      "                            repair_budget=None, progress=lambda message: None, pdf_bytes=None):\n",
+      "                            repair_budget=None, progress=lambda message: None):\n"
+    ],
+    [
+      669,
+      "        details = pdf_detail_evidence(pdf_bytes, candidates, check_cancelled)\n\n        def precision_views(numbers):\n            return [part for page in sorted(numbers) if page in details for part in details[page][\"messages\"]]\n\n        content = [{\"type\": \"text\", \"text\": prompt}, *page_content,\n                   *precision_views(wanted_pages), *image_evidence[\"messages\"]]\n        if details and _text_chars(content) > MAX_TOTAL_CHARS:\n            details.clear()\n            content = [{\"type\": \"text\", \"text\": prompt}, *page_content, *image_evidence[\"messages\"]]\n        if details:\n            report[\"detail_pages\"] = sorted(details)\n            report[\"option_detail_pages\"] = [n for n in sorted(details) if details[n].get(\"option_row\")]\n",
+      "        content = [{\"type\": \"text\", \"text\": prompt}, *page_content, *image_evidence[\"messages\"]]\n"
+    ],
+    [
+      728,
+      "        # A missing formula can enter the correction flow but it can never\n        # pass the first referee unchanged, even on a false \"equivalent\".\n        for item in candidates:\n            decision = decisions.get(item[\"id\"])\n            if (decision and decision[\"decision\"] == \"equivalent\"\n                    and (any(has_formula_gap(item.get(k)) for k in (\"output\", \"output_answer\"))\n                         or structural_gap(item[\"source_excerpt\"], item[\"output\"]))):\n                decisions[item[\"id\"]] = {**decision, \"decision\": \"uncertain\",\n                    \"checks\": {**decision[\"checks\"], \"complete_content\": False},\n                    \"evidence\": \"候选仍含未恢复的公式或字符，无法确认原文完整。\"}\n",
+      ""
+    ],
+    [
+      769,
+      "            return [*_page_messages(page_urls, page_numbers, pages_needed),\n                    *precision_views(pages_needed), *images[\"messages\"]]\n",
+      "            return [*_page_messages(page_urls, page_numbers, pages_needed), *images[\"messages\"]]\n"
+    ],
+    [
+      780,
+      "            if item.get(\"retain_labelled_answer\") and output[\"answer_markdown\"] != item[\"output\"][\"answer_markdown\"]:\n                raise RepairStopped(\"原解已有逐字依据，不接受对该字段的改写。\")\n            if structural_gap(item[\"original\"][\"content\"], output[\"content\"]):\n                raise RepairStopped(\"修正后选项或小问仍不完整，未采用。\")\n            if not _keeps_aligned_math(item, output, diagnostics):\n                raise RepairStopped(\"模型建议与原页字形或分数线证据冲突，已保留原式，请对照原页核对。\")\n",
+      ""
+    ],
+    [
+      791,
+      "            {key: item[key] for key in (\"id\", \"source_number\", \"source_pages\", \"retain_labelled_answer\")\n             if key in item} | {\n",
+      "            {key: item[key] for key in (\"id\", \"source_number\", \"source_pages\")} | {\n"
+    ],
+    [
+      801,
+      "            timeout_seconds=DOCUMENT_AI_TIMEOUT_SECONDS, pdf_proposal=True)\n",
+      "            timeout_seconds=DOCUMENT_AI_TIMEOUT_SECONDS)\n"
+    ],
+    [
+      831,
+      "            if details:\n                verification[\"detail_sha256\"] = {str(n): details[n][\"hashes\"] for n in candidate[\"source_pages\"] if n in details}\n",
+      ""
+    ],
+    [
+      834,
+      "                verification[\"verified_output_sha256\"] = output_hash({\n                    key: questions[index].get(key, \"\") for key in (\"content\", \"answer_markdown\")})\n",
+      ""
+    ]
+  ],
+  "pdf_page_vision.py": [
+    [
+      150,
+      "    from .pdf_table_evidence import confirmed_table_reason\n    result = confirmed_table_reason(result, page_info)\n",
+      ""
+    ],
+    [
+      382,
+      "        from .pdf_import_figures import restore_solution_slots\n        from .pdf_exam_structure import repeated_answer_label\n        from .pdf_table_evidence import confirmed_table_reason\n        parsed = confirmed_table_reason(parsed, page_info)\n        if isinstance(parsed, dict) and parsed.get(\"page_complete\") is True and \"markdown\" in parsed:\n            parsed = dict(parsed, markdown=repeated_answer_label(parsed[\"markdown\"], page_info))\n        candidate = restore_solution_slots(parsed, page_info)\n        if candidate is not parsed:\n            validated = _validated_page(candidate, clean_info)\n            if validated[\"layout\"][\"page_complete\"]:\n                return validated\n",
+      ""
+    ],
+    [
+      395,
+      "    from .pdf_transcript_quality import with_page_quality_retry\n\n    def prepare_retry(kind):\n        nonlocal witness\n        # Only local, fixed feedback. Do not echo untrusted output into\n        # the next instruction or change the provider, images or budget.\n        instruction = (\n            r\"上次多个公式内出现错误换行。请重新看原页，逐式核对关系符；JSON 中数学命令写作 \\\\frac、\\\\in、\\\\ne，\"\n            r\"只在正文分行处写 \\n，公式中不能用它代替反斜杠。\"\n            if kind == \"math\" else\n            \"上次出现空选项或选项边界错误。重新按原页核对每个可见选项和题号，保留跨页边界，不补造选项。\"\n        )\n        prompt = payload[\"messages\"][-1][\"content\"][0]\n        prompt[\"text\"] += \"\\n\" + instruction\n        if witness is not None:\n            try:\n                witness = begin_pdf_transcription_witness(\n                    image_path, clean_info, expected_image_sha256=hashlib.sha256(source_png).hexdigest(),\n                    detail_views=detail_views if detail_input[\"status\"] == \"included\" else (),\n                    request_inputs=payload,\n                )\n            except (ValueError, OSError) as exc:\n                from .pdf_vision_request import PDFVisionResponseError\n                raise PDFVisionResponseError(\n                    \"重试前原页或高清图已变化，未发送第二次识图请求。\", retryable=False\n                ) from exc\n\n    result = request_pdf_vision(\n        provider, payload, post=post_chat_completion, validate=with_page_quality_retry(validate, prepare_retry),\n",
+      "    result = request_pdf_vision(\n        provider, payload, post=post_chat_completion, validate=validate,\n"
+    ]
+  ]
+}

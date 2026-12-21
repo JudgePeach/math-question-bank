@@ -1,20 +1,16 @@
 """Isolated export snapshots must fail closed on every consumed image."""
-import ast
 from copy import deepcopy
 from io import BytesIO
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
-from types import SimpleNamespace
 import zipfile
 
 import pytest
-from starlette.responses import JSONResponse, Response
 from PIL import Image
 
-from mathbank import export_preflight as preflight, paper_helper as paper
+from mathbank import export_preflight as preflight, paper_export_api, paper_helper as paper
 
 
 @pytest.fixture
@@ -143,23 +139,20 @@ def test_final_copy_and_zip_boundary_reject_lost_file_and_copy_errors(sandbox, m
 
 
 def endpoint(name, items, sandbox, monkeypatch):
-    root = Path(__file__).resolve().parents[1]
-    module = ast.parse((root / "main.py").read_text())
-    node = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == name)
-    node.decorator_list = []
-    namespace = {"Session": object, "Depends": lambda _: None, "get_db": lambda: None,
-        "_prepare_paper_export_questions": lambda *_: deepcopy(items),
-        "build_latex_document": paper.build_latex_document,
-        "build_answer_sheet_latex": lambda *_: "sheet", "METADATA_CACHE": {},
-        "UPLOAD_DIR": str(sandbox[0]), "UPLOAD_DIR_REL": "static/uploads",
-        "preflight_paper_export": preflight.preflight_paper_export,
-        "ExportPreflightError": preflight.ExportPreflightError,
-        "PaperExportValidationError": type("PaperExportValidationError", (ValueError,), {}),
-        "compile_tex_to_pdf": lambda *_: pytest.fail("compiler must not run on missing images"),
-        "create_tex_zip_package": lambda *_ ,**kw: pytest.fail("packager must not run on missing images"),
-        "Response": Response, "JSONResponse": JSONResponse}
-    exec(compile(ast.Module(body=[node], type_ignores=[]), "main.py", "exec"), namespace)
-    return namespace[name]
+    router = paper_export_api.create_paper_export_router(
+        get_active_version_code=lambda: "rja",
+        get_question_types=list,
+        uploads_dir=sandbox[0],
+        upload_url_prefix="static/uploads",
+    )
+    monkeypatch.setattr(paper_export_api, "prepare_paper_export_questions",
+                        lambda *_args, **_kwargs: deepcopy(items))
+    monkeypatch.setattr(paper_export_api, "build_answer_sheet_latex", lambda *_: "sheet")
+    monkeypatch.setattr(paper_export_api, "compile_tex_to_pdf",
+                        lambda *_: pytest.fail("compiler must not run on missing images"))
+    monkeypatch.setattr(paper_export_api, "create_tex_zip_package",
+                        lambda *_, **kw: pytest.fail("packager must not run on missing images"))
+    return next(route.endpoint for route in router.routes if route.name == name)
 
 
 @pytest.mark.parametrize("name", ["export_paper_pdf", "export_paper_tex", "export_paper_bundle"])
@@ -207,9 +200,8 @@ def test_required_retained_image_uses_existing_verified_recovery_only(sandbox, t
 
 
 def test_pdf_success_exposes_the_durable_snapshot_id(sandbox, monkeypatch):
-    import datetime
     run = endpoint("export_paper_pdf", [question(41, "No images. $x=1$.")], sandbox, monkeypatch)
-    run.__globals__.update(compile_tex_to_pdf=lambda *_: (b"isolated-pdf", "ok"), datetime=datetime)
+    monkeypatch.setattr(paper_export_api, "compile_tex_to_pdf", lambda *_: (b"isolated-pdf", "ok"))
     result = run({"questions": [{"id": 41}], "paper_type": "exam"}, db=None)
     assert result.status_code == 200 and result.body == b"isolated-pdf"
     report = preflight.read_export_preflight(result.headers["X-Export-Preflight-ID"])
@@ -218,9 +210,11 @@ def test_pdf_success_exposes_the_durable_snapshot_id(sandbox, monkeypatch):
 
 def test_bundle_compile_failure_does_not_succeed_with_a_partial_archive(sandbox, monkeypatch):
     run = endpoint("export_paper_bundle", [question(41, "No images.")], sandbox, monkeypatch)
-    run.__globals__.update(compile_tex_to_pdf=lambda *_: (None, "isolated compile failure"),
-                           explain_latex_compile_error=lambda *_: {"summary": "隔离编译失败", "fixes": []},
-                           create_full_bundle_zip_package=lambda *_, **kw: pytest.fail("no partial bundle"))
+    monkeypatch.setattr(paper_export_api, "compile_tex_to_pdf", lambda *_: (None, "isolated compile failure"))
+    monkeypatch.setattr(paper_export_api, "explain_latex_compile_error",
+                        lambda *_: {"summary": "隔离编译失败", "fixes": []})
+    monkeypatch.setattr(paper_export_api, "create_full_bundle_zip_package",
+                        lambda *_, **kw: pytest.fail("no partial bundle"))
     result = run({"questions": [{"id": 41}], "paper_type": "exam"}, db=None)
     assert result.status_code == 400
     payload = json.loads(result.body)

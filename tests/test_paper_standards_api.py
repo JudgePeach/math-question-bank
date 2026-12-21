@@ -8,17 +8,17 @@ import json
 
 import pytest
 
+from mathbank import paper_selection_api
 from test_paper_selection_api import add, select, no_real_selection_requests  # noqa: F401
 from test_paper_selection_full_reading import body, long_stem, mock_stages
 
 
 def capture_context(monkeypatch):
     """Observe the actual request builder, without substituting prompt behavior."""
-    import main
     import mathbank.paper_standards as standards
     built, supplied = [], []
     build = standards.build_paper_standard_context
-    prompts = main.build_paper_selection_prompts
+    prompts = paper_selection_api.build_paper_selection_prompts
 
     def recording_build(*args, **kwargs):
         value = build(*args, **kwargs)
@@ -30,7 +30,7 @@ def capture_context(monkeypatch):
         return prompts(*args, **kwargs)
 
     monkeypatch.setattr(standards, 'build_paper_standard_context', recording_build)
-    monkeypatch.setattr(main, 'build_paper_selection_prompts', recording_prompts)
+    monkeypatch.setattr(paper_selection_api, 'build_paper_selection_prompts', recording_prompts)
     return built, supplied
 
 

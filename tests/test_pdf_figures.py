@@ -92,6 +92,31 @@ def test_native_image_anchored_and_plain_page_has_no_paid_call(tmp_path, monkeyp
         assert crop.width == crop.height
 
 
+@pytest.mark.parametrize("extra_label", [False, True])
+@pytest.mark.parametrize("inherited_join", [0, 1, 2])
+def test_web_uses_the_verified_form_at_its_solution_slot(tmp_path, extra_label, inherited_join):
+    from test_mcp_exchange import _form_with_adjacent_text
+    from mathbank.vector_figures import file_vector
+    raw = _form_with_adjacent_text(extra_label=extra_label, inherited_join=inherited_join)
+    source = "8. 解：先连接顶点。\n[插图待补: 图1]\n继续证明。\n9. 下一题。"
+    assets = []
+    box = [510, 156, 845, 531]
+    result = pdf_figures.enrich_pdf_with_figures(
+        raw, [0], ["page.png"], ["/static/uploads/tmp/page.png"], [source], {0},
+        output_dir=tmp_path, url_prefix="/static/uploads/tmp", task_id="form",
+        check_cancelled=lambda: None, register_asset=assets.append, report_progress=lambda *_: None,
+        precomputed_layouts={0: {"page_complete": True, "ignored_candidates": [], "figures": [{
+            "slot_id": "p1-s1", "bbox": box, "candidate_ids": ["p1_vector_001"], "review_required": False}]}})
+    figure, = result["pages"][0]["figures"]
+    assert figure["attached"] and figure["model_bbox"] == box
+    assert bool(figure.get("isolated_form")) is not extra_label
+    assert result["page_texts"][0].split("继续证明")[0].count(assets[0]) == 1
+    if not extra_label:
+        assert figure["bbox"] != box and figure["vector_candidate"] == "p1_vector_001"
+        svg = file_vector(tmp_path / Path(assets[0]).name)
+        assert svg and svg.count(b"<use") == 1
+
+
 def test_unmatched_image_is_kept_with_original_page_evidence(tmp_path, monkeypatch):
     def layout(info):
         result = fake_layout(info)
@@ -415,13 +440,13 @@ def test_pdf_task_integrates_source_locks_and_figure_assets(monkeypatch):
     import main
     data = make_pdf()
     task_id = "test-layout-flow-" + uuid.uuid4().hex
-    monkeypatch.setattr(main, "inspect_and_extract_pdf", lambda *a, **k: {
+    monkeypatch.setattr("mathbank.document_pdf_worker.inspect_and_extract_pdf", lambda *a, **k: {
         "pages": [{"page_index": 0, "markdown": "1. Refer to the diagram.\nFind the answer.", "needs_ocr": False}],
         "pdf_type": "text_based"})
     monkeypatch.setattr(pdf_figures, "request_pdf_layout", lambda image, source, info, **k: fake_layout(info))
     gate = threading.BoundedSemaphore(1)
-    monkeypatch.setattr(main, "PDF_OCR_SEMAPHORE", gate)
-    original_enrichment = main.enrich_pdf_with_figures
+    monkeypatch.setattr(main.PDF_OCR_CAPACITY, "auxiliary", gate)
+    original_enrichment = pdf_figures.enrich_pdf_with_figures
     def enrichment(*args, **kwargs):
         assert kwargs["vision_semaphore"] is gate
         # The caller must not occupy a permit around local processing: an
@@ -430,7 +455,7 @@ def test_pdf_task_integrates_source_locks_and_figure_assets(monkeypatch):
         gate.release()
         assert set(kwargs["precomputed_page_infos"]) == {0}
         return original_enrichment(*args, **kwargs)
-    monkeypatch.setattr(main, "enrich_pdf_with_figures", enrichment)
+    monkeypatch.setattr("mathbank.document_pdf_worker.enrich_pdf_with_figures", enrichment)
     requests = []
     def split(source, solve, **kwargs):
         requests.append((source, solve, kwargs))
@@ -508,9 +533,10 @@ def test_cancel_after_crop_cleans_registered_files_and_never_splits(monkeypatch,
     # Cancellation retirement consults real stored references before removing
     # public paths; a missing schema must retain files rather than pretending
     # the reference check succeeded.
-    assert db_session.query(main.Question).count() == 0
+    from mathbank.database import Question
+    assert db_session.query(Question).count() == 0
     task_id = "test-layout-cancel-" + uuid.uuid4().hex
-    monkeypatch.setattr(main, "inspect_and_extract_pdf", lambda *a, **k: {
+    monkeypatch.setattr("mathbank.document_pdf_worker.inspect_and_extract_pdf", lambda *a, **k: {
         "pages": [{"page_index": 0, "markdown": "1. Refer to the diagram.\nFind the answer.", "needs_ocr": False}]})
     monkeypatch.setattr(pdf_figures, "request_pdf_layout", lambda image, source, info, **k: fake_layout(info))
     original_register = main.DOCUMENT_TASKS.add_temp_asset
@@ -538,7 +564,7 @@ def test_cancel_after_crop_cleans_registered_files_and_never_splits(monkeypatch,
         main.DOCUMENT_TASKS.remove(task_id)
 
 
-def test_manual_crop_uses_selected_original_page_above_eighty():
+def test_manual_crop_uses_selected_original_page_above_eighty(client):
     import main
     task_id = str(uuid.uuid4())
     image = Path(main.TMP_UPLOAD_DIR) / f"pdf_page_{task_id}_89.png"
@@ -549,14 +575,49 @@ def test_manual_crop_uses_selected_original_page_above_eighty():
     main.DOCUMENT_TASKS.complete(task_id)
     try:
         payload = {"task_id": task_id, "page_index": 89, "xmin": 0, "ymin": 0, "xmax": 50, "ymax": 50}
-        result = main.manual_crop_pdf(payload)
-        assert result["status"] == "success"
-        assert Path(main.TMP_UPLOAD_DIR, Path(result["image_path"]).name).is_file()
+        headers = {"X-Local-Token": main.LOCAL_TOKEN}
+        result = client.post("/api/ai/manual-crop-pdf", json=payload, headers=headers)
+        assert result.status_code == 200, result.text
+        assert result.json()["status"] == "success"
+        with Image.open(Path(main.TMP_UPLOAD_DIR, Path(result.json()["image_path"]).name)) as cropped:
+            assert cropped.size == (50, 50)
         payload["page_index"] = 0
-        assert main.manual_crop_pdf(payload).status_code == 400
+        assert client.post("/api/ai/manual-crop-pdf", json=payload, headers=headers).status_code == 400
     finally:
         state = main.DOCUMENT_TASKS.remove(task_id)
         main._delete_task_temp_assets(state["temp_assets"])
+
+
+def test_manual_crop_restores_project_page_after_the_runtime_task_expires(client, tmp_path, monkeypatch):
+    import main
+    from mathbank.document_projects import DocumentProjectStore
+
+    projects = DocumentProjectStore(tmp_path / "projects")
+    monkeypatch.setattr(main, "DOCUMENT_PROJECTS", projects)
+    task_id = str(uuid.uuid4())
+    project_id = projects.create(make_pdf(), "synthetic.pdf", {}, {}, task_id=task_id)["project_id"]
+    projects.sync_task(project_id, {"task_id": task_id, "page_numbers": [1], "status": "completed"})
+    page_name = f"pdf_page_{task_id}_0.png"
+    temp_dir = Path(main.TMP_UPLOAD_DIR)
+    assert main.DOCUMENT_TASKS.snapshot(task_id) is None
+    assert not (temp_dir / page_name).exists()
+    try:
+        response = client.post(
+            "/api/ai/manual-crop-pdf", headers={"X-Local-Token": main.LOCAL_TOKEN},
+            json={"project_id": project_id, "task_id": task_id, "page_index": 0,
+                  "xmin": 0, "ymin": 0, "xmax": 50, "ymax": 50},
+        )
+        assert response.status_code == 200, response.text
+        crop_url = response.json()["image_path"]
+        assert set(projects.asset_urls(project_id)) == {
+            f"/{main.UPLOAD_DIR_REL}/tmp/{page_name}", crop_url,
+        }
+        with Image.open(temp_dir / page_name) as page, Image.open(temp_dir / Path(crop_url).name) as cropped:
+            assert cropped.size == (page.width // 2, page.height // 2)
+            assert cropped.tobytes() == page.crop((0, 0, *cropped.size)).tobytes()
+    finally:
+        for url in projects.asset_urls(project_id):
+            (temp_dir / Path(url).name).unlink(missing_ok=True)
 
 
 def test_layout_review_only_targets_proven_page_or_figure_owner():
@@ -623,7 +684,7 @@ def test_layout_aware_ocr_reuses_joint_layout_without_second_vision_request(monk
     task_id = str(uuid.uuid4())
     source = "1. Refer to the diagram.\n[插图待补: 图1]\nFind the answer."
     calls = []
-    monkeypatch.setattr(main, "inspect_and_extract_pdf", lambda *a, **k: {
+    monkeypatch.setattr("mathbank.document_pdf_worker.inspect_and_extract_pdf", lambda *a, **k: {
         "pages": [{"page_index": 0, "markdown": "damaged", "needs_ocr": True}]})
     def joint(image_path, info, **kwargs):
         calls.append(info["page_index"])

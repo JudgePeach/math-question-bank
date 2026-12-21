@@ -99,33 +99,38 @@ def test_content_locks_cover_bare_matrix_and_cases_environments():
     assert all(f"[[{lock.lock_id}]]" not in locked for lock in locks)
 
 
-def test_batch_image_upload_validates_content_and_duplicate_names(client, tmp_path):
+def test_batch_image_upload_validates_content_and_duplicate_names(client, request):
+    from pathlib import Path
+    from mathbank.paths import TEST_UPLOADS_DIR
+
     headers = {"X-Local-Token": LOCAL_TOKEN}
     buffer = io.BytesIO()
     Image.new("RGB", (4, 4), "white").save(buffer, format="PNG")
     png_bytes = buffer.getvalue()
 
-    with patch("main.UPLOAD_DIR", str(tmp_path)), patch("main.UPLOAD_DIR_REL", "static/uploads"):
-        good = client.post(
-            "/api/upload/batch",
-            files=[("files", (r"figures\curve.png", png_bytes, "image/png"))],
-            headers=headers,
-        )
-        invalid = client.post(
-            "/api/upload/batch",
-            files=[("files", ("fake.png", b"not-an-image", "image/png"))],
-            headers=headers,
-        )
-        duplicate = client.post(
-            "/api/upload/batch",
-            files=[
-                ("files", ("curve.png", png_bytes, "image/png")),
-                ("files", ("CURVE.PNG", png_bytes, "image/png")),
-            ],
-            headers=headers,
-        )
+    good = client.post(
+        "/api/upload/batch",
+        files=[("files", (r"figures\curve.png", png_bytes, "image/png"))],
+        headers=headers,
+    )
+    invalid = client.post(
+        "/api/upload/batch",
+        files=[("files", ("fake.png", b"not-an-image", "image/png"))],
+        headers=headers,
+    )
+    duplicate = client.post(
+        "/api/upload/batch",
+        files=[
+            ("files", ("curve.png", png_bytes, "image/png")),
+            ("files", ("CURVE.PNG", png_bytes, "image/png")),
+        ],
+        headers=headers,
+    )
+
 
     assert good.status_code == 200
+    stored = TEST_UPLOADS_DIR / Path(good.json()["mapping"]["curve.png"]).name
+    request.addfinalizer(lambda: stored.unlink(missing_ok=True))
     assert set(good.json()["mapping"]) == {"curve.png"}
     assert invalid.status_code == 400
     assert duplicate.status_code == 400

@@ -3,15 +3,48 @@
 from dataclasses import dataclass
 import sqlite3
 
-from sqlalchemy import func, select, true
+from sqlalchemy import and_, func, select, true
 
 from mathbank.database import Question
+from mathbank.sub_knowledge import normalize_sub_knowledge
 from mathbank.question_ordering import (
-    library_list_order, read_order_plan, sequence_mapping,
+    ordered_question_ids, read_order_plan, sequence_mapping,
 )
 
 
 _MAX_SQLITE_INTEGER = (1 << 63) - 1
+
+
+def curriculum_filter_expression(
+    compulsory=None, chapter=None, knowledge=None, *,
+    include_sub_knowledge=False, version_code=None,
+):
+    """Filter only the stored single-value classification, preserving relations."""
+
+    if include_sub_knowledge:
+        raise ValueError("细分关系仅作为历史证据保留，请使用原单值小节筛选")
+    fields = {"compulsory": compulsory, "chapter": chapter, "knowledge": knowledge}
+    fields = {field: value for field, value in fields.items() if value}
+    if not fields:
+        return None
+    return and_(*(getattr(Question, f"category_{field}") == value for field, value in fields.items()))
+
+
+def apply_curriculum_filters(query, compulsory=None, chapter=None, knowledge=None, *,
+                             include_sub_knowledge=False, sub_knowledge=None,
+                             sub_knowledge_mode="any", version_code=None):
+    expression = curriculum_filter_expression(
+        compulsory, chapter, knowledge, include_sub_knowledge=include_sub_knowledge,
+        version_code=version_code,
+    )
+    if expression is not None:
+        query = query.filter(expression)
+    if sub_knowledge_mode not in {"any", "all"}:
+        raise ValueError("细分知识点筛选模式必须是 any 或 all")
+    paths = normalize_sub_knowledge(sub_knowledge if sub_knowledge is not None else [])
+    if paths:
+        raise ValueError("细分关系仅作为历史证据保留，请使用原单值小节筛选")
+    return query
 
 
 class QuestionReadSnapshot:
@@ -66,6 +99,14 @@ class QuestionReadSnapshot:
             self._numbered.update(missing)
         return {qid: self._sequences[qid] for qid in ids if qid in self._sequences}
 
+    def _number_library_page(self, ids, total, offset, descending):
+        # Only an unfiltered page in display order tells us its global ranks.
+        # A legacy library lists by date but numbers by ID.
+        if self.order_plan.custom:
+            for position, qid in enumerate(ids, offset):
+                self._sequences[qid] = total - position if descending else position + 1
+            self._numbered.update(ids)
+
     def close(self):
         self._active = False
         self._sequences.clear()
@@ -110,8 +151,6 @@ def page_questions(query, snapshot, *, page, page_size=20, descending=True,
         raise RuntimeError("Question pagination requires a current read snapshot")
     size = max(1, min(int(page_size), 100))
     requested = max(1, min(int(page), _MAX_SQLITE_INTEGER))
-    columns = library_list_order(db, descending=descending, order_plan=snapshot.order_plan)
-
     if single_scan and supports_materialized_cte(db):
         # Scalar CTEs deliberately have no ORM loader options. The same filtered
         # Query supplies both the predicates and, later, the loaded Question rows.
@@ -139,8 +178,17 @@ def page_questions(query, snapshot, *, page, page_size=20, descending=True,
         total = query.order_by(None).count()
         pages = max(1, (total + size - 1) // size)
         current = min(requested, pages)
-        ids = ([row[0] for row in query.enable_eagerloads(False).with_entities(
-            Question.id).order_by(*columns).offset((current - 1) * size).limit(size).all()]
-               if total else [])
+        offset = (current - 1) * size
+        limit = min(size, total - offset)
+        tail = total - offset - limit
+        reverse = tail < offset
+        order = ordered_question_ids(query, descending=descending != reverse, library_list=True,
+                                     order_plan=snapshot.order_plan)
+        ids = db.scalars(order.offset(tail if reverse else offset).limit(limit)).all() if total else []
+        if reverse:
+            ids.reverse()
     pages = max(1, (total + size - 1) // size)
-    return QuestionPage(_hydrate(query, ids), total, min(requested, pages), size, pages)
+    current = min(requested, pages)
+    if query.whereclause is None:
+        snapshot._number_library_page(ids, total, (current - 1) * size, descending)
+    return QuestionPage(_hydrate(query, ids), total, current, size, pages)

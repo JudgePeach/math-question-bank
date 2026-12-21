@@ -160,6 +160,32 @@ function success(solution = '解答') { return {ok: true, json: async () => ({st
 """
     checks = r"""
 const scenarios = {
+  async shared_import_integrity_and_token_receipts() {
+    const d = {pdf_stage_ms:{split:20,total:40},
+      import_integrity:{source_restores:[{code:'subparts',source_number:6}],
+        unlocated_numbers:[4,'<img>'],remaining:[{code:'missing_figure',source_number:8},{code:'__proto__'}]},
+      usage:{total_tokens:500}, pdf_joint_usage:{total_tokens:900},
+      pdf_vision:{usage:{total_tokens:1000}},pdf_layout:{usage:{total_tokens:555},crop_review:{usage:{total_tokens:40}}},
+      pdf_hybrid:{attempts:[{usage:{total_tokens:30}},{usage:null}]},
+      pdf_splitting:{usage:{total_tokens:500}},classification_recovery:{usage:{total_tokens:20}},
+      pdf_source_verification:{calls:3,checked:1,confirmed:0,pending:1,layout_pending:1,
+        usage:{total_tokens:400},option_detail_pages:[5]}};
+    assert.ok(pdfReportedTokens(d).includes('1,990 tokens'));
+    assert.equal(pdfReportedTokens({...d, pdf_split_resumed:{}}),'');
+    assert.equal(pdfReportedTokens({...d, pdf_partial_checkpoint:{}}),'');
+    assert.equal(pdfReportedTokens({pdf_stage_ms:{},pdf_vision:{usage:{total_tokens:'<img>'}}}),'');
+    assert.ok(pdfSourceVerificationReportSummary(d.pdf_source_verification).includes('仍需查看版面'));
+    const q=pendingQuestion();q.source_review.layout_review_pending=true;
+    q.source_review.repair={status:'confirmed'};
+    q.source_review.verification_attempt={decision:'equivalent',evidence:'局部修改通过。'};
+    const card=show([q]);
+    renderSourceIntegrityReport(d);
+    const note=document.getElementById('parsedSourceIntegrityReport').querySelector('p').textContent;
+    assert.ok(note.includes('原题 6 缺少小问') && note.includes('原题 8 提到图形') && note.includes('请核对第 4 题'));
+    assert.ok(note.includes('放大原件第 5 页') && !note.includes('<img>'));
+    assert.ok(card.querySelector('.card-source-review-status').textContent.includes('版面仍需核对'));
+    assert.equal(card.querySelector('.card-select-checkbox').disabled,false);
+  },
   async pending_is_optional_and_save_still_prechecks() {
     const q=pendingQuestion(); const before=JSON.stringify(q.source_review);
     const card = show([q, {content:'正常题', answer_markdown:''}]);
@@ -315,6 +341,43 @@ const scenarios = {
     assert.ok(questions.every(q=>q.source_review.required===true));
     assert.deepEqual(getCheckedUnsavedIndices(),[0,1,2,3]);
   },
+  async pdf_elapsed_wall_time_and_repairs() {
+    show([pendingQuestion()]);
+    const report = {pdf_stage_ms:{total:12930,extraction:3100,figures:36,source:246,split:8748,review:800},
+      pdf_hybrid:{mode:'hybrid',status:'used',source_basis:'first_pass_transcription',calls:1,
+          split_groups:2,attempts:[{retained_review_drafts:2}]},
+      pdf_transcript_alignment:[{kind:'fraction_bar_extent',page_number:5},{kind:'missing_cjk_glyph'},
+            {kind:'numeric_table_cell',page_number:8},{kind:'angle_glyph',page_number:'<img>'},
+            {kind:'formula_review_note',page_number:4}]};
+    renderSourceIntegrityReport(report);
+    const panel=document.getElementById('parsedSourceIntegrityReport');
+    assert.equal(panel.open,false);
+    const note=panel.querySelector('p').textContent;
+    assert.ok(note.includes('本次处理用时 12.9 秒') && note.includes('提取与识图 3.1 秒'));
+    assert.ok(note.includes('拆题与分类 8.7 秒') && note.includes('校正 1 处分式') && note.includes('补回 1 处漏字'));
+    assert.ok(note.includes('2 题沿用待核对的转录稿') && note.includes('分式（第 5 页）'));
+    assert.ok(note.includes('表格数字（第 8 页）') && note.includes('识图备注') && !note.includes('<img>'));
+    report.pdf_card_audit={cards:4,located_stems:4,answers:3,located_answers:2,unreferenced_figures:1};
+    report.pdf_source_field_protection={choice_tails_restored:[{source_number:3,options:['A','D']}]};
+    report.pdf_answer_pairs={pairs:[{}],conflicts:[3,'<img>']};
+    report.pdf_hybrid.paired_draft_numbers=[4,'<svg>'];
+    renderSourceIntegrityReport(report);
+    const text=document.getElementById('parsedSourceIntegrityReport').querySelector('p').textContent;
+    assert.ok(text.includes('题干 4/4') && text.includes('非空答案 2/3') && text.includes('定位不代表'));
+    assert.ok(text.includes('第 4 题仅保留转录稿') && text.includes('第 3 题的答案表') && !text.includes('<svg>'));
+    assert.ok(text.includes('补回 A、D 选项的后半段'));
+    assert.ok(text.includes('1 张已归位配图') && text.includes('1 题已分别核对'));
+    assert.equal(pdfSplitRouteSummary({}), '');
+    report.pdf_hybrid.calls = 2;
+    assert.ok(pdfSplitRouteSummary(report).includes('另行拆分'));
+    report.pdf_hybrid.status = 'partial';
+    assert.equal(pdfSplitRouteSummary(report), '');
+    report.pdf_hybrid = {mode:'original',global_reasons:['metadata_reuse_below_mixed_character_fraction_policy']};
+    assert.ok(pdfSplitRouteSummary(report).includes('整卷拆题'));
+    assert.equal(pdfStageSummary({pdf_stage_ms:{total:-1,split:2}}),'');
+    assert.equal(pdfStageSummary({pdf_stage_ms:{total:1000,split:'<img>'}}),'');
+    assert.ok(!pdfStageSummary({pdf_stage_ms:{total:2000,split:1950}}).includes('识图'));
+  },
   async unmatched_report_and_new_import() {
     const q=pendingQuestion(); show([q]);
     renderSourceIntegrityReport({source_review_count:1,unmatched_source:[{
@@ -363,7 +426,7 @@ scenarios[process.argv[1]]().catch(error => { console.error(error); process.exit
     "generated_answers_reopen_saved_cards_and_persist_session", "generated_answers_on_new_cards_persist_without_saved_baseline",
     "source_clear_reopens_saved_card_and_persists_session",
     "requested_queue_keeps_concurrency_and_snapshot_protection", "unmatched_report_and_new_import",
-    "local_source_images_only",
+    "local_source_images_only", "pdf_elapsed_wall_time_and_repairs", "shared_import_integrity_and_token_receipts",
 ])
 def test_import_source_review_in_shipped_js(review_script, scenario):
     node = shutil.which("node")

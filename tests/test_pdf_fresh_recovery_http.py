@@ -46,7 +46,7 @@ with fitz.open() as pdf:
         page=pdf.new_page(width=300,height=400)
         page.insert_text((30,40),f"isolated physical page {number}")
     raw=pdf.tobytes()
-main.inspect_and_extract_pdf=lambda *_a,**_kw:{"pdf_type":"scanned","pages":[
+document_pdf_worker.inspect_and_extract_pdf=lambda *_a,**_kw:{"pdf_type":"scanned","pages":[
     {"page_index":index,"needs_ocr":True,"markdown":""} for index in range(4)]}
 def fresh_ocr(path,**kwargs):
     index=int(Path(path).stem.rsplit("_",1)[1]);ocr_calls.append(index+1)
@@ -73,7 +73,8 @@ def metadata_post(config,payload,**kwargs):
     return Reply({"items":[{"id":row["id"],"question_type":"detailed_answer","difficulty":"normal",
         "category_compulsory":"必修二","category_chapter":"统计","category_knowledge":"9.2 用样本估计总体"}
         for row in reversed(data["items"])]})
-main.post_chat_completion=metadata_post
+from mathbank import paper_parse
+paper_parse.post_chat_completion = document_pdf_worker.post_chat_completion = metadata_post
 main.parse_paper_text_internal=lambda *_a,**_kw:(_ for _ in()).throw(AssertionError("Never regenerate bodies"))
 
 if CASE in {"cached_zero_recovery","cached_complete_13_recovery",
@@ -93,7 +94,7 @@ if CASE in {"cached_zero_recovery","cached_complete_13_recovery",
                        "page_texts":deepcopy(texts),"layout_result":None}
     original_prepared=deepcopy(state["prepared"])
     state=seal_pdf_checkpoint(state,assets=images,resolve_asset=main._document_project_service().asset_resolver)
-    input_data=main._register_document_input(old_id,raw,"pdf","fresh-footer.pdf",**OPTIONS)
+    input_data=main._document_task_service().register_input(old_id,raw,"pdf","fresh-footer.pdf",**OPTIONS)
     main.DOCUMENT_TASKS.create(old_id,status="pending",project_id=pid,document_type="pdf",document_input=input_data,temp_assets=images)
     old_count=0 if CASE=="cached_zero_recovery" else 13 if CASE.startswith("cached_complete_13_") else 19
     old_partial=CASE=="cached_zero_recovery"
@@ -213,7 +214,7 @@ with TestClient(main.app) as client:
     opened=client.post(f"/api/document-projects/{pid}/open")
     assert opened.status_code==200 and opened.json()["draft"]==saved.json()["draft"]
     first_calls=len(metadata_calls);first_ocr=len(ocr_calls)
-    main.post_chat_completion=lambda *_a,**_kw:(_ for _ in()).throw(AssertionError("Complete cache cannot repeat paid HTTP"))
+    paper_parse.post_chat_completion = document_pdf_worker.post_chat_completion = lambda *_a,**_kw:(_ for _ in()).throw(AssertionError("Complete cache cannot repeat paid HTTP"))
     main.ocr_pdf_page_image=lambda *_a,**_kw:(_ for _ in()).throw(AssertionError("Complete first OCR cannot rerun"))
     response=client.post(f"/api/document-projects/{pid}/analyze")
     assert response.status_code==200,response.text

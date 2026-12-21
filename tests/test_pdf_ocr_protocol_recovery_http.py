@@ -81,7 +81,7 @@ if CASE=="project_resume_historical_unknown":
         "attempt":1,"run":1,"status":"running","usage":{}} for index in range(2))
 initial_top_diagnostics=({} if CASE in {"project_resume_no_top_diagnostics",
     "project_resume_missing_failure_proof"} else {"pdf_vision":{"attempts":deepcopy(expected_attempts)}})
-input_data=main._register_document_input(old_id,raw,"pdf","archived-protocol.pdf",**OPTIONS)
+input_data=main._document_task_service().register_input(old_id,raw,"pdf","archived-protocol.pdf",**OPTIONS)
 main.DOCUMENT_TASKS.create(old_id,status="pending",project_id=pid,document_type="pdf",
     document_input=input_data,temp_assets=images)
 main.DOCUMENT_TASKS.fail(old_id,"此前两页协议被拒收",pdf_resume_state=state,
@@ -91,7 +91,7 @@ archive_files={receipt["stage"]:{"receipt":deepcopy(before_manifest["stages"][re
     "sha256":hashlib.sha256((main.DOCUMENT_PROJECTS.root/pid/before_manifest["stages"][receipt["stage"]]["file"]).read_bytes()).hexdigest()}
     for receipt,body in raw_receipts}
 
-main.inspect_and_extract_pdf=lambda *_a,**_kw:{"pdf_type":"scanned","pages":[
+document_pdf_worker.inspect_and_extract_pdf=lambda *_a,**_kw:{"pdf_type":"scanned","pages":[
     {"page_index":index,"needs_ocr":True,"markdown":""} for index in range(2)]}
 def forbidden_ocr(*_a,**_kw):
     ocr_calls.append("forbidden")
@@ -107,7 +107,8 @@ def metadata_only(config,payload,**kwargs):
     assert all("answer_markdown" not in row for row in data["items"])
     metadata_calls.append(deepcopy(payload))
     return post(config,payload,**kwargs)
-main.post_chat_completion=metadata_only
+from mathbank import paper_parse
+paper_parse.post_chat_completion = document_pdf_worker.post_chat_completion = metadata_only
 
 # Observe the actual destructive rebinding, rather than seeding a diagnostics
 # state that bypasses the route. The recovery hook must republish the sealed

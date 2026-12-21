@@ -348,8 +348,7 @@ class LibraryTransferTasks:
             raise TransferTaskQueueFull("等待确认的分享包暂存目录已满，请稍后重试。")
         staged = self._repeat_root / (uuid.uuid4().hex + ".zip")
         replace_file_atomic(archive, staged)
-        timer = threading.Timer(REPEAT_UPLOAD_SECONDS, self._expire_repeat, args=(task_id,))
-        timer.daemon = True
+        timer = self._repeat_expiry_timer(task_id, staged, REPEAT_UPLOAD_SECONDS)
         self._repeat_uploads[task_id] = _RepeatUpload(
             staged, warning.archive_sha256, str(warning), time.monotonic() + REPEAT_UPLOAD_SECONDS, timer,
         )
@@ -367,9 +366,26 @@ class LibraryTransferTasks:
             return None
         return pending
 
-    def _expire_repeat(self, task_id):
+    def _repeat_expiry_timer(self, task_id, archive, delay):
+        timer = threading.Timer(delay, self._expire_repeat, args=(task_id, archive))
+        timer.daemon = True
+        return timer
+
+    def _expire_repeat(self, task_id, archive):
         with self._lock:
-            self._live_repeat(task_id)
+            pending = self._repeat_uploads.get(task_id)
+            if pending is None or pending.archive != archive:
+                return
+            remaining = pending.expires_at - time.monotonic()
+            if remaining <= 0:
+                self._discard_repeat(task_id)
+                return
+            # A one-shot timer can wake before the monotonic deadline.
+            pending.timer = self._repeat_expiry_timer(task_id, archive, remaining)
+            try:
+                pending.timer.start()
+            except RuntimeError as exc:
+                log_transfer_error(task_id, "import", "repeat_expiry_timer", exc)
 
     def _discard_repeat(self, task_id):
         pending = self._repeat_uploads.get(task_id)

@@ -7,10 +7,11 @@ import json
 import re
 from collections import Counter
 
+from .database import Question
 from .pdf_vision_request import completion_content
 from .source_comments import strip_source_attribution_comment
 from .source_review_results import parse_review_response
-from .paper_selection import _content_key
+from .paper_selection import _content_key, _question_topic_matches, candidate_quality_signals
 from .ai_providers import supports_classification_images
 from .asset_security import (InvalidImageError, UploadTooLargeError, normalize_raster_image,
                              read_stream_limited, resolve_upload_asset)
@@ -68,6 +69,7 @@ def candidate_prompt_items(questions, *, status_scope="all"):
             "id": question.id, "question_type": question.question_type,
             "difficulty_label": question.difficulty, "usage_count": question.usage_count or 0,
             "source": (question.source or "")[:240],
+            "available_material": candidate_quality_signals(question)["signals"],
             "chapter_hint": (question.category_chapter or "")[:120],
             "knowledge_hint": (question.category_knowledge or "")[:120],
             "tags": (question.tags or "")[:240], "knowledge_points": points[:16],
@@ -101,13 +103,18 @@ def review_shortlist(candidates, raw_ids, *, limit, local_order, type_counts=Non
 def _question_image_references(question):
     content = strip_source_attribution_comment(question.content or "")
     references = [span[2] for span in image_reference_spans(content, local_only=False)]
+    if references:
+        return list(dict.fromkeys(references))
+    if isinstance(question, Question):
+        from .question_duplicate_service import prompt_visible_image_paths
+        return list(dict.fromkeys(prompt_visible_image_paths(question)))
     legacy = getattr(question, "image_paths", []) or []
     if isinstance(legacy, str):
         try:
             legacy = json.loads(legacy)
         except (ValueError, TypeError):
             legacy = []
-    if not references and isinstance(legacy, list):
+    if isinstance(legacy, list):
         references.extend(path for path in legacy[:64] if isinstance(path, str))
     return list(dict.fromkeys(references))
 
@@ -236,10 +243,19 @@ def changed_review_image_ids(fingerprints, *, uploads_dir=None):
 
 def candidate_revision(question):
     """Freeze selection-relevant facts before a potentially long model wait."""
-    return (_content_key(question), question.question_type, question.difficulty,
+    return (_content_key(question), question.content, question.question_type, question.difficulty,
             question.source, question.category_compulsory, question.category_chapter,
             question.category_knowledge, question.tags,
-            tuple(sorted((row.point_code, row.role, row.status) for row in question.knowledge_points)))
+            question.answer_markdown or "", question.review or "",
+            question.association_group_id, question.usage_count or 0,
+            tuple(sorted((row.point_code, row.role, row.status, row.point.name) for row in question.knowledge_points)))
+
+
+def review_revision(question):
+    """Bind the locally reviewed question text, annotations and figure settings."""
+    facts = (candidate_revision(question), question.image_layouts, question.content_tikz_assets,
+             question.answer_tikz_assets, question.figure_size, question.figure_align)
+    return hashlib.sha256(json.dumps(facts, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 def parse_selection_response(body):
@@ -289,3 +305,40 @@ def selection_summary(questions, *, requested, candidate_count, type_counts=None
             "main_knowledge_counts": dict(main.most_common(24)),
             "auxiliary_knowledge_counts": dict(auxiliary.most_common(16)),
             "shortfall": max(0, requested - len(questions))}
+
+
+def target_coverage(questions, topics):
+    """Recount the evidence in the assembled list independently of the model."""
+    from .paper_topic_intent import topic_label
+    counts = {topic_label(topic): {"primary": 0, "other": 0} for topic in topics}
+    for question in questions:
+        for label, (_, basis) in _question_topic_matches(question, topics).items():
+            counts[label]["primary" if basis == "主考点" else "other"] += 1
+    return [{"target": label, **totals} for label, totals in counts.items()]
+
+
+def selection_alternatives(selected, ranked, memberships, groups, *, topics=()):
+    """Reserve distinct substitutes within the original type, group and recognized focus."""
+    group_for = {qid: group["index"] for group in groups for qid in group["ids"]}
+    used = {_content_key(q) for q in selected}
+    available = [(q, _content_key(q)) for q in ranked]
+    focuses = {q.id: set(_question_topic_matches(q, topics)) for q, _ in available} if topics else {}
+    choices = {}
+    for question in selected:
+        group = group_for.get(question.id)
+        focus = focuses.get(question.id)
+        choices[question.id] = [(q, key) for q, key in available
+            if key not in used and q.question_type == question.question_type
+            and (group is None or q.id in memberships[group])
+            and (not focus or focus.intersection(focuses[q.id]))]
+    result = {}
+    for question in sorted(selected, key=lambda q: len(choices[q.id])):
+        points = {row.point_code for row in question.knowledge_points if row.role == "main"}
+        def common_points(item):
+            return sum(row.role == "main" and row.point_code in points for row in item[0].knowledge_points)
+        options = [item for item in choices[question.id] if item[1] not in used]
+        if options:
+            replacement, key = max(options, key=common_points)
+            result[question.id] = replacement
+            used.add(key)
+    return result

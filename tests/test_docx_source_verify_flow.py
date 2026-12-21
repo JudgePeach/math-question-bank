@@ -2,6 +2,8 @@ from io import BytesIO
 import uuid
 import pytest
 
+from mathbank import document_docx_worker
+
 
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
@@ -30,7 +32,7 @@ def test_optional_word_verification_failure_preserves_split_and_images(monkeypat
     image = f'/{main.UPLOAD_DIR_REL}/tmp/word_verification_fixture.png'
     content = f'已知三角形，如图所示，求其面积。 ![图]({image})'
     source = '1. ' + content
-    monkeypatch.setattr(main, 'extract_docx_markdown', lambda *a, **k: {
+    monkeypatch.setattr(document_docx_worker, 'extract_docx_markdown', lambda *a, **k: {
         'success': True, 'markdown': source, 'diagnostics': {},
         'image_paths': [image], 'image_count': 1,
     })
@@ -55,7 +57,7 @@ def test_optional_word_verification_failure_preserves_split_and_images(monkeypat
         raise ValueError('fixture verification failure')
 
     monkeypatch.setattr(main, 'parse_paper_text_internal', parse)
-    monkeypatch.setattr(main, 'reconcile_visible_math', reconcile)
+    monkeypatch.setattr(document_docx_worker, 'reconcile_visible_math', reconcile)
     monkeypatch.setattr(docx_source_evidence, 'prepare_docx_source_evidence', prepare)
     monkeypatch.setattr(docx_source_verify, 'verify_docx_source_suspicions', verify)
     deleted = []
@@ -84,7 +86,7 @@ def test_word_verification_after_local_checks_without_reparse(monkeypatch, enabl
     import main
     from mathbank import docx_source_evidence, docx_source_verify
     source = '1. 已知函数，求结果。'
-    monkeypatch.setattr(main, 'extract_docx_markdown', lambda *a, **k: {'success': True, 'markdown': source, 'diagnostics': {}, 'image_paths': []})
+    monkeypatch.setattr(document_docx_worker, 'extract_docx_markdown', lambda *a, **k: {'success': True, 'markdown': source, 'diagnostics': {}, 'image_paths': []})
     calls = []
     def parse(*a, **k):
         calls.append('split')
@@ -93,7 +95,7 @@ def test_word_verification_after_local_checks_without_reparse(monkeypatch, enabl
     def reconcile(q, *a):
         if pending: q[0]['source_review'] = {'required': True, 'reasons': ['review']}
         return {'source_review_count': int(pending)}
-    monkeypatch.setattr(main, 'reconcile_visible_math', reconcile)
+    monkeypatch.setattr(document_docx_worker, 'reconcile_visible_math', reconcile)
     def render(*a, **k):
         calls.append('render')
         return {'status': 'unavailable', 'notes': ['renderer unavailable']}
@@ -121,7 +123,7 @@ def test_native_formula_notice_is_verified_by_default_and_only_final_count_is_re
     from mathbank import docx_source_evidence, docx_source_verify
     source = '1. 求 $x+1$ [公式结构待核对] 的值。'
     warning = '部分 Office 公式含暂未完整支持的结构：fixture'
-    monkeypatch.setattr(main, 'extract_docx_markdown', lambda *a, **k: {
+    monkeypatch.setattr(document_docx_worker, 'extract_docx_markdown', lambda *a, **k: {
         'success': True, 'markdown': source, 'image_paths': [],
         'diagnostics': {'omml_converted': 1, 'omml_unsupported': 1,
                         'review_required': 1, 'warnings': [warning]},

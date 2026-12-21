@@ -8,25 +8,33 @@ search never materializes the library's question/knowledge ORM graphs.
 import json
 import re
 
-from sqlalchemy import case, false, func, or_, select
-
 from mathbank.question_assets import image_search_spans
 
 
 SQLITE_SEARCH_FUNCTION = "mathbank_search_text"
 _SEQUENCE = re.compile(r"(?P<exact>#)?(?P<number>[0-9]+)\Z")
-_SQLITE_MAX_INTEGER = (1 << 63) - 1
+_IMAGE_START = re.compile(r"!\[|\\includegraphics|<img", re.IGNORECASE)
 MAX_SEARCH_RULES = 8
 MAX_SEARCH_RULE_KEYWORD = 64
 _TEXT_FIELDS = ("content", "answer_markdown", "review", "source", "tags")
 IMAGE_SEARCH_FIELDS = frozenset(("content", "answer_markdown", "review"))
+# Every field the projection can change contains at least one of these.
+# Check both HTML initials so plain inequalities don't trigger image parsing.
+IMAGE_MARKERS = ("![", "\\includegraphics", "<i", "<I")
 
 
-def searchable_question_text(value: str | None) -> str:
-    """Mask actual image URI targets; keep visible alt text and literal code."""
+def searchable_question_text(value: str | None, keyword: str | None = None) -> str:
+    """Mask image URI targets, or keep a proven visible match for one keyword."""
     source = str(value or "")
-    if "![" not in source and "\\includegraphics" not in source and "<img" not in source.lower():
+    if ("![" not in source and "\\includegraphics" not in source
+            and ("<" not in source or "<img" not in source.lower())):
         return source
+    if keyword:
+        start = source.find(keyword)
+        if start >= 0 and _IMAGE_START.search(source, 0, start + len(keyword)) is None:
+            # An exact match before any image syntax remains visible. SQLite
+            # still applies the same LIKE and escaping rules to this string.
+            return source
     chars = list(source)
     for start, end in image_search_spans(source):
         chars[start:end] = " " * (end - start)
@@ -35,26 +43,45 @@ def searchable_question_text(value: str | None) -> str:
 
 def register_search_functions(connection) -> None:
     """Register a deterministic, read-only projection on a SQLite connection."""
+    from mathbank.paper_prerequisites import SQLITE_PREREQUISITE_FUNCTION, excluded_prerequisite
+    connection.create_function(SQLITE_PREREQUISITE_FUNCTION, 2, excluded_prerequisite, deterministic=True)
     register_question_search_function(connection)
 
 
 def register_question_search_function(connection) -> None:
-    connection.create_function(
-        SQLITE_SEARCH_FUNCTION, 1, searchable_question_text, deterministic=True,
-    )
+    for arity in (1, 2):
+        connection.create_function(
+            SQLITE_SEARCH_FUNCTION, arity, searchable_question_text, deterministic=True,
+        )
+
+
+def use_byte_prefilter(keyword):
+    """A byte miss rules out SQLite LIKE only without ASCII case folding.
+
+    Use this on long fields for multi-character non-ASCII searches. The
+    original escaped LIKE is still authoritative on every possible hit.
+    """
+    return (len(keyword) > 1 and not keyword.isascii() and "\0" not in keyword
+            and not re.search("[a-zA-Z]", keyword))
 
 
 def literal_text_match(column, keyword: str, *, mask_image_targets=False):
     """Build a literal LIKE, projecting only raw matches when text has images."""
+    from sqlalchemy import LargeBinary, and_, case, cast, func, literal, or_
+
     raw_match = column.contains(keyword, autoescape=True)
     if not mask_image_targets:
         return raw_match
-    # CASE guarantees SQLite does not run Python's image parser for every field
-    # in every question, unlike an unguarded UDF around each full-text column.
-    return case(
-        (raw_match, getattr(func, SQLITE_SEARCH_FUNCTION)(column).contains(keyword, autoescape=True)),
-        else_=False,
-    )
+    if use_byte_prefilter(keyword):
+        possible = func.instr(cast(column, LargeBinary), cast(literal(keyword), LargeBinary)) > 0
+        raw_match = and_(possible, raw_match)
+    # Nested CASE short-circuits both the marker scan on misses and the
+    # SQLite -> Python round trip for plain-text matches.
+    possible_image = or_(*(func.instr(cast(column, LargeBinary),
+                                       cast(literal(marker), LargeBinary)) > 0
+                           for marker in IMAGE_MARKERS))
+    visible = getattr(func, SQLITE_SEARCH_FUNCTION)(column, keyword).contains(keyword, autoescape=True)
+    return case((raw_match, case((possible_image, visible), else_=True)), else_=False)
 
 
 def _text_conditions(keyword, fields=_TEXT_FIELDS):
@@ -95,11 +122,14 @@ def normalize_question_search_rules(rules):
             raise ValueError("关键词包含无效字符")
         fields = _TEXT_FIELDS if field == "all" else (field,)
         normalized.append((fields, operator, keyword.strip()))
-    return normalized
+    # Test short metadata first. The rules are a conjunction, including exclusions.
+    return sorted(normalized, key=lambda rule: any(f in IMAGE_SEARCH_FIELDS for f in rule[0]))
 
 
 def apply_question_search_rules(query, rules):
     """Apply all field-specific literal rules before counting or paginating."""
+    from sqlalchemy import or_
+
     for fields, operator, keyword in normalize_question_search_rules(rules):
         match = or_(*_text_conditions(keyword, fields))
         # SQL NULL in an optional field counts as no match, even under exclusion.
@@ -113,23 +143,20 @@ def apply_question_search(query, keyword: str | None, *, order_plan=None):
     Only a whole numeric query has display-number semantics. A number in a
     longer query is literal text, just like a field-specific rule.
     """
+    from sqlalchemy import false, func, or_, select
+
     from mathbank.database import Question
-    from mathbank.question_ordering import sequence_order
+    from mathbank.question_ordering import question_id_at_sequence
 
     keyword = str(keyword or "").strip()
     if not keyword:
         return query
     sequence = _SEQUENCE.fullmatch(keyword)
-    target_id = None
     if sequence:
         # Avoid binding arbitrarily large user input as a SQLite OFFSET.
         digits = sequence["number"].lstrip("0") or "0"
         number = int(digits) if len(digits) <= 19 else 0
-        if 1 <= number <= _SQLITE_MAX_INTEGER:
-            target = query.session.query(Question.id).order_by(
-                *sequence_order(order_plan=order_plan)).offset(number - 1).limit(1).first()
-            if target:
-                target_id = target[0]
+        target_id = question_id_at_sequence(query.session, number, order_plan=order_plan)
         if sequence["exact"]:
             return query.filter(Question.id == target_id if target_id is not None else false())
         conditions = _text_conditions(keyword)

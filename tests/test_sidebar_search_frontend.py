@@ -58,6 +58,8 @@ const originalEditorSnapshot=JSON.stringify(originalEditor);
 const isEditorModified=()=>true;
 const getLocalStorageDrafts=()=>[];
 const updateBankFilterSummary=()=>{};
+// The synthetic DOM cannot measure excerpt layout.
+const scheduleSidebarExcerptLayout=()=>{};
 const applied=[];
 function renderSidebarPagination(total, page, tab) {applied.push({total,page,tab});}
 const requests=[];

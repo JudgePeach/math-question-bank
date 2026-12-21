@@ -3,11 +3,10 @@
 from sqlalchemy import event
 
 from mathbank.database import Paper, PaperQuestion, Question
+from mathbank.library_maintenance import recalibrate_usage_counts
 
 
 def test_usage_calibration_is_atomic_sql_and_preserves_question_data(db_session):
-    import main
-
     questions = [
         Question(content="计数甲", usage_count=99),
         Question(content="计数乙", usage_count=1),
@@ -29,7 +28,7 @@ def test_usage_calibration_is_atomic_sql_and_preserves_question_data(db_session)
 
     event.listen(db_session.bind, "before_cursor_execute", capture)
     try:
-        main.recalibrate_usage_counts()
+        recalibrate_usage_counts()
     finally:
         event.remove(db_session.bind, "before_cursor_execute", capture)
     db_session.expire_all()

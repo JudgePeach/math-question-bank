@@ -126,6 +126,16 @@ def select_visible_question_images(
     return [path for path in visible_candidates if path not in answer_only]
 
 
+def prompt_visible_image_paths(question: Question) -> list[str]:
+    return select_visible_question_images(
+        question.content or "",
+        question.answer_markdown or "",
+        question.display_image_paths,
+        question.content_tikz_assets,
+        review=question.review or "",
+    )
+
+
 def select_answer_images(
     answer_markdown: str,
     image_paths: Iterable[str],
@@ -174,6 +184,7 @@ def visible_image_signatures(
     *,
     uploads_dir: str | Path,
     url_prefix: str,
+    readable_asset=None,
 ) -> tuple[str, ...]:
     """Hash decoded pixels so filenames, EXIF and compression do not affect identity."""
 
@@ -187,7 +198,10 @@ def visible_image_signatures(
                 normalized_reference,
                 uploads_dir=uploads_dir,
                 url_prefix=url_prefix,
+                require_file=readable_asset is None,
             )
+            if readable_asset is not None:
+                path = readable_asset(path)
             stat = path.stat()
             signatures.append(
                 _decoded_pixel_signature(
@@ -208,6 +222,7 @@ def duplicate_input_for_question(
     *,
     uploads_dir: str | Path,
     url_prefix: str,
+    readable_asset=None,
 ) -> QuestionDuplicateInput:
     display_paths = question.display_image_paths
     return QuestionDuplicateInput(
@@ -224,6 +239,7 @@ def duplicate_input_for_question(
             ),
             uploads_dir=uploads_dir,
             url_prefix=url_prefix,
+            readable_asset=readable_asset,
         ),
         tikz_signatures=tikz_signatures(
             question.content_tikz_assets,
@@ -238,9 +254,70 @@ def duplicate_input_for_question(
                 ),
                 uploads_dir=uploads_dir,
                 url_prefix=url_prefix,
+                readable_asset=readable_asset,
             )
             + tikz_signatures(question.answer_tikz_assets)
         ),
+    )
+
+
+def build_prepared_question_fingerprint(
+    *,
+    uploads_dir: str | Path,
+    url_prefix: str,
+    content: str,
+    answer_markdown: str,
+    question_type: str,
+    image_paths: list[str],
+    content_tikz_assets: list[dict[str, str]],
+    answer_tikz_assets: list[dict[str, str]],
+    tikz_code: str,
+    tikz_reference_image_path: str,
+    review: str = "",
+) -> QuestionFingerprint:
+    """Fingerprint a prepared write, after its temporary images have been promoted."""
+    hidden_references = {str(tikz_reference_image_path or "").strip()}
+    for asset in [*content_tikz_assets, *answer_tikz_assets]:
+        if isinstance(asset, dict):
+            hidden_references.add(str(asset.get("reference_image_path") or "").strip())
+    hidden_references.discard("")
+    registered_visible_paths = [
+        path for path in image_paths if path not in hidden_references
+    ]
+    visible_paths = select_visible_question_images(
+        content,
+        answer_markdown,
+        registered_visible_paths,
+        content_tikz_assets,
+        review=review,
+    )
+    return build_question_fingerprint(
+        QuestionDuplicateInput(
+            content=content,
+            answer_markdown=answer_markdown,
+            question_type=question_type,
+            visible_image_signatures=visible_image_signatures(
+                visible_paths,
+                uploads_dir=uploads_dir,
+                url_prefix=url_prefix,
+            ),
+            tikz_signatures=tikz_signatures(
+                content_tikz_assets,
+                tikz_code,
+            ),
+            answer_asset_signatures=(
+                visible_image_signatures(
+                    select_answer_images(
+                        answer_markdown,
+                        image_paths,
+                        answer_tikz_assets,
+                    ),
+                    uploads_dir=uploads_dir,
+                    url_prefix=url_prefix,
+                )
+                + tikz_signatures(answer_tikz_assets)
+            ),
+        )
     )
 
 
@@ -366,12 +443,14 @@ def fingerprint_for_question(
     *,
     uploads_dir: str | Path,
     url_prefix: str,
+    readable_asset=None,
 ) -> QuestionFingerprint:
     return build_question_fingerprint(
         duplicate_input_for_question(
             question,
             uploads_dir=uploads_dir,
             url_prefix=url_prefix,
+            readable_asset=readable_asset,
         )
     )
 
@@ -565,6 +644,7 @@ def _rank_indexed_candidate_ids(
     url_prefix: str,
     limit: int,
     fingerprint_cache: dict[int, QuestionFingerprint] | None,
+    readable_asset=None,
 ) -> list[IndexedCandidate]:
     if not question_ids:
         return []
@@ -580,6 +660,7 @@ def _rank_indexed_candidate_ids(
                 question,
                 uploads_dir=uploads_dir,
                 url_prefix=url_prefix,
+                **({"readable_asset": readable_asset} if readable_asset is not None else {}),
             )
             if fingerprint_cache is not None:
                 fingerprint_cache[question.id] = candidate_fingerprint

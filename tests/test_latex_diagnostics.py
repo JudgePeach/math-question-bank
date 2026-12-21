@@ -27,12 +27,12 @@ def test_local_diagnostic_maps_cancel_command_to_package():
         r"\end{problem}",
         r"\end{document}",
     ])
-    log = "! Undefined control sequence.\nl.5 已知 $\\cancel{x}=1$。"
+    log = "! Undefined control sequence.\nl.5 已知 $\\cancel"
     result = build_local_latex_diagnostic(log, tex)
     assert result["package"] == "cancel"
     assert result["command"] == r"\cancel"
     assert result["question_id"] == "42"
-    assert "题库题目 ID 42" in result["location"]
+    assert "题库 ID 42" in result["location"]
     assert "cancel 宏包" in result["cause"]
 
 
@@ -44,7 +44,7 @@ def test_local_diagnostic_supports_file_line_error_format():
         r"公式 $\cancel{x}$。",
         r"\end{document}",
     ])
-    log = "./paper.tex:4: Undefined control sequence.\nl.4 公式 $\\cancel{x}$。"
+    log = "./paper.tex:4: Undefined control sequence.\nl.4 公式 $\\cancel"
     result = build_local_latex_diagnostic(log, tex)
     assert result["command"] == r"\cancel"
     assert result["package"] == "cancel"
@@ -172,11 +172,11 @@ def test_compile_rejects_error_even_if_xelatex_leaves_a_pdf():
         calls.append(cwd)
         Path(cwd, "paper.pdf").write_bytes(b"partial pdf")
         Path(cwd, "paper.log").write_text(
-            "! Undefined control sequence.\nl.4 \\cancel{x}", encoding="utf-8"
+            "! Undefined control sequence.\nl.4 \\cancel", encoding="utf-8"
         )
         return SimpleNamespace(
             returncode=1,
-            stdout="! Undefined control sequence.\nl.4 \\cancel{x}",
+            stdout="! Undefined control sequence.\nl.4 \\cancel",
             stderr="",
         )
 
@@ -198,7 +198,7 @@ def test_compile_auto_loads_known_missing_package():
         calls.append(Path(cwd, "paper.tex").read_text(encoding="utf-8"))
         if r"\usepackage{cancel}" not in calls[-1]:
             Path(cwd, "paper.log").write_text(
-                "./paper.tex:3: Undefined control sequence.\nl.3 $\\cancel{x}$",
+                "./paper.tex:3: Undefined control sequence.\nl.3 $\\cancel",
                 encoding="utf-8",
             )
             return SimpleNamespace(returncode=1, stdout="Undefined control sequence", stderr="")
@@ -218,7 +218,7 @@ def test_compile_auto_loads_known_missing_package():
 
 
 def test_ai_explanation_uses_parse_model_and_minimal_context():
-    from main import explain_latex_compile_error
+    from mathbank.paper_export_api import explain_latex_compile_error
 
     lines = ["% 不应发送的整份试卷机密"] + [f"普通行 {index}" for index in range(2, 15)]
     lines.extend([
@@ -227,17 +227,15 @@ def test_ai_explanation_uses_parse_model_and_minimal_context():
         r"\end{problem}",
     ])
     tex = "\n".join(lines)
-    log = "! Undefined control sequence.\nl.16 题目公式 $\\cancel{x}$。"
+    log = "! Undefined control sequence.\nl.16 题目公式 $\\cancel"
     response = MagicMock()
     response.json.return_value = {
         "choices": [{
             "message": {
                 "content": (
-                    '{"summary":"划线命令缺少支持",'
-                    '"cause":"模板没有加载 cancel 宏包",'
-                    '"location":"题目 88",'
-                    '"fixes":["加载 cancel 宏包","或改用兼容写法"],'
-                    '"package":"cancel","command":"\\\\cancel"}'
+                    '{"explanation":"请先核对划线命令的拼写，再核对模板支持。",'
+                    '"checks":["回到题目编辑框核对该命令。"],'
+                    '"evidence":[{"field":"technical_error","quote":"Undefined control sequence"}]}'
                 )
             }
         }]
@@ -248,11 +246,12 @@ def test_ai_explanation_uses_parse_model_and_minimal_context():
         "ALI_BAILIAN_API_BASE": "https://bailian.example/v1",
     }
     with patch.dict(os.environ, environment, clear=False):
-        with patch("main.post_chat_completion", return_value=response) as request_mock:
+        with patch("mathbank.paper_export_api.post_chat_completion", return_value=response) as request_mock:
             result = explain_latex_compile_error(log, tex)
 
     assert result["ai_used"] is True
-    assert result["summary"] == "划线命令缺少支持"
+    assert "当前模板不认识" in result["summary"]
+    assert "核对划线命令" in result["ai_suggestion"]["explanation"]
     sent_payload = request_mock.call_args.args[1]
     assert sent_payload["model"] == "qwen3.7-max"
     assert sent_payload["enable_thinking"] is False
@@ -282,10 +281,10 @@ def test_pdf_export_failure_returns_structured_diagnostic(client, db_session):
         "ai_used": True,
     }
     with patch(
-        "main.compile_tex_to_pdf",
+        "mathbank.paper_export_api.compile_tex_to_pdf",
         return_value=(None, "! Undefined control sequence.\nl.1 \\cancel{x}"),
     ):
-        with patch("main.explain_latex_compile_error", return_value=diagnostic):
+        with patch("mathbank.paper_export_api.explain_latex_compile_error", return_value=diagnostic):
             response = client.post(
                 "/api/paper/export/pdf",
                 json={
@@ -300,3 +299,32 @@ def test_pdf_export_failure_returns_structured_diagnostic(client, db_session):
     data = response.json()
     assert data["message"] == "公式命令缺少支持"
     assert data["diagnostic"]["fixes"] == ["加载宏包。"]
+
+
+def test_failed_or_unusable_ai_keeps_the_same_local_diagnostic():
+    from mathbank.paper_export_api import explain_latex_compile_error
+    from mathbank.latex_diagnostics import build_local_latex_diagnostic
+    log = '! Undefined control sequence.\nl.1 \\badformula'
+    source = r'$\badformula{x}$'
+    local = build_local_latex_diagnostic(log, source)
+    provider = SimpleNamespace(api_key='test-key', model_name='fixture', provider_label='fixture')
+    for response in (RuntimeError('fixture unavailable'), {'choices': [{'message': {'content': '{"summary":"编造原因"}'}}]}):
+        with patch('mathbank.paper_export_api.resolve_text_provider', return_value=provider), patch('mathbank.paper_export_api.apply_model_thinking_policy', side_effect=lambda p, **kw: p):
+            with patch('mathbank.paper_export_api.post_chat_completion') as request:
+                if isinstance(response, Exception):
+                    request.side_effect = response
+                else:
+                    request.return_value.json.return_value = response
+                result = explain_latex_compile_error(log, source)
+        assert result['ai_used'] is False
+        for key in ('summary', 'cause', 'fixes', 'technical_error', 'question_id'):
+            assert result[key] == local[key]
+
+
+def test_local_environment_failures_do_not_invoke_ai():
+    from mathbank.paper_export_api import explain_latex_compile_error
+    with patch('mathbank.paper_export_api.resolve_text_provider') as resolve:
+        for message in ('系统未检测到 xelatex 编译器，请确保已安装。', 'LaTeX 编译超时（单次编译超过 300 秒）。'):
+            result = explain_latex_compile_error(message, '')
+            assert not result['ai_used']
+        resolve.assert_not_called()

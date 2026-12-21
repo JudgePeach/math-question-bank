@@ -52,6 +52,37 @@ def test_manual_input_accepts_thirty_and_preserves_control_viewport_anchor(brows
     assert browser.evaluate("document.querySelectorAll('.paper-solution-continuation').length")==0
 
 
+def test_return_and_backspace_apply_whole_rows_without_losing_focus(browser):
+    seed(browser, 0)
+    selector = '[data-paper-solution-lines="1"]'
+    browser.command('scrollintoview', selector)
+    browser.settle()
+    browser.command('click', selector)
+    browser.command('press', 'Enter')
+    browser.command('press', 'Enter')
+    browser.command('press', 'Enter')
+    browser.command('press', 'Backspace')
+    browser.settle()
+    state = browser.evaluate("""(() => {
+        const zone = document.querySelector('[data-solution-space-zone-qid="1"]');
+        return {
+            active: document.activeElement.dataset.paperSolutionLines,
+            lines: PaperStore.cart[0].solution_space_lines,
+            height: parseFloat(getComputedStyle(zone).height),
+            background: getComputedStyle(zone).backgroundImage,
+            row: window.__paperSolutionLines.px,
+            stored: JSON.parse(localStorage.mathbank_paper_cart)[0].solution_space_lines
+        };
+    })()""")
+    assert state['active'] == '1'
+    assert state['stored'] == state['lines'] == 2
+    assert state['height'] == pytest.approx(2 * state['row'], abs=.03)
+    assert state['background'] == 'none'
+    browser.command('press', 'Backspace')
+    browser.command('press', 'Backspace')
+    assert browser.evaluate("PaperStore.cart[0].solution_space_lines") == 0
+
+
 def test_switching_to_exam_19_restores_compact_defaults(browser):
     seed(browser,30)
     browser.evaluate("updatePaperMeta('paper_type','exam_19');true")

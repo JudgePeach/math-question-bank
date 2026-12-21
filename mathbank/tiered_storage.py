@@ -2,11 +2,12 @@
 
 Logical paths and security boundaries stay inside this checkout. Only this
 module translates its private catalog to content-addressed external objects.
-The business database, task metadata, locks and latest backups stay local.
+The business database, task metadata and locks stay local.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from functools import partial
 import hashlib
 import json
 import os
@@ -49,6 +50,16 @@ def mounted_volume(volume_uuid):
 def _identity(path):
     value = path.lstat()
     return f"{value.st_dev}:{value.st_ino}"
+
+
+def _directory_identity(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if stat.S_ISDIR(info.st_mode):
+        return (info.st_dev, info.st_ino)
+    return None
 
 
 def _regular(path):
@@ -148,7 +159,6 @@ class TieredStorage:
         self.last_error = None
         if self.state_dir.is_symlink():
             raise TieredStorageError("资料索引目录不能是符号链接。")
-        self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.index = self.state_dir / "catalog.sqlite"
         if self.index.is_symlink():
             raise TieredStorageError("资料索引不能是符号链接。")
@@ -156,7 +166,9 @@ class TieredStorage:
         # baseline determines which historical files must remain untouched.
         if not self.index.is_file():
             raise TieredStorageError("资料索引缺失；请恢复索引，未自动迁出任何文件。")
-        with self._db() as db:
+        # Agent and MCP processes also open this index to locate cold images.
+        # Validation must not create a directory or acquire a write transaction.
+        with closing(sqlite3.connect(self.index.as_uri() + "?mode=ro", uri=True, timeout=10)) as db:
             if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise TieredStorageError("资料索引完整性校验失败，已停止自动迁出。")
             if db.execute("SELECT value FROM meta WHERE key='schema'").fetchone() != ("1",):
@@ -203,17 +215,56 @@ class TieredStorage:
                 if key:
                     yield key, _safe_path(self.root, key)
 
-    def _external(self):
+    def _locate_mount(self):
         mount = self.volume_provider(self.config["volume_uuid"])
         if mount is None:
             return None
         mount = Path(mount)
         # No mkdir at an absent mount point; never identify a volume by name.
-        if not mount.is_dir() or mount.is_symlink():
+        identity = _directory_identity(mount)
+        if identity is None:
             return None
-        info = mount.lstat()
-        self._mount_snapshot = (mount, (info.st_dev, info.st_ino))
+        return (mount, identity)
+
+    def _external(self):
+        snapshot = self._locate_mount()
+        if snapshot is None:
+            return None
+        self._mount_snapshot = snapshot
+        mount, _identity_at_discovery = snapshot
         return _safe_path(mount, self.external_relative)
+
+    @contextmanager
+    def _pinned_external(self):
+        snapshot = None
+
+        def resolve_external():
+            nonlocal snapshot
+            if snapshot is None:
+                snapshot = self._locate_mount()
+                if snapshot is None:
+                    return None
+            mount, identity = snapshot
+            if _directory_identity(mount) != identity:
+                raise TieredStorageError("备份期间数据盘挂载状态已变化，请重新备份。")
+            return _safe_path(mount, self.external_relative)
+
+        yield resolve_external
+        if snapshot is not None and self._locate_mount() != snapshot:
+            raise TieredStorageError("备份期间数据盘挂载状态已变化，请重新备份。")
+
+    @contextmanager
+    def hydrate_batch(self):
+        """Resolve the volume lazily once, pinning its identity for this backup."""
+        with self._pinned_external() as resolve_external:
+            yield partial(self.hydrate, resolve_external=resolve_external)
+
+    @contextmanager
+    def readable_batch(self, *, include_retained=False, strict_parent=False):
+        """Read verified cold assets without writing them back to the cache."""
+        with self._pinned_external() as resolve_external:
+            yield partial(self.readable_path, resolve_external=resolve_external,
+                          include_retained=include_retained, strict_parent=strict_parent)
 
     def _mkdir_external(self, directory):
         snapshot = self._mount_snapshot
@@ -240,7 +291,7 @@ class TieredStorage:
         with self.lock:
             return self.key_locks.setdefault(key, threading.RLock())
 
-    def hydrate(self, path):
+    def hydrate(self, path, *, resolve_external=None):
         key = self.eligible(path)
         if key is None:
             return False
@@ -264,7 +315,7 @@ class TieredStorage:
             if path.exists():
                 _regular(path)
                 return False
-            external = self._external()
+            external = (resolve_external or self._external)()
             if external is None:
                 raise TieredStorageError("此资料已保存到外接数据盘，请连接数据盘后重试；其他题目和新资料仍可使用。")
             source = self._object(external, row[1])
@@ -297,7 +348,7 @@ class TieredStorage:
             return bool(row and row[1] == "backed" and Path(path).parent.is_dir()
                         and _identity(Path(path).parent) == row[0])
 
-    def readable_path(self, path):
+    def readable_path(self, path, *, resolve_external=None, include_retained=False, strict_parent=False):
         """Read-only view; never restore retired assets or create local files."""
         key = self.eligible(path)
         if not key:
@@ -306,12 +357,16 @@ class TieredStorage:
         if path.is_file():
             _regular(path)
             return path
-        with sqlite3.connect(self.index.as_uri() + "?mode=ro", uri=True) as db:
+        with closing(sqlite3.connect(self.index.as_uri() + "?mode=ro", uri=True)) as db:
             row = db.execute("SELECT parent,sha256,size,state FROM entries WHERE path=?", (key,)).fetchone()
-        if (not row or row[3] != "backed" or not path.parent.is_dir()
-                or _identity(path.parent) != row[0]):
+        available_states = {"backed", "retained"} if include_retained else {"backed"}
+        if not row or row[3] not in available_states:
             return path
-        external = self._external()
+        if not path.parent.is_dir() or _identity(path.parent) != row[0]:
+            if strict_parent:
+                raise TieredStorageError("外置图片原目录映射已变化，请先核对目录与存储索引。")
+            return path
+        external = (resolve_external or self._external)()
         if external is None:
             if path.is_file():
                 _regular(path)

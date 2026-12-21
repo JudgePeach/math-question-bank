@@ -5,6 +5,7 @@ import uuid
 
 import pymupdf as fitz
 import pytest
+from mathbank.paths import PROJECT_ROOT
 
 
 @pytest.fixture(autouse=True)
@@ -46,7 +47,7 @@ def test_default_pdf_visual_failure_keeps_split_result_and_original_review(monke
     import main
     from mathbank import pdf_source_verify
     source = '1. 求 $x+1$ 的值。'
-    monkeypatch.setattr(main, 'inspect_and_extract_pdf', lambda *a, **k: {
+    monkeypatch.setattr('mathbank.document_pdf_worker.inspect_and_extract_pdf', lambda *a, **k: {
         'pdf_type': 'text_based', 'pages': [{'page_index': 0, 'markdown': source, 'needs_ocr': False}]})
     monkeypatch.setattr(main, 'parse_paper_text_internal', lambda *a, **k: [
         {'content': '求 $x-1$ 的值。', 'answer_markdown': ''}])
@@ -77,7 +78,7 @@ def test_source_verifier_only_runs_when_enabled_and_pending_after_final_text(mon
     import main
     from mathbank import pdf_source_verify
     source = "1. 已知函数的表达式，求对应结果。"
-    monkeypatch.setattr(main, "inspect_and_extract_pdf", lambda *a, **k: {
+    monkeypatch.setattr("mathbank.document_pdf_worker.inspect_and_extract_pdf", lambda *a, **k: {
         "pdf_type": "text_based", "pages": [{"page_index": 0, "markdown": source, "needs_ocr": False}]})
     monkeypatch.setattr(main, "parse_paper_text_internal", lambda *a, **k: [{"content": source, "answer_markdown": ""}])
     def reconcile(questions, locks, source):
@@ -85,7 +86,7 @@ def test_source_verifier_only_runs_when_enabled_and_pending_after_final_text(mon
             questions[0]["source_review"] = {"required": True,
                 "reasons": ["题干文字或公式位置与原文未能完整对应，请对照原文核对。"], "source_excerpt": source}
         return {"source_review_count": pending, "source_matches": [], "unmatched_source": []}
-    monkeypatch.setattr(main, "reconcile_visible_math", reconcile)
+    monkeypatch.setattr("mathbank.document_pdf_worker.reconcile_visible_math", reconcile)
     real_postprocess = main.post_process_pdf_parsed_questions
     def finalize(*args, **kwargs):
         result = real_postprocess(*args, **kwargs)
@@ -131,7 +132,7 @@ def test_cancel_during_pdf_verification_keeps_published_cards_and_navigation(mon
     from mathbank import pdf_source_verify
 
     source = "1. 求 $x+1$ 的值。"
-    monkeypatch.setattr(main, "inspect_and_extract_pdf", lambda *a, **k: {
+    monkeypatch.setattr("mathbank.document_pdf_worker.inspect_and_extract_pdf", lambda *a, **k: {
         "pdf_type": "text_based",
         "pages": [{"page_index": 0, "markdown": source, "needs_ocr": False}],
     })
@@ -140,14 +141,14 @@ def test_cancel_during_pdf_verification_keeps_published_cards_and_navigation(mon
     }])
 
     def verify(questions, diagnostics, urls, numbers, **kwargs):
-        task = main.get_pdf_task_status(task_id)
+        task = main._document_task_service().get_status(task_id)
         assert task["status"] == "source_verification" and task["pdf_review_preview"]
         assert task["data"][0]["pdf_review_card_id"] == f"{task_id}-0"
-        assert "data" not in main.get_pdf_task_status(task_id, include_pdf_preview=False)
+        assert "data" not in main._document_task_service().get_status(task_id, include_pdf_preview=False)
         assert task["page_images"] == urls and task["page_numbers"] == numbers == [1]
         questions[0]["content"] = "尚未发布的候选"
-        assert main.get_pdf_task_status(task_id)["data"][0]["content"] == "求 $x-1$ 的值。"
-        assert main.cancel_pdf_task(task_id)["task_status"] == "cancelled"
+        assert main._document_task_service().get_status(task_id)["data"][0]["content"] == "求 $x-1$ 的值。"
+        assert main._document_task_service().cancel(task_id)["task_status"] == "cancelled"
         kwargs["check_cancelled"]()
         pytest.fail("Cancellation must stop verification")
 
@@ -156,9 +157,9 @@ def test_cancel_during_pdf_verification_keeps_published_cards_and_navigation(mon
     main.DOCUMENT_TASKS.create(task_id, document_type="pdf", temp_assets=[])
     try:
         main.run_pdf_parsing_task(task_id, pdf_bytes(), "test.pdf", pdf_strategy="layout_aware")
-        task = main.get_pdf_task_status(task_id)
+        task = main._document_task_service().get_status(task_id)
         assert task["status"] == "cancelled", task
         assert task["data"][0]["content"] == "求 $x-1$ 的值。"
-        assert all((Path(main.PROJECT_ROOT) / url.lstrip("/")).is_file() for url in task["page_images"])
+        assert all((Path(PROJECT_ROOT) / url.lstrip("/")).is_file() for url in task["page_images"])
     finally:
         main.DOCUMENT_TASKS.remove(task_id)
