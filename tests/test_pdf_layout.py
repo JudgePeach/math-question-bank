@@ -356,6 +356,18 @@ def test_crop_never_overwrites_or_deletes_a_preexisting_destination(tmp_path, mo
     assert existing.read_bytes() == b"existing asset"
 
 
+def test_two_sided_unique_pdf_text_run_spacing_preserves_original_and_ambiguity():
+    left, right = "如图所示，设水平线交两条曲线于两点。", "由条件可得两交点间距离的表达式。"
+    source = left.replace("水平线", "水 平线") + "\n\n" + right.replace("距离", "距 离")
+    fig = _figure(before=left, after=right)
+    result = apply_figure_anchors(source, [fig])
+    assert result["attached"] == ["fig1"]
+    assert "水 平线" in result["markdown"] and "距 离" in result["markdown"]
+    assert source.split("\n")[0] in result["markdown"].split("![插图]")[0]
+    for bad in [source + "\n" + source, source.replace("两点", "三点"), source.replace("\n\n", "\n6. 下一题\n")]:
+        assert not apply_figure_anchors(bad, [fig])["attached"]
+
+
 def test_exact_anchor_inserts_without_changing_other_source_and_keeps_shared_order():
     source = "1. First sentence.\n\nNext sentence."
     figures = [

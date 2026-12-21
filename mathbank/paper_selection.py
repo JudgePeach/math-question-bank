@@ -10,10 +10,13 @@ import hashlib
 import json
 import re
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, case, func, or_, select
 
 from mathbank.database import KnowledgePoint, Question, QuestionKnowledgePoint
-from mathbank.source_comments import strip_source_attribution_comment
+from mathbank.paper_topic_intent import FineTopic, topic_label
+from mathbank.question_search import literal_text_match, searchable_question_text
+from mathbank.source_comments import (SOURCE_ATTRIBUTION_PREFIX, SOURCE_ATTRIBUTION_SUFFIX,
+                                      strip_source_attribution_comment)
 
 
 MAX_CANDIDATES = 120
@@ -73,7 +76,8 @@ def _negated_at(prompt, start):
     prior_targets += list(_TOPIC_ALIASES)
     targets = "|".join(prior_targets)
     tail = rf"(?:\s|再|已经|曾经|曾|已|任何|所有|的|(?:{targets})|[、和与及或])*"
-    return bool(re.search(rf"(?:不要|不选|排除|不含|不考){tail}$", prefix))
+    negation = r"(?:不要(?:涉及|使用|用)?|不用|不使用|不选|排除|不含|不考查?|不涉及|(?:尚未|还未|还没|没有|未|没)(?:学|教|讲)(?:到|过)?)"
+    return bool(re.search(rf"{negation}{tail}$", prefix))
 
 
 def _question_type_intents(prompt):
@@ -99,22 +103,25 @@ def parse_question_types(prompt):
     return positive[0] if len(positive) == 1 else ""
 
 
-def extract_selection_topics(prompt):
-    topics = []
+def _topic_intents(prompt):
+    positive, excluded = [], []
     for name in _TOPIC_ALIASES:
         for match in re.finditer(re.escape(name), prompt):
             # An occurrence inside 三角函数 does not request general functions.
             # An independent 函数 occurrence in the same prompt still counts.
             if name == "函数" and prompt[max(0, match.start()-2):match.start()] == "三角":
                 continue
-            if _negated_at(prompt, match.start()):
-                continue
-            topics.append(name)
-            break
-    return topics
+            bucket = excluded if _negated_at(prompt, match.start()) else positive
+            if name not in bucket:
+                bucket.append(name)
+    return [name for name in positive if name not in excluded], excluded
 
 
-def parse_selection_request(payload):
+def extract_selection_topics(prompt):
+    return _topic_intents(prompt)[0]
+
+
+def parse_selection_request(payload, *, infer_counts=True):
     prompt = payload.get("prompt", "")
     if not isinstance(prompt, str) or len(prompt) > 4000:
         raise ValueError("组卷要求须为不超过4000字的文字。")
@@ -126,14 +133,14 @@ def parse_selection_request(payload):
         r"(?:总计|总共|合计|一共|共|抽取|选取|挑选|组(?:一份|一套)?|出(?:一份|一套)?|选)\s*$",
         prompt[max(0, match.start()-8):match.start()])), None)
     count_match = overall or (matches[0] if len(matches) == 1 else None)
-    if count_match is not None:
+    if infer_counts and count_match is not None:
         inferred = _cn_number(count_match.group(1))
         if inferred is not None:
             limit = _positive_integer(inferred, "要求中的题数")
     counts = payload.get("type_counts") or {}
     if not isinstance(counts, dict) or len(counts) > 12:
         raise ValueError("题型配额须为题型和非负整数的映射。")
-    if not counts:
+    if infer_counts and not counts:
         inferred_counts = {}
         for kind, words in _TYPE_WORDS.items():
             choices = "|".join(re.escape(word) for word in words)
@@ -156,19 +163,31 @@ def parse_selection_request(payload):
         _positive_integer(total, "配额总题数")
         limit = total
     excluded = payload.get("exclude_ids") or []
-    if not isinstance(excluded, list) or len(excluded) > 2000 or any(type(qid) is not int or qid <= 0 for qid in excluded):
+    if not isinstance(excluded, list) or len(excluded) > 2000 or any(type(qid) is not int or not 0 < qid < 2**63 for qid in excluded):
         raise ValueError("已选题目ID须为至多2000个正整数。")
     positive_types, excluded_types = _question_type_intents(prompt)
     single_type = payload.get("question_type") or (positive_types[0] if len(positive_types) == 1 else "")
-    review = any(not _negated_at(prompt, match.start()) for match in re.finditer(
+    unused_phrase = r"(?:未曾?|尚未|从未|没(?:有)?)(?:使?用|抽|选|做|考|组卷引用)过?"
+    strict = r"(?:只(?:要|选|用|抽|从|允许)|仅(?:选|用|限|从)|全部(?:选|用)?|必须(?:是|选)?)\s*"
+    used_phrase = r"(?:(?:已经|曾经|已|曾)?(?:使用|用|抽|选|做|考|组卷引用)过|旧题)"
+    unused = bool(re.search(strict + r"(?:新题|" + unused_phrase + ")", prompt)
+                  or re.search(r"(?:不要|不选|排除|不含|不考)(?:再|用|使用)?\s*" + used_phrase, prompt))
+    used = bool(re.search(strict + used_phrase, prompt))
+    if unused and used:
+        raise ValueError("用题记录要求冲突，请选择未用过或已用过。")
+    review = not unused and any(not _negated_at(prompt, match.start()) and
+        not re.search(r"(?:未|没|没有)$", prompt[:match.start()]) for match in re.finditer(
         r"做过|考过|已抽过|已用过|用过的|旧题|重做|错题|以往用题", prompt))
+    topics, excluded_topics = _topic_intents(prompt)
     return {
         "limit": limit,
         "question_type": single_type,
         "question_types": positive_types if not single_type and not normalized_counts else [],
         "excluded_question_types": excluded_types,
         "review": review,
-        "topics": extract_selection_topics(prompt),
+        "topics": topics,
+        "excluded_topics": excluded_topics,
+        "usage_scope": "unused" if unused else "used" if used else "",
         "type_counts": normalized_counts,
         "excluded_ids": list(dict.fromkeys(excluded)),
     }
@@ -329,34 +348,278 @@ def _topic_terms(topics):
     return list(dict.fromkeys(term for topic in topics for term in _TOPIC_ALIASES.get(topic, (topic,))))
 
 
-def _topic_filter(topics):
+def _matches(column, terms):
+    return or_(*(column.contains(term, autoescape=True) for term in terms))
+
+
+def _main_point_match(terms):
+    # The small knowledge catalog is searched once per statement. The existing
+    # point/role index supplies matching IDs without loading those questions.
+    main_ids = (select(QuestionKnowledgePoint.question_id)
+                .join(KnowledgePoint, KnowledgePoint.code == QuestionKnowledgePoint.point_code)
+                .where(QuestionKnowledgePoint.role == "main", _matches(KnowledgePoint.name, terms)))
+    return Question.id.in_(main_ids)
+
+
+def _main_code_match(codes):
+    return Question.id.in_(select(QuestionKnowledgePoint.question_id).where(
+        QuestionKnowledgePoint.role == "main", QuestionKnowledgePoint.point_code.in_(codes)))
+
+
+def _visible_stem():
+    end = func.instr(Question.content, SOURCE_ATTRIBUTION_SUFFIX)
+    return case(((Question.content.startswith(SOURCE_ATTRIBUTION_PREFIX)) & (end > 0),
+                 func.substr(Question.content, end + len(SOURCE_ATTRIBUTION_SUFFIX))),
+                else_=Question.content)
+
+
+def _topic_filter(topics, *, exclude=False):
+    fine = [topic for topic in topics if isinstance(topic, FineTopic)]
+    if fine:
+        matches = []
+        codes = {code for topic in fine for code in topic.codes}
+        if codes:
+            matches.append(_main_code_match(sorted(codes)))
+        for topic in fine:
+            # A generic mention of 函数 or 单调性 alone cannot establish the
+            # compound target 指数函数的单调性, even in an unannotated problem.
+            matches.append(and_(*(or_(_matches(Question.category_knowledge, group),
+                                      _matches(Question.tags, group),
+                                      *(literal_text_match(_visible_stem(), term, mask_image_targets=True)
+                                        for term in group)) for group in topic.groups)))
+        plain = _topic_filter([topic for topic in topics if not isinstance(topic, FineTopic)], exclude=exclude)
+        if plain is not None:
+            matches.append(plain)
+        return or_(*matches)
     terms = _topic_terms(topics)
-    conditions = []
-    for term in terms:
-        conditions.extend(column.contains(term, autoescape=True) for column in (
-            Question.category_chapter, Question.category_knowledge, Question.tags, Question.content))
-        conditions.append(Question.knowledge_points.any(and_(
-            QuestionKnowledgePoint.role == "main", QuestionKnowledgePoint.point.has(KnowledgePoint.name.contains(term, autoescape=True)))))
-    return or_(*conditions) if conditions else None
+    if not terms:
+        return None
+    chapter = _matches(Question.category_chapter, terms)
+    if exclude:
+        # A broad chapter such as "函数与导数" also contains lessons which
+        # do not examine derivatives. Use it only when finer evidence is absent.
+        chapter = (chapter & (func.coalesce(Question.category_knowledge, "") == "")
+                   & ~Question.knowledge_points.any(QuestionKnowledgePoint.role == "main"))
+    return or_(_main_point_match(terms), chapter,
+               _matches(Question.category_knowledge, terms), _matches(Question.tags, terms),
+               *(literal_text_match(_visible_stem(), term, mask_image_targets=True) for term in terms))
 
 
-def collect_candidates(query, limit=5, excluded_ids=(), topics=(), review=False, type_counts=None):
-    """SQL filters precede bounded, stratified hydration; never scan full ORM rows."""
+def apply_selection_exclusions(query, request):
+    excluded = _topic_filter(request.get("excluded_topics", ()), exclude=True)
+    if excluded is not None:
+        query = query.filter(excluded.is_not(True))
+    scope = request.get("usage_scope")
+    if scope == "unused":
+        query = query.filter(func.coalesce(Question.usage_count, 0) == 0)
+    elif scope == "used":
+        query = query.filter(Question.usage_count > 0)
+    return query
+
+
+def _topic_rank_sql(topics):
+    fine = [topic for topic in topics if isinstance(topic, FineTopic)]
+    if fine:
+        preferred = {code for topic in fine for code in topic.preferred_codes}
+        codes = {code for topic in fine for code in topic.codes}
+        ranks = []
+        if preferred:
+            ranks.append((_main_code_match(sorted(preferred)), 6))
+        if codes:
+            ranks.append((_main_code_match(sorted(codes)), 5))
+        fine_section = or_(*(and_(*(_matches(Question.category_knowledge, group) for group in topic.groups))
+                              for topic in fine))
+        ranks.append((fine_section, 3))
+        plain = _topic_rank_sql([topic for topic in topics if not isinstance(topic, FineTopic)])
+        return case(*ranks, else_=plain if plain is not None else 0)
+    terms = _topic_terms(topics)
+    if terms:
+        return case((_main_point_match(terms), 4), (_matches(Question.category_knowledge, terms), 3),
+                    (_matches(Question.tags, terms), 2), (_matches(Question.category_chapter, terms), 1),
+                    else_=0)
+    return None
+
+
+_EMPTY_EVIDENCE = ("", "待补充", "暂无", "暂无答案", "暂无解析")
+_EMPTY_SOURCE_OR_REVIEW = (*_EMPTY_EVIDENCE, "未知", "无")
+
+
+def _present(column, empty_values):
+    return func.coalesce(func.trim(column, " \t\n\r\u3000"), "").notin_(empty_values)
+
+
+def candidate_ordering(topics=(), review=False):
+    tier = _topic_rank_sql(topics)
+    usage = func.coalesce(Question.usage_count, 0)
+    order = [tier.desc()] if tier is not None else []
+    codes = {code for topic in topics if isinstance(topic, FineTopic) for code in topic.codes}
+    if codes:
+        unrelated = Question.knowledge_points.any(and_(QuestionKnowledgePoint.role == "main",
+                                                       ~QuestionKnowledgePoint.point_code.in_(sorted(codes))))
+        order.append(unrelated.asc())
+    return (*order, (usage > 0).desc() if review else (usage > 0).asc(),
+            _present(Question.answer_markdown, _EMPTY_EVIDENCE).desc(),
+            _present(Question.review, _EMPTY_SOURCE_OR_REVIEW).desc(),
+            _present(Question.source, _EMPTY_SOURCE_OR_REVIEW).desc(),
+            usage.desc() if review else usage.asc(), Question.id.desc())
+
+
+def usable_candidate_filter():
+    # trim's default in SQLite is only an ASCII space.
+    return or_(func.trim(Question.content, " \t\n\r\u3000") != "",
+               Question._image_paths.notin_(("", "[]", "null")),
+               func.trim(Question.tikz_code, " \t\n\r") != "")
+
+
+def _images(question):
+    paths = getattr(question, "image_paths", None)
+    if isinstance(paths, str):
+        try:
+            paths = json.loads(paths)
+        except (TypeError, ValueError):
+            return []
+    return [item for item in paths if isinstance(item, str) and item.strip()] if isinstance(paths, list) else []
+
+
+def has_question_material(question):
+    return bool(strip_source_attribution_comment(question.content or "").strip()
+                or _images(question) or (getattr(question, "tikz_code", "") or "").strip())
+
+
+_LITERAL_MATERIAL = re.compile(
+    r"`|~~~|!\[|\]\(|https?://|[<>][A-Za-z!/][^>\n]*>|"
+    r"\\(?:verb\*?|url|path|href|includegraphics|texttt|detokenize|lstinline)\b|"
+    r"\\begin\{(?:tikzpicture|verbatim\*?|lstlisting|minted)\}|(?:^|\n) {4}\S", re.I)
+_SIMPLE_TEX_COMMANDS = {"frac", "dfrac", "tfrac", "sqrt", "left", "right", "sin", "cos", "tan", "ln", "log"}
+
+
+def _material_text(content):
+    # Keep literal examples, author-supplied assets and unrecognized TeX
+    # untouched. Never rewrite the source or substitute an image placeholder.
+    if _LITERAL_MATERIAL.search(content):
+        return (("literal", content),)
+    from mathbank.word_math import iter_word_math_spans
+
+    def prose(value):
+        value = re.sub(r"(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])", "", value)
+        return re.sub(r"\s+", " ", value).strip()
+
+    parts, previous = [], 0
+    for span in iter_word_math_spans(content):
+        if span.issue or span.block or content.startswith(r"\begin", span.start):
+            continue
+        start, end = span.start, span.end
+        if start > previous and content[start-1:start] == "“" and content[end:end+1] == "”":
+            start, end = start - 1, end + 1
+        parts.append(("prose", prose(content[previous:start])))
+        math = span.latex
+        if (set(re.findall(r"\\([a-zA-Z@]+)", math)) <= _SIMPLE_TEX_COMMANDS
+                and not re.search(r"[%#&~`]|\\[^a-zA-Z]", math)):
+            # Only braces around one script token are optional. In particular
+            # a^{12}, a^12, intervals, primes and the order of operands differ.
+            math = re.sub(r"([_^])\{([a-zA-Z0-9])\}", r"\1\2", math)
+            math = re.sub(r"[ \t]*([+\-=^_])\s*", r"\1", math).strip()
+        parts.append(("display" if span.display else "inline", math))
+        previous = end
+    parts.append(("prose", prose(content[previous:])))
+    return tuple(parts)
+
+
+def _content_key(question):
+    content = strip_source_attribution_comment(question.content or "")
+    assets = {"images": _images(question), "tikz": getattr(question, "tikz_code", "") or ""}
+    material = json.dumps((_material_text(content), assets), ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def excluded_content_keys(db, excluded_ids):
+    """Read just the material identity of existing cart IDs, including legacy figures."""
+    if not excluded_ids:
+        return set()
+    rows = db.query(Question.content, Question._image_paths.label("image_paths"), Question.tikz_code)
+    return {_content_key(row) for row in rows.filter(Question.id.in_(excluded_ids)).yield_per(100)}
+
+
+_CHOICE_START = re.compile(
+    r"\\begin\{choices\}|\\begin\{enumerate\}\s*\[[^\]\n]*(?:\\Alph\b|A\.)[^\]\n]*\]|"
+    r"(?m:^[ \t]*[（(]?[AＡ][)）.．、][ \t]*)")
+_CHOICE_ITEM = re.compile(r"\\item\b|(?m:^[ \t]*[（(]?[A-DＡ-Ｄ][)）.．、][ \t]*)")
+
+
+def _comparison_choices(content):
+    # Four orderings of the same quantities express a comparison even when
+    # the leading question merely says "则（ ）". Solution intervals differ.
+    options = _CHOICE_ITEM.split(content)
+    orders = set()
+    for value in options[1:5]:
+        value = value.split(r"\end{", 1)[0]
+        value = re.sub(r"[\s$(){}\\.。]", "", value)
+        operands = re.split(r"[<>＜＞]", value)
+        if len(operands) < 3 or any(not re.fullmatch(r"[a-zA-Z][a-zA-Z_0-9]*", part) for part in operands):
+            continue
+        orders.add(tuple(operands))
+    return len(orders) >= 3 and len({tuple(sorted(order)) for order in orders}) == 1
+
+
+def _task_evidence(question, topics):
+    content = strip_source_attribution_comment(question.content or "")
+    choices = list(_CHOICE_START.finditer(content))
+    bundled = question.question_type == "single_choice" and len(choices) > 1
+    actions = {action for topic in topics if isinstance(topic, FineTopic) for action in topic.actions}
+    if not actions:
+        return bundled, []
+    stem = content[:choices[0].start()] if choices else content
+    # Examine the question clause; an assumption such as "已知 f 是增函数"
+    # is not a request to decide monotonicity.
+    ask = re.split(r"[。；]|则|那么", stem.rstrip("。.\n"))[-1][-190:]
+    evidence = []
+    if "比较大小" in actions and (re.search(r"(?:比较|判断).{0,75}大小|大小(?:关系|顺序|次序)(?:是|为|正确|如何)", ask, re.S)
+                           or (choices and _comparison_choices(content[choices[0].start():]))):
+        evidence.append("设问要求比较大小")
+    if ("判断增减" in actions and re.search(r"(?:下列|以下|判断|判定|满足).{0,100}(?:单调|增函数|减函数)|"
+            r"(?:递增|递减|增函数|减函数)(?:函数)?(?:的)?(?:是|有|为)", ask, re.S)):
+        evidence.append("设问要求判断增减")
+    if ("判断奇偶性" in actions and re.search(r"(?:下列|以下|判断|判定|证明|具有).{0,90}(?:奇偶性|奇函数|偶函数)|"
+            r"(?:奇函数|偶函数)(?:的)?(?:是|有|为)", ask, re.S)):
+        evidence.append("设问要求判断奇偶性")
+    return bundled, evidence
+
+
+def _family(question):
+    # A known association or figures/wording differing only by numbers is a
+    # diversity hint. Such variants are eligible once other families are used.
+    group = getattr(question, "association_group_id", "")
+    if group:
+        return ("association", group)
+    material = strip_source_attribution_comment(question.content or "")
+    options = _CHOICE_START.search(material)
+    lead = material[:options.start()] if options else material
+    stem = re.sub(r"[0-9]+", "#", re.sub(r"\s+", "", lead))
+    if options:
+        stem = re.sub(r"(?:\\q?quad|[()（）.。?？：:])+$", "", stem)
+        if len(stem) < 6:
+            stem = material
+
+    return ("wording", stem, tuple(_images(question)), getattr(question, "tikz_code", "") or "")
+
+
+def collect_candidates(query, limit=5, excluded_ids=(), topics=(), review=False, type_counts=None, excluded_keys=()):
+    """Rank bounded scalar windows, then hydrate at most 120 complete ORM graphs."""
     if excluded_ids:
-        query = query.filter(~Question.id.in_(list(excluded_ids)))
+        query = query.filter(~Question.id.in_(excluded_ids))
+    query = query.filter(usable_candidate_filter())
     topic_filter = _topic_filter(topics)
     if topic_filter is not None:
         query = query.filter(topic_filter)
-    usage = func.coalesce(Question.usage_count, 0)
-    ordering = (usage.desc() if review else usage.asc(), Question.id.desc())
+    projected = query.enable_eagerloads(False).with_entities(
+        Question.id, Question.question_type, Question.content, Question._image_paths.label("image_paths"),
+        Question.tikz_code, Question.association_group_id)
     kinds = list(type_counts or {})
     if not kinds:
-        kinds = [row[0] for row in query.enable_eagerloads(False).with_entities(Question.question_type)
+        kinds = [row[0] for row in projected.with_entities(Question.question_type)
                  .distinct().order_by(Question.question_type).limit(12).all()]
     if not kinds:
         return []
-    # Proportional budgets protect large requested sections even when many
-    # custom types coexist. Largest remainders keep the sum exactly bounded.
     weights = {kind: max(1, (type_counts or {}).get(kind, 1)) for kind in kinds}
     weight_total = sum(weights.values())
     budgets = {kind: MAX_CANDIDATES * weights[kind] // weight_total for kind in kinds}
@@ -364,61 +627,180 @@ def collect_candidates(query, limit=5, excluded_ids=(), topics=(), review=False,
     ranked_remainders = sorted(kinds, key=lambda kind: -(MAX_CANDIDATES * weights[kind] % weight_total))
     for kind in ranked_remainders[:remainder]:
         budgets[kind] += 1
-    records, seen = [], set()
+
+    ids, seen_keys, seen_ids, used = [], set(), set(), Counter()
+
+    def admit(rows, count, *, respect_type_budget=False):
+        limit_ids = len(ids) + count
+        for row in rows:
+            if len(ids) >= limit_ids:
+                break
+            if row.id in seen_ids or (respect_type_budget and used[row.question_type] >= budgets.get(row.question_type, 0)):
+                continue
+            if not has_question_material(row):
+                continue
+            key = _content_key(row)
+            # Different imports may classify the same stem differently; retain
+            # those distinct edges until final type-quota assignment.
+            identity = (row.question_type, key)
+            if key in excluded_keys or identity in seen_keys:
+                continue
+            seen_keys.add(identity)
+            seen_ids.add(row.id)
+            ids.append(row.id)
+            used[row.question_type] += 1
+
+    ordering = candidate_ordering(topics, review)
+    if len(topics) > 1:
+        # Reserve part of the pool per explicit theme so that a large recent
+        # import under one theme cannot crowd out an older, smaller theme.
+        per_topic = max(1, MAX_CANDIDATES // (2 * len(topics)))
+        for topic in topics:
+            focused = projected.filter(_topic_filter([topic]), Question.question_type.in_(kinds))
+            rows = focused.order_by(*candidate_ordering([topic], review)).limit(2 * per_topic).all()
+            admit(rows, per_topic, respect_type_budget=True)
+
     for kind in kinds:
-        for question in query.filter(Question.question_type == kind).order_by(*ordering).limit(budgets[kind]).all():
-            if question.id not in seen:
-                records.append(question)
-                seen.add(question.id)
-    remaining = MAX_CANDIDATES - len(records)
-    if remaining > 0:
-        supplement = query
-        if seen:
-            supplement = supplement.filter(~Question.id.in_(seen))
+        slots = budgets[kind] - used[kind]
+        if slots <= 0:
+            continue
+        category = projected.filter(Question.question_type == kind)
+        recent = category.order_by(*ordering).limit(slots * 2).all()
+        # For a bulk import of almost identical variants, peek at the other end
+        # of the same ordering ties. Avoid this second read for mixed windows.
+        if len(recent) == slots * 2 and len({_family(row) for row in recent}) < slots // 2 + 1:
+            older = category.order_by(*ordering[:-1], Question.id.asc()).limit(slots).all()
+            # Reserve a quarter for distinct families. Remaining slots may be
+            # filled with legitimate numerical variants.
+            admit(recent, slots - max(1, slots // 4))
+            families = {_family(row) for row in recent if row.id in seen_ids}
+            alternatives = []
+            for row in [*recent, *older]:
+                family = _family(row)
+                if family not in families:
+                    alternatives.append(row)
+                    families.add(family)
+            admit(alternatives, budgets[kind] - used[kind])
+            admit([*recent, *older], budgets[kind] - used[kind])
+        else:
+            admit(recent, slots)
+    remaining = MAX_CANDIDATES - len(ids)
+    if remaining:
+        supplement = projected.filter(~Question.id.in_(ids)) if ids else projected
         if type_counts:
             supplement = supplement.filter(Question.question_type.in_(kinds))
-        records.extend(supplement.order_by(*ordering).limit(remaining).all())
-    return records[:MAX_CANDIDATES]
+        admit(supplement.order_by(*ordering).limit(remaining * 2).all(), remaining)
+    if not ids:
+        return []
+    by_id = {q.id: q for q in query.filter(Question.id.in_(ids)).all()}
+    return [by_id[qid] for qid in ids if qid in by_id]
 
 
-def _content_key(question):
-    content = strip_source_attribution_comment(question.content or "")
-    # Legacy questions may keep their only diagram outside the Markdown stem.
-    # Such figures distinguish problems with otherwise identical wording.
-    assets = {"images": getattr(question, "image_paths", []) or [],
-              "tikz": getattr(question, "tikz_code", "") or ""}
-    material = re.sub(r"\s+", "", content) + json.dumps(assets, ensure_ascii=False, sort_keys=True)
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+def _question_topic_matches(question, topics):
+    main_points = [row for row in getattr(question, "knowledge_points", ()) if row.role == "main" and row.point]
+    points = [row.point.name for row in main_points]
+    codes = {row.point_code for row in main_points}
+    fields = [("主考点", points), ("教材小节", [question.category_knowledge]),
+              ("题目标签", [question.tags]), ("教材章节", [question.category_chapter]),
+              ("题干", [searchable_question_text(strip_source_attribution_comment(question.content or ""))])]
+    matched = {}
+    for topic in topics:
+        if isinstance(topic, FineTopic):
+            name = topic_label(topic)
+            if codes.intersection(topic.preferred_codes):
+                matched[name] = 7, "主考点"
+            elif codes.intersection(topic.codes):
+                matched[name] = 6, "主考点"
+            else:
+                for field, values in [fields[1], fields[2], fields[-1]]:
+                    if any(all(any(term.casefold() in (value or "").casefold() for term in group)
+                               for group in topic.groups) for value in values):
+                        matched[name] = {"教材小节": 4, "题目标签": 3, "题干": 1}[field], field
+                        break
+            continue
+        terms = _topic_terms([topic])
+        for index, (label, values) in enumerate(fields):
+            if any(term in (value or "") for term in terms for value in values):
+                matched[topic] = len(fields) - index, label
+                break
+    return matched
+
+
+def candidate_quality_signals(question, topics=()):
+    """Display stored evidence only; a filled field is not a verified answer."""
+    def present(name):
+        value = (getattr(question, name, "") or "").strip()
+        empty_values = _EMPTY_EVIDENCE if name == "answer_markdown" else _EMPTY_SOURCE_OR_REVIEW
+        return value not in empty_values
+    answer, source, review = present("answer_markdown"), present("source"), present("review")
+    matches = _question_topic_matches(question, topics) if topics else {}
+    signals = [label for flag, label in [(answer, "有答案或解析"), (review, "有教师评析"), (source, "有来源标注")] if flag]
+    _, task_evidence = _task_evidence(question, topics) if topics else (False, [])
+    signals.extend(task_evidence)
+    return {"signals": signals, "topic_evidence": [f"{label}命中“{topic}”" for topic, (_, label) in matches.items()],
+            "has_answer": answer, "has_source": source, "has_review": review}
+
+
+def fit_type_counts(candidates, preferred_ids, type_counts):
+    """Recover feasible type slots when a duplicate stem qualifies for two types."""
+    from mathbank.paper_blueprint import allocate_blueprint
+
+    by_kind = {kind: set() for kind in type_counts}
+    for q in candidates:
+        if q.question_type in by_kind and has_question_material(q):
+            by_kind[q.question_type].add(q.id)
+    rows = [{"count": count} for count in type_counts.values()]
+    preferred = [qid for qid in preferred_ids if type(qid) is int]
+    order = list(dict.fromkeys([*preferred, *(q.id for q in candidates)]))
+    selected, _ = allocate_blueprint(rows, list(by_kind.values()), candidates, order)
+    rank = {qid: index for index, qid in enumerate(order)}
+    return sorted(selected, key=lambda q: rank[q.id])
 
 
 def select_local_candidates(candidates, limit, topics=(), review=False, type_counts=None):
-    """Conservative deterministic fallback with content de-duplication."""
-    terms = _topic_terms(topics)
-    def rank(question):
-        points = " ".join(row.point.name for row in getattr(question, "knowledge_points", ()) if row.role == "main" and row.point)
-        metadata = " ".join(str(getattr(question, field, "") or "") for field in ("category_chapter", "category_knowledge", "tags"))
-        relevance = sum(5 * (term in points) + 3 * (term in metadata) + (term in (question.content or "")) for term in terms)
-        usage = question.usage_count or 0
-        return (-relevance, -usage if review else usage, -question.id)
-    ordered = sorted(candidates, key=rank)
-    selected, seen, type_used = [], set(), Counter()
-    # Distinct main targets break ties in local mode; they are not invented labels.
-    covered = set()
-    while ordered and len(selected) < limit:
-        eligible = [question for question in ordered if not type_counts or type_used[question.question_type] < type_counts.get(question.question_type, 0)]
+    """Prefer direct relevance, then choose useful, varied material within ties."""
+    facts = {}
+    topic_codes = {code for topic in topics if isinstance(topic, FineTopic) for code in topic.codes}
+    for q in candidates:
+        if not has_question_material(q):
+            continue
+        matches = _question_topic_matches(q, topics) if topics else {}
+        quality = candidate_quality_signals(q)
+        points = {row.point_code for row in getattr(q, "knowledge_points", ()) if row.role == "main"}
+        if not points and getattr(q, "category_knowledge", None):
+            points = {("section", q.category_knowledge)}
+        focused = len(points & topic_codes) / len(points) if points and topic_codes else 0
+        bundled, asked = _task_evidence(q, topics)
+        facts[q.id] = (matches, quality, points, _family(q), _content_key(q), focused, bundled, bool(asked))
+    selected, used_types, seen_keys = [], Counter(), set()
+    covered_topics, covered_points, used_families = set(), set(), Counter()
+    remaining = [q for q in candidates if q.id in facts]
+
+    def rank(q):
+        matches, material, points, family, _, focused, bundled, asked = facts[q.id]
+        usage = q.usage_count or 0
+        tier = max((tier for tier, _ in matches.values()), default=0)
+        uncovered = matches.keys() - covered_topics
+        useful_points = points & topic_codes if topic_codes else points
+        return (tier >= 4, bool(uncovered), not bundled, focused, asked, tier, bool(usage) if review else not usage,
+                len(uncovered), material["has_answer"], -used_families[family], len(useful_points - covered_points),
+                material["has_review"], material["has_source"], usage if review else -usage, q.id)
+
+    while remaining and len(selected) < limit:
+        eligible = [q for q in remaining if facts[q.id][4] not in seen_keys
+                    and (not type_counts or used_types[q.question_type] < type_counts.get(q.question_type, 0))]
         if not eligible:
             break
-        best_rank = rank(eligible[0])[0]
-        tied = [question for question in eligible if rank(question)[0] == best_rank]
-        def new_points(question):
-            return len({row.point_code for row in getattr(question, "knowledge_points", ()) if row.role == "main"} - covered)
-        question = max(tied, key=new_points)
-        ordered.remove(question)
-        key = _content_key(question)
-        if key in seen:
-            continue
-        seen.add(key)
-        selected.append(question)
-        type_used[question.question_type] += 1
-        covered.update(row.point_code for row in getattr(question, "knowledge_points", ()) if row.role == "main")
+        q = max(eligible, key=rank)
+        matches, _, points, family, key, *_ = facts[q.id]
+        selected.append(q)
+        remaining.remove(q)
+        seen_keys.add(key)
+        covered_topics.update(matches)
+        covered_points.update(points)
+        used_families[family] += 1
+        used_types[q.question_type] += 1
+    if type_counts and len(selected) < min(sum(type_counts.values()), limit):
+        order = [q.id for q in selected] + [q.id for q in sorted(remaining, key=rank, reverse=True)]
+        return fit_type_counts(candidates, order, type_counts)[:limit]
     return selected

@@ -22,6 +22,10 @@ from typing import Any, Dict, MutableMapping, Optional
 from defusedxml import ElementTree as SafeET
 from PIL import Image, UnidentifiedImageError
 
+from mathbank.docx_inline_symbols import inline_symbol
+from mathbank.docx_vectors import collect_drawings
+from mathbank.docx_picture_choices import grouped_candidates, prepare_picture_sets, standalone_heading
+from mathbank.task_manager import TaskCancelled
 from mathbank.mtef_helper import decode_mtef_formula
 from mathbank.mathml_helper import MATHML_NS, MathMLUnsupported, mathml_element_to_latex
 from mathbank.omml_helper import (
@@ -524,7 +528,7 @@ def _normalise_image(image_bytes: bytes, source_ext: str) -> Optional[tuple[byte
         return None
 
 
-def _select_compatible_alternatives(root, z: zipfile.ZipFile, rels: Dict[str, str]) -> None:
+def _select_compatible_alternatives(root, z: zipfile.ZipFile, rels: Dict[str, str], vectors) -> None:
     """Read one representation of Word's Choice/Fallback pairs, never both.
 
     A fallback belongs to the same visible object as its choice. In particular,
@@ -564,7 +568,7 @@ def _select_compatible_alternatives(root, z: zipfile.ZipFile, rels: Dict[str, st
         if elem.tag in {f"{{{_DRAWING_NS}}}blip", f"{{{_VML_NS}}}imagedata"}:
             return True, has_image(elem)
         if elem.tag in {f"{{{_WORD_NS}}}drawing", f"{{{_WORD_NS}}}pict"}:
-            return True, has_image(elem) or any(
+            return True, elem in vectors or has_image(elem) or any(
                 payload_support(text_box) == (True, True)
                 for text_box in elem.iter(f"{{{_WORD_NS}}}txbxContent")
             )
@@ -629,6 +633,12 @@ def _save_image(
         _warn(diagnostics, f"图片格式无法安全转换，已跳过：{os.path.basename(archive_path)}")
         return None
 
+    return _store_image(archive_path, image_bytes, normalised, output_dir, url_prefix,
+                        asset_prefix, diagnostics, asset_cache)
+
+
+def _store_image(archive_path, image_bytes, normalised, output_dir, url_prefix,
+                 asset_prefix, diagnostics, asset_cache):
     safe_bytes, ext = normalised
     output_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{asset_prefix}_{uuid.uuid4().hex[:12]}{ext}"
@@ -753,6 +763,24 @@ def _record_drawing_review(elem, diagnostics, reasons, paths, references, before
 
 def _parse_drawing(elem, z, rels, output_dir, url_prefix, asset_prefix, diagnostics,
                    asset_cache, escape_plain_text=False) -> str:
+    vector = diagnostics.get("_vectors", {}).get(elem)
+    if vector:
+        cache_key = "vector:" + hashlib.sha256(vector).hexdigest()
+        url = asset_cache.get(cache_key) or _store_image(
+            cache_key, vector, (vector, ".png"), output_dir, url_prefix, asset_prefix, diagnostics, asset_cache)
+        if url:
+            diagnostics["vector_figures"] = diagnostics.get("vector_figures", 0) + 1
+            if _drawing_visual_risks(elem):
+                # A rendered group retains its visual layout, but its original
+                # label positions and font substitutions still warrant review.
+                diagnostics["review_required"] += 1
+                diagnostics["drawing_review_details"].append({
+                    "reasons": ["rendered_drawing_check_labels"], "image_occurrences": [url],
+                    "image_reference_count": 1, "layout_preserved": True,
+                    "source_xml_sha256": hashlib.sha256(ET.tostring(elem)).hexdigest()})
+                _warn(diagnostics, "已保留 Word 矢量绘图，请核对图中字母、虚线和位置。")
+            return f"\n![]({url})\n"
+
     def payload_nodes(node):
         # Text boxes parse their own paragraphs, drawings and relationships.
         # Do not extract their nested pictures a second time in this carrier.
@@ -767,6 +795,14 @@ def _parse_drawing(elem, z, rels, output_dir, url_prefix, asset_prefix, diagnost
     references = [_drawing_image_references(node)[0] for node in payloads
                   if node.tag != f"{{{_WORD_NS}}}txbxContent"]
     reasons = _drawing_visual_risks(elem)
+    if not reasons and len(payloads) == len(references) == 1:
+        target = rels.get(references[0] or "", "")
+        if target.lower().endswith(".wmf"):
+            path = _resolve_archive_target(z, target)
+            char = inline_symbol(elem, z, path) if path else None
+            if char:
+                diagnostics["symbols_converted"] += 1
+                return char
     if len(references) > 1:
         reasons.append("multiple_image_components")
     before = (diagnostics["images_unavailable"], diagnostics["review_required"])
@@ -1615,6 +1651,38 @@ def _parse_block(
     return blocks
 
 
+def _store_picture_set(options, destination, url_prefix, asset_prefix, diagnostics):
+    """Stage all four images. No partial set may replace an original drawing."""
+    from .vector_figures import vector_svg
+
+    staged = _new_diagnostics()
+    staged["_source_review_assets"] = []
+    urls = []
+    vectors = 0
+    for index, image in enumerate(options.images):
+        data, ext = image
+        url = _store_image(str(index), data, image, destination, url_prefix, asset_prefix, staged, {})
+        if not url:
+            for record in staged["_source_review_assets"]:
+                Path(record["absolute_path"]).unlink(missing_ok=True)
+            return None
+        urls.append(url)
+        if ext == ".png" and vector_svg(data):
+            vectors += 1
+    diagnostics.setdefault("asset_paths", []).extend(urls)
+    diagnostics["images_extracted"] += len(urls)
+    if vectors:
+        diagnostics["vector_figures"] = diagnostics.get("vector_figures", 0) + vectors
+    if "_source_review_assets" in diagnostics:
+        diagnostics["_source_review_assets"].extend(staged["_source_review_assets"])
+    diagnostics.setdefault("picture_choices", []).append({
+        "method": options.method, "source_blocks": list(options.indices),
+        "source_labels": options.labels, "image_paths": urls, "boxes": options.boxes,
+        "vector_count": vectors,
+    })
+    return "\\begin{choices}\n" + "\n".join(r"\item ![](" + url + ")" for url in urls) + "\n\\end{choices}"
+
+
 def extract_docx_markdown(
     file_bytes_or_path,
     *,
@@ -1623,6 +1691,7 @@ def extract_docx_markdown(
     asset_prefix: str = "word_img",
     include_source_asset_evidence: bool = False,
     include_source_review_evidence: bool = False,
+    check_cancelled=lambda: None,
 ) -> Dict[str, Any]:
     """Extract DOCX content and return Markdown plus a fidelity report."""
     diagnostics = _new_diagnostics()
@@ -1656,11 +1725,19 @@ def extract_docx_markdown(
             diagnostics["_numbering"] = _extract_numbering(z, diagnostics)
             diagnostics["_numbering_styles"] = _extract_numbering_styles(z)
             root = SafeET.fromstring(z.read("word/document.xml"))
-            _select_compatible_alternatives(root, z, rels)
-            diagnostics["_paragraph_image_ambiguities"] = _adjacent_question_image_ambiguities(root)
             body = root.find("w:body", W_NS)
             if body is None:
                 raise ValueError("Word 文档结构无效：缺少 w:body")
+            groups = grouped_candidates(body)
+            vectors = collect_drawings(root, z, rels, _resolve_archive_target, check_cancelled,
+                components=(node for group in groups.values() for _, node in group.components))
+            diagnostics["_vectors"] = vectors
+            choices, uncertain = prepare_picture_sets(
+                body, z, rels, _resolve_archive_target, _normalise_image, vectors, groups,
+                lambda available: _select_compatible_alternatives(root, z, rels, available), check_cancelled)
+            heading = standalone_heading(body, choices)
+            consumed = set()
+            diagnostics["_paragraph_image_ambiguities"] = _adjacent_question_image_ambiguities(root)
 
             blocks = []
             review_journal = []
@@ -1679,10 +1756,45 @@ def extract_docx_markdown(
                         before_review = _review_snapshot(diagnostics)
                     except Exception:
                         review_capture_valid = False
-                child_blocks = _parse_block(
-                    child, z, rels, destination, url_prefix, asset_prefix,
-                    diagnostics, asset_cache,
-                )
+                options = choices.get(child_index)
+                option_text = None
+                if options:
+                    option_text = _store_picture_set(options, destination, url_prefix, asset_prefix, diagnostics)
+                    if option_text:
+                        consumed.update(options.indices[1:])
+                    else:
+                        uncertain.add(child_index)
+                if child_index in uncertain:
+                    diagnostics["review_required"] += 1
+                    _warn(diagnostics, "Word 图片疑似包含多个选项，未能可靠分成四项。请对照原件核对标号和图形边界。")
+                if child_index in consumed:
+                    child_blocks = []
+                elif option_text:
+                    child_blocks = [] if options.prefix is None else _parse_block(
+                        options.prefix, z, rels, destination, url_prefix, asset_prefix,
+                        diagnostics, asset_cache,
+                    )
+                    child_blocks.append(option_text)
+                else:
+                    child_blocks = _parse_block(
+                        child, z, rels, destination, url_prefix, asset_prefix,
+                        diagnostics, asset_cache,
+                    )
+                if child_index == heading and child_blocks:
+                    # Only one stem in the entire file, followed by an independently
+                    # recognised four-choice block. Do not re-number ordinary subquestions.
+                    match = re.match(r"^[（(](\d{1,3})[）)](?=\s*[\u3400-\u9fff])", child_blocks[0])
+                    if match:
+                        diagnostics["picture_choice_heading"] = match.group()
+                        child_blocks[0] = match[1] + ". " + child_blocks[0][match.end():].lstrip()
+                # Private-use text can also come from a plain run, with no
+                # w:sym or unsupported OMML event. Bind the uncertainty to
+                # this original block before sealing the extraction journal.
+                if any(re.search(r"[\ufffd\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]", text)
+                       for text in child_blocks):
+                    diagnostics["symbols_unavailable"] += 1
+                    diagnostics["review_required"] += 1
+                    _warn(diagnostics, "原文含未能确定字形的特殊字符，已保留原位置。")
                 if review_capture_valid:
                     try:
                         review_journal.append({"body_child_index": child_index,
@@ -1706,6 +1818,7 @@ def extract_docx_markdown(
                     "部分 Office 公式含暂未完整支持的结构："
                     + ", ".join(diagnostics["unsupported_omml_tags"]),
                 )
+            diagnostics.pop("_vectors", None)
             diagnostics.pop("_numbering", None)
             diagnostics.pop("_numbering_styles", None)
             diagnostics.pop("_paragraph_image_ambiguities", None)
@@ -1732,7 +1845,10 @@ def extract_docx_markdown(
                 **({"_source_asset_evidence": asset_evidence} if include_source_asset_evidence else {}),
                 **({"_source_review_evidence": review_evidence} if include_source_review_evidence else {}),
             }
+    except TaskCancelled:
+        raise
     except Exception as exc:
+        diagnostics.pop("_vectors", None)
         diagnostics.pop("_numbering", None)
         diagnostics.pop("_numbering_styles", None)
         diagnostics.pop("_paragraph_image_ambiguities", None)

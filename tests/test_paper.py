@@ -63,7 +63,7 @@ def test_paper_api_flow(client):
     # Exercise the API/package contract independently of the optional desktop
     # compiler. Native compilation and fail-closed errors have separate tests.
     compiled_pdfs = (b"%PDF-1.7\n% student API fixture", b"%PDF-1.7\n% teacher API fixture")
-    with patch("main.compile_tex_to_pdf", side_effect=[(pdf, "") for pdf in compiled_pdfs]) as compile_pdf:
+    with patch("mathbank.paper_export_api.compile_tex_to_pdf", side_effect=[(pdf, "") for pdf in compiled_pdfs]) as compile_pdf:
         bundle_res = client.post("/api/paper/export/bundle", json=paper_payload, headers=headers)
     assert bundle_res.status_code == 200
     assert bundle_res.headers.get("content-type") == "application/zip"
@@ -77,7 +77,8 @@ def test_paper_api_flow(client):
         assert bundle.read("参考答案与解析.pdf") == compiled_pdfs[1]
 
     # 5. AI Paper Selection
-    ai_res = client.post("/api/paper/ai-select", json={"prompt": "函数", "limit": 5}, headers=headers)
+    with patch("mathbank.paper_selection_api.resolve_text_provider", return_value=MagicMock(api_key="")):
+        ai_res = client.post("/api/paper/ai-select", json={"prompt": "函数", "limit": 5}, headers=headers)
     assert ai_res.status_code == 200
     assert ai_res.json()["status"] == "success"
     assert len(ai_res.json()["data"]) >= 1
@@ -111,7 +112,7 @@ def test_paper_bundle_compile_failure_never_returns_a_partial_archive(client, fa
                "questions": [{"id": created.json()["question"]["id"], "score": 5}]}
     results = [(b"%PDF-1.7\n% successful sibling fixture", "")] * 2
     results[failed_output] = (None, "XeLaTeX is unavailable in this test")
-    with patch("main.compile_tex_to_pdf", side_effect=results) as compile_pdf:
+    with patch("mathbank.paper_export_api.compile_tex_to_pdf", side_effect=results) as compile_pdf:
         response = client.post("/api/paper/export/bundle", json=payload, headers=headers)
     # Stop at the first failed document; later PDFs cannot repair this archive.
     assert compile_pdf.call_count == failed_output + 1
@@ -300,7 +301,7 @@ def test_exam_19_and_answer_sheet_generation(client, db_session):
     # The endpoint contract should not depend on XeLaTeX being installed on
     # the CI runner; compilation behavior has separate focused tests.
     with patch(
-        "main.compile_tex_to_pdf",
+        "mathbank.paper_export_api.compile_tex_to_pdf",
         return_value=(b"%PDF-1.7\n% deterministic test payload", ""),
     ):
         sheet_pdf_res = client.post(
@@ -745,25 +746,3 @@ def test_right_figure_choice_stem_has_no_extra_first_line_indent():
     right_column_end = tex.index(r"\end{minipage}", tex.index(r"\hfill", first_stem))
     choices = tex.index(r"\begin{choices}", first_stem)
     assert left_column < first_stem < right_column_end < choices
-
-
-def test_saved_paper_restores_exact_answer_lines(client, db_session):
-    question = Question(content="证明等式。", question_type="detailed_answer", difficulty="normal")
-    db_session.add(question)
-    db_session.commit()
-    headers = {"X-Local-Token": LOCAL_TOKEN}
-    payload = {
-        "title": "逐行留白样卷", "paper_type": "quiz", "solution_space_default": 2.5,
-        "questions": [{"id": question.id, "score": 5, "solution_space_lines": 7, "solution_space": 9}],
-    }
-    response = client.post("/api/paper/save", json=payload, headers=headers)
-    assert response.status_code == 200
-    paper_id = response.json()["paper_id"]
-    paper = client.get(f"/api/papers/{paper_id}").json()["data"]
-    assert paper["solution_space_default"] == 2.5
-    assert paper["questions"][0]["solution_space_lines"] == 7
-    assert "solution_space" not in paper["questions"][0]
-
-    payload["questions"][0]["solution_space_lines"] = True
-    assert client.post("/api/paper/save", json=payload, headers=headers).status_code == 400
-    assert client.post("/api/paper/export/pdf", json=payload, headers=headers).status_code == 400

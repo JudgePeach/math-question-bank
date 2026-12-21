@@ -12,7 +12,7 @@ def test_existing_defaults_and_immutable_policy():
     value = resolve_processing_limits({})
     assert asdict(value) == {'image_upload_bytes':10485760, 'image_pixels':30000000,
         'normalized_image_bytes':20971520, 'document_upload_bytes':31457280,
-        'text_source_bytes':5242880, 'pdf_pages':80, 'document_workers':2, 'document_queue':4,
+        'text_source_bytes':5242880, 'pdf_pages':80, 'document_workers':8, 'document_queue':4,
         'classify_images':4, 'classify_image_bytes':4194304, 'pdf_ocr_workers':4}
     with pytest.raises(FrozenInstanceError):
         value.pdf_pages = 500

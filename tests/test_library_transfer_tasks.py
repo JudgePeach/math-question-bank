@@ -8,13 +8,14 @@ import sqlite3
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import uuid
 
 import pytest
 
 from mathbank import library_transfer_tasks as task_module
 from mathbank.library_transfer_tasks import (
-    EXPORT_RETENTION_SECONDS, LibraryTransferTasks, TransferTaskConflict,
+    EXPORT_RETENTION_SECONDS, LibraryTransferTasks, RepeatLibraryImport, TransferTaskConflict,
     TransferTaskError, TransferTaskQueueFull, log_transfer_error,
     normalize_transfer_task_id, transfer_error,
 )
@@ -45,6 +46,59 @@ def _export(directory, payload, progress):
     progress("packaging", current=1, total=1)
     (directory / "library.zip").write_bytes(b"downloadable archive")
     return {"question_count": 2, "image_count": 0}
+
+
+def test_repeat_upload_expires_automatically_after_early_timer(tmp_path, monkeypatch):
+    now = 100.0
+    scheduled = []
+
+    class ManualTimer:
+        def __init__(self, delay, callback, args):
+            self.delay = delay
+            self.callback = callback
+            self.args = args
+
+        def start(self):
+            scheduled.append(self)
+
+        def cancel(self):
+            pass
+
+        def fire(self):
+            self.callback(*self.args)
+
+    monkeypatch.setattr(task_module, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(task_module.threading, "Timer", ManualTimer)
+    archive, digest = _archive(tmp_path)
+    task_id = _id()
+    tasks = LibraryTransferTasks(
+        tmp_path / "tasks", run_import=lambda *_: pytest.fail("unexpected import"),
+        run_export=_export, lookup_import=lambda _digest: True,
+    )
+    staged_directory = tasks.root / "_repeat_uploads"
+    try:
+        with pytest.raises(RepeatLibraryImport) as warning:
+            tasks.submit_import(task_id, archive, digest, retain_repeat=True)
+        assert warning.value.staged_task_id == task_id
+        (first_timer,) = scheduled
+        assert first_timer.delay == task_module.REPEAT_UPLOAD_SECONDS
+        (staged_zip,) = staged_directory.iterdir()
+
+        expires_at = now + task_module.REPEAT_UPLOAD_SECONDS
+        now = expires_at - 0.004
+        first_timer.fire()
+        assert staged_zip.is_file()
+        assert len(scheduled) == 2
+        next_timer = scheduled[1]
+        assert next_timer.delay == pytest.approx(0.004)
+
+        now = expires_at
+        next_timer.fire()
+        assert list(staged_directory.iterdir()) == []
+        with pytest.raises(FileNotFoundError):
+            tasks.confirm_repeat(task_id)
+    finally:
+        tasks.close()
 
 
 def test_missing_image_backup_warning_survives_later_failure_and_restart(tmp_path):

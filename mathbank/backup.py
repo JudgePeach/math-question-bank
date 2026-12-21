@@ -17,7 +17,7 @@ import time
 import unicodedata
 import uuid
 import zipfile
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -48,6 +48,7 @@ DEFAULT_RETENTION = 10
 MAX_BACKUP_UNCOMPRESSED_BYTES = 10 * 1024 * 1024 * 1024
 MAX_BACKUP_MEMBERS = 100_000
 MAX_MANIFEST_BYTES = 8 * 1024 * 1024
+MAX_LARGE_MANIFEST_BYTES = 32 * 1024 * 1024
 MAX_MEMBER_NAME_BYTES = 4096
 MAX_CONTENT_SOURCE_BYTES = 1024 * 1024
 BACKUP_BUSY_TIMEOUT_SECONDS = 10.0
@@ -67,6 +68,42 @@ class BackupBusyError(TimeoutError):
     """A continuous SQLite lock prevented a complete backup snapshot."""
 
     backup_busy = True
+
+
+class BackupStopped(Exception):
+    """Normal service shutdown interrupted unpublished background work."""
+
+
+_worker = threading.local()
+
+
+@contextmanager
+def background_backup(stop):
+    """Pace the automatic worker only. Manual and pre-write backups stay synchronous."""
+    previous = getattr(_worker, "budget", None)
+    _worker.budget = (stop, time.thread_time(), time.monotonic())
+    try:
+        yield
+    finally:
+        _worker.budget = previous
+
+
+def backup_checkpoint():
+    budget = getattr(_worker, "budget", None)
+    if budget is None:
+        return
+    stop, cpu_start, wall_start = budget
+    if stop.is_set():
+        raise BackupStopped()
+    cpu = time.thread_time() - cpu_start
+    if cpu < 0.016:
+        return
+    # Target half of one core during a CPU-bound phase. Time already spent
+    # waiting for storage counts as a break. Never slow foreground threads.
+    pause = min(0.040, 2 * cpu - (time.monotonic() - wall_start))
+    if pause > 0 and stop.wait(pause):
+        raise BackupStopped()
+    _worker.budget = (stop, time.thread_time(), time.monotonic())
 
 
 def _backup_count_tables(schema_version: int) -> set[str]:
@@ -190,6 +227,10 @@ def _snapshot_database(source_path: Path, target_path: Path) -> dict[str, Any]:
 
     def progress(status, _remaining, _total):
         nonlocal busy_since
+        # Do not sleep with a live SQLite read transaction.
+        budget = getattr(_worker, "budget", None)
+        if budget is not None and budget[0].is_set():
+            raise BackupStopped()
         if status not in _SQLITE_BUSY_CODES:
             # Successful page copies reset the lock budget. Large, progressing
             # databases do not have a total-duration limit.
@@ -310,9 +351,13 @@ def _database_upload_references(
     if not selected_columns:
         return references
     query_columns = ", ".join(f'"{name}"' for name in selected_columns)
-    for row in connection.execute(
+    # A snapshot can contain hundreds of MiB of text. Keep only the current
+    # question and the unique file names, never all answers in Python memory.
+    for index, row in enumerate(connection.execute(
         f'SELECT id, {query_columns} FROM "questions"'
-    ).fetchall():
+    )):
+        if index % 128 == 0:
+            backup_checkpoint()
         question_id = row[0]
         values_by_column = dict(zip(selected_columns, row[1:]))
         if "image_paths" in values_by_column:
@@ -383,60 +428,91 @@ def _copy_all_files(source_dir: Path, target_dir: Path) -> int:
     return count
 
 
-def _copy_referenced_uploads(
-    source_dir: Path, target_dir: Path, references: set[str], *, allow_missing_uploads: bool = False,
-) -> tuple[int, list[str]]:
-    """Copy only the safe production raster files named by the database."""
+def _backup_file_identity(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
-    source_root = source_dir.resolve()
-    target_dir.mkdir(parents=True, exist_ok=True)
+
+def _write_backup_member(archive, name, source, source_stat):
+    if not stat.S_ISREG(source_stat.st_mode):
+        raise RuntimeError(f"备份引用的文件不是普通文件: {name}")
+    identity = _backup_file_identity(source_stat)
+    flags = (
+        os.O_RDONLY | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    )
+    info = zipfile.ZipInfo.from_file(source, name, strict_timestamps=False)
+    info.compress_type = archive.compression
+    if name.startswith("uploads/") and info.compress_type == zipfile.ZIP_DEFLATED:
+        # JPEG / PNG already contain compressed image streams. Preserve the
+        # stronger compression for SQLite, where it saves much more space.
+        if hasattr(info, "compress_level"):
+            info.compress_level = 1
+        else:  # Python 3.10–3.12
+            info._compresslevel = 1
+    digest = hashlib.sha256()
+    size = 0
+    with os.fdopen(os.open(source, flags), "rb") as stream:
+        if identity != _backup_file_identity(os.fstat(stream.fileno())):
+            raise RuntimeError(f"文件在备份期间变化: {name}")
+        with archive.open(info, "w") as target:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                backup_checkpoint()
+                size += len(chunk)
+                if size > source_stat.st_size:
+                    raise RuntimeError(f"文件在备份期间变化: {name}")
+                digest.update(chunk)
+                target.write(chunk)
+        if size != source_stat.st_size or identity != _backup_file_identity(os.fstat(stream.fileno())):
+            raise RuntimeError(f"文件在备份期间变化: {name}")
+    return {"size": size, "sha256": digest.hexdigest()}
+
+
+def _backup_upload_path(root, member_name):
+    relative = PurePosixPath(member_name).relative_to("uploads")
+    source = root.joinpath(*relative.parts)
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise RuntimeError(f"插图路径不能经过符号链接: {source}")
+    try:
+        source.resolve(strict=False).relative_to(root)
+    except ValueError as exc:
+        raise RuntimeError(f"插图路径越出上传目录: {source}") from exc
+    return source
+
+
+def _write_referenced_uploads(
+    archive: zipfile.ZipFile, source_dir: Path, references: set[str], *, allow_missing_uploads: bool = False,
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """Archive only the safe production raster files named by the database."""
+
+    from mathbank.tiered_storage import get_storage
+
+    root = source_dir.resolve()
+    storage = get_storage()
+    files = {}
     missing = []
-    for member_name in sorted(references):
-        relative = PurePosixPath(member_name).relative_to("uploads")
-        source = source_root.joinpath(*relative.parts)
-        current = source_root
-        for part in relative.parts:
-            current = current / part
-            if current.is_symlink():
-                raise RuntimeError(f"插图路径不能经过符号链接: {source}")
-        try:
-            source.resolve(strict=False).relative_to(source_root)
-        except ValueError as exc:
-            raise RuntimeError(f"插图路径越出上传目录: {source}") from exc
-        # Missing external bytes must fail a complete backup, including when
-        # allow_missing_uploads was requested for genuinely historical gaps.
-        from mathbank.tiered_storage import hydrate
-        hydrate(source)
-        try:
-            source_stat = source.stat()
-        except FileNotFoundError:
-            if allow_missing_uploads:
-                missing.append(member_name)
-                continue
-            raise RuntimeError(f"备份缺少数据库引用的上传图片: {member_name}") from None
-        if not stat.S_ISREG(source_stat.st_mode):
-            raise RuntimeError(f"备份引用的上传图片不是普通文件: {member_name}")
-        target = target_dir.joinpath(*relative.parts)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            shutil.copy2(source, target)
-        except FileNotFoundError:
-            # Only an actually absent input can be recorded as missing. A
-            # deleted output directory or another copy failure still fails.
-            current = source_root
-            for part in relative.parts:
-                current = current / part
-                if current.is_symlink():
-                    raise RuntimeError(f"插图路径不能经过符号链接: {source}")
+    with (storage.hydrate_batch() if storage else nullcontext()) as hydrate:
+        for member_name in sorted(references):
+            source = _backup_upload_path(root, member_name)
+            # External failures are not historical missing images.
+            if hydrate is not None:
+                hydrate(source)
             try:
-                source.stat()
+                files[member_name] = _write_backup_member(archive, member_name, source, source.lstat())
             except FileNotFoundError:
-                if allow_missing_uploads:
-                    target.unlink(missing_ok=True)
-                    missing.append(member_name)
-                    continue
-            raise
-    return len(references) - len(missing), missing
+                # Distinguish a vanished source from output or symlink errors.
+                _backup_upload_path(root, member_name)
+                try:
+                    source.lstat()
+                except FileNotFoundError:
+                    if allow_missing_uploads:
+                        missing.append(member_name)
+                        continue
+                    raise RuntimeError(f"备份缺少数据库引用的上传图片: {member_name}") from None
+                raise
+    return files, missing
 
 
 def _manifest_files(payload_dir: Path) -> dict[str, dict[str, Any]]:
@@ -452,12 +528,8 @@ def _manifest_files(payload_dir: Path) -> dict[str, dict[str, Any]]:
     return files
 
 
-def _write_zip_atomic(
-    payload_dir: Path,
-    index_name: str,
-    index: dict[str, Any],
-    output_path: Path,
-) -> None:
+@contextmanager
+def _atomic_backup_zip(output_path, *, verify=None):
     temp_path = output_path.with_suffix(output_path.suffix + ".tmp")
     try:
         with zipfile.ZipFile(
@@ -466,16 +538,14 @@ def _write_zip_atomic(
             compression=zipfile.ZIP_DEFLATED,
             compresslevel=6,
         ) as archive:
-            archive.writestr(
-                index_name,
-                json.dumps(index, ensure_ascii=False, indent=2).encode("utf-8"),
-            )
-            for path in sorted(payload_dir.rglob("*")):
-                if path.is_file():
-                    archive.write(path, path.relative_to(payload_dir).as_posix())
+            yield archive
+        temp_path.chmod(0o600)
         fsync_writable_file(temp_path)
+        backup_checkpoint()
+        if verify is not None:
+            verify(temp_path)
+        backup_checkpoint()
         replace_file_atomic(temp_path, output_path)
-        output_path.chmod(0o600)
         _fsync_directory(output_path.parent)
     finally:
         try:
@@ -484,6 +554,19 @@ def _write_zip_atomic(
             # Antivirus scanners can briefly retain an owned temporary file.
             # Deferred cleanup must not hide the original write failure.
             pass
+
+
+def _write_zip_atomic(
+    payload_dir: Path,
+    index_name: str,
+    index: dict[str, Any],
+    output_path: Path,
+) -> None:
+    with _atomic_backup_zip(output_path) as archive:
+        archive.writestr(index_name, json.dumps(index, ensure_ascii=False, indent=2).encode("utf-8"))
+        for path in sorted(payload_dir.rglob("*")):
+            if path.is_file():
+                archive.write(path, path.relative_to(payload_dir).as_posix())
 
 
 def _prune_backups(output_dir: Path, retention: int | None) -> None:
@@ -496,6 +579,26 @@ def _prune_backups(output_dir: Path, retention: int | None) -> None:
     )
     for old_backup in backups[retention:]:
         old_backup.unlink(missing_ok=True)
+
+
+def _backup_manifest(now, database_info, files, upload_count, metadata_included, missing_uploads=()):
+    manifest = {
+        "format": "mathbank-full-backup",
+        "format_version": BACKUP_FORMAT_VERSION,
+        "app_version": __version__,
+        "created_at": now.isoformat().replace("+00:00", "Z"),
+        "database": database_info,
+        "upload_file_count": upload_count,
+        "metadata_included": metadata_included,
+        "content_sources_included": True,
+        "secrets_included": False,
+        "files": files,
+    }
+    if missing_uploads:
+        manifest["database"] = {**database_info, "missing_uploads": list(missing_uploads)}
+        manifest["format_version"] = MISSING_UPLOAD_BACKUP_FORMAT_VERSION
+        manifest["assets_complete"] = False
+    return manifest
 
 
 def create_full_backup(
@@ -526,21 +629,18 @@ def create_full_backup(
     timestamp = now.strftime("%Y%m%dT%H%M%S%fZ")
     output_path = output_dir / f"mathbank-backup-{timestamp}.zip"
 
-    with tempfile.TemporaryDirectory(prefix=".mathbank-backup-", dir=output_dir,
-                                     ignore_cleanup_errors=True) as temp:
+    with (
+        _atomic_backup_zip(output_path, verify=verify_full_backup) as archive,
+        tempfile.TemporaryDirectory(
+            prefix=".mathbank-backup-", dir=output_dir, ignore_cleanup_errors=True,
+        ) as temp,
+    ):
         payload_dir = Path(temp) / "payload"
         payload_dir.mkdir()
         database_info = _snapshot_database(
             database_path,
             payload_dir / "database" / DATABASE_FILE.name,
         )
-        referenced_uploads = set(database_info["referenced_uploads"])
-        upload_count, missing_uploads = _copy_referenced_uploads(
-            uploads_dir, payload_dir / "uploads", referenced_uploads,
-            allow_missing_uploads=allow_missing_uploads,
-        )
-        if missing_uploads:
-            database_info["missing_uploads"] = missing_uploads
         metadata_included = metadata_path.is_file()
         if metadata_included:
             metadata_target = payload_dir / "metadata" / metadata_path.name
@@ -556,33 +656,18 @@ def create_full_backup(
                 raise RuntimeError("资料来源声明文件大小无效")
             (payload_dir / name).write_bytes(data)
 
-        manifest = {
-            "format": "mathbank-full-backup",
-            "format_version": BACKUP_FORMAT_VERSION,
-            "app_version": __version__,
-            "created_at": now.isoformat().replace("+00:00", "Z"),
-            "database": database_info,
-            "upload_file_count": upload_count,
-            "metadata_included": metadata_included,
-            "content_sources_included": True,
-            "secrets_included": False,
-            "files": _manifest_files(payload_dir),
-        }
-        if missing_uploads:
-            # Complete archives retain v2 compatibility. Only an explicit
-            # record of pre-existing missing assets requires the v3 reader.
-            manifest["format_version"] = MISSING_UPLOAD_BACKUP_FORMAT_VERSION
-            manifest["assets_complete"] = False
-        _write_zip_atomic(payload_dir, "manifest.json", manifest, output_path)
+        files, missing_uploads = _write_referenced_uploads(
+            archive, uploads_dir, set(database_info["referenced_uploads"]),
+            allow_missing_uploads=allow_missing_uploads,
+        )
+        upload_count = len(files)
+        for path in sorted(payload_dir.rglob("*")):
+            if path.is_file():
+                name = path.relative_to(payload_dir).as_posix()
+                files[name] = _write_backup_member(archive, name, path, path.stat())
+        manifest = _backup_manifest(now, database_info, files, upload_count, metadata_included, missing_uploads)
+        archive.writestr("manifest.json", _encode_manifest(manifest))
 
-    try:
-        verify_full_backup(output_path)
-    except Exception:
-        try:
-            output_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
     _prune_backups(output_dir, retention)
     return output_path
 
@@ -692,17 +777,38 @@ def _read_member_limited(
 
 
 def _hash_archive_member(
-    archive: zipfile.ZipFile, info: zipfile.ZipInfo
+    archive: zipfile.ZipFile, info: zipfile.ZipInfo, *, copy_to=None,
 ) -> tuple[int, str]:
     digest = hashlib.sha256()
     size = 0
     with archive.open(info, "r") as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            backup_checkpoint()
             size += len(chunk)
             if size > info.file_size:
                 raise RuntimeError(f"备份成员实际大小异常: {info.filename}")
             digest.update(chunk)
+            if copy_to is not None:
+                copy_to.write(chunk)
     return size, digest.hexdigest()
+
+
+def _manifest_limit(members) -> int:
+    """Size large manifests by actual ZIP inventory, not untrusted JSON counts.
+
+    Each asset name occurs in both files and referenced_uploads. Leave room
+    for the existing pretty-printed v2/v3 files and keep the 8 MiB small-archive
+    bound. Only validated regular members count towards the larger allowance.
+    """
+    budget = 64 * 1024 + sum(192 + 2 * len(name.encode("utf-8")) for name in members)
+    return min(MAX_LARGE_MANIFEST_BYTES, max(MAX_MANIFEST_BYTES, budget))
+
+
+def _encode_manifest(manifest) -> bytes:
+    data = json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(data) > MAX_MANIFEST_BYTES and len(data) > _manifest_limit(manifest["files"]):
+        raise RuntimeError("完整备份清单过大，未发布不完整的备份")
+    return data
 
 
 def _validated_manifest(
@@ -713,8 +819,10 @@ def _validated_manifest(
     if manifest_info is None:
         raise RuntimeError("备份缺少 manifest.json")
     try:
+        limit = (MAX_MANIFEST_BYTES if manifest_info.file_size <= MAX_MANIFEST_BYTES
+                 else _manifest_limit(file_infos))
         manifest = json.loads(
-            _read_member_limited(archive, manifest_info, MAX_MANIFEST_BYTES).decode(
+            _read_member_limited(archive, manifest_info, limit).decode(
                 "utf-8"
             )
         )
@@ -862,24 +970,53 @@ def backup_asset_warnings(archive_path: Path) -> list[dict[str, Any]]:
     the embedded database again. Untrusted archives must first be passed to
     verify_full_backup; this helper is for summaries after successful creation.
     """
-    with zipfile.ZipFile(archive_path, "r") as archive:
-        manifest, _ = _validated_manifest(archive)
+    from .incremental_backup import is_incremental_snapshot, read_incremental_snapshot
+
+    if is_incremental_snapshot(archive_path):
+        manifest, _ = read_incremental_snapshot(archive_path)
+    else:
+        with zipfile.ZipFile(archive_path, "r") as archive:
+            manifest, _ = _validated_manifest(archive)
     return _asset_warnings_from_manifest(manifest)
+
+
+@contextmanager
+def restore_archive_input(path):
+    """Resolve a ZIP or stage the complete archive for an incremental recovery point."""
+    from .incremental_backup import is_incremental_snapshot, reconstructed_snapshot
+
+    if is_incremental_snapshot(path):
+        with reconstructed_snapshot(path) as archive:
+            yield archive
+    else:
+        yield Path(path)
 
 
 def verify_full_backup(archive_path: Path) -> dict[str, Any]:
     """Verify paths, hashes, sizes and SQLite integrity without restoring."""
 
+    from .incremental_backup import is_incremental_snapshot
+
+    if is_incremental_snapshot(archive_path):
+        with restore_archive_input(archive_path) as archive:
+            return verify_full_backup(archive)
     archive_path = Path(archive_path).resolve()
     with zipfile.ZipFile(archive_path, "r") as archive:
         manifest, file_infos = _validated_manifest(archive)
         files = manifest["files"]
-        for name, expected in files.items():
-            actual_size, actual_hash = _hash_archive_member(archive, file_infos[name])
+        database_name = f"database/{DATABASE_FILE.name}"
+
+        def check_member(name, *, copy_to=None):
+            expected = files[name]
+            actual_size, actual_hash = _hash_archive_member(archive, file_infos[name], copy_to=copy_to)
             if actual_size != expected["size"]:
                 raise RuntimeError(f"备份文件大小不匹配: {name}")
             if not hmac.compare_digest(actual_hash, expected["sha256"]):
                 raise RuntimeError(f"备份文件校验失败: {name}")
+
+        for name in files:
+            if name != database_name:
+                check_member(name)
 
         if CONTENT_SOURCES_JSON_NAME in files:
             try:
@@ -895,13 +1032,12 @@ def verify_full_backup(archive_path: Path) -> dict[str, Any]:
             except (UnicodeError, ValueError, RecursionError) as exc:
                 raise RuntimeError("备份资料来源声明格式无效") from exc
 
-        database_name = f"database/{DATABASE_FILE.name}"
         with tempfile.TemporaryDirectory(prefix="mathbank-verify-", ignore_cleanup_errors=True) as temp:
             database_copy = Path(temp) / DATABASE_FILE.name
-            with archive.open(file_infos[database_name], "r") as source, database_copy.open(
-                "xb"
-            ) as output:
-                shutil.copyfileobj(source, output, length=1024 * 1024)
+            # Decompress the database just once. Never open the temporary copy
+            # with SQLite until the complete byte count and SHA have matched.
+            with database_copy.open("xb") as output:
+                check_member(database_name, copy_to=output)
             with closing(sqlite3.connect(database_copy)) as connection:
                 integrity = connection.execute("PRAGMA integrity_check").fetchone()
                 if not integrity or integrity[0] != "ok":
@@ -1467,9 +1603,9 @@ def restore_full_backup(
     never replaced. The return value remains the pre-restore backup Path.
     """
 
-    with acquire_runtime_lock(runtime_lock_path):
+    with acquire_runtime_lock(runtime_lock_path), restore_archive_input(archive_path) as archive:
         return _restore_full_backup_unlocked(
-            archive_path,
+            archive,
             database_path=database_path,
             uploads_dir=uploads_dir,
             metadata_path=metadata_path,

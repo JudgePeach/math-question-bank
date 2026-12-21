@@ -269,6 +269,7 @@ def _validate_layout(result: dict, page_info: dict, *, notes: list[str] | None =
             "bbox": bbox, "model_bbox": model_bbox, "native_box": native_box, **anchors, "candidate_ids": candidate_ids,
             "model_bbox_raw": item.get("model_bbox_raw", item.get("bbox")),
             "model_bbox_space": item.get("model_bbox_space", "page"),
+            **({"vector_labels_extended": True} if refined.get("vector_labels_extended") else {}),
             **({"model_region_bbox": item["model_region_bbox"]} if "model_region_bbox" in item else {}),
             "slot_id": slot_id if slot else "", "review_required": review or bool(overlap_warning) or background_used,
             "review_reason": reason if review else overlap_warning or (warnings[warning_start] if background_used else ""),
@@ -639,8 +640,11 @@ def enrich_pdf_with_figures(
                         # its exact insertion point, including identical slots.
                         figure["anchor_before"] = source[:slot["end"]]
                         figure["anchor_after"] = ""
+                    vector_options = ({"layout": (info, figure, figures)}
+                                      if not info.get("full_page_image") and any(
+                                          c.get("type") == "vector" for c in info["candidates"]) else {})
                     path = crop_pdf_figure(page, figure["bbox"], output_dir, url_prefix,
-                                           f"pdf_figure_{task_id}_{page_index}_{figure['id']}")
+                                           f"pdf_figure_{task_id}_{page_index}_{figure['id']}", **vector_options)
                     register_asset(path)
                     check_cancelled()
                     figure["image_path"] = path

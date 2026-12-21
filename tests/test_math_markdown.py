@@ -207,8 +207,8 @@ def test_parse_paper_postprocesses_future_imports_without_touching_database():
         }]
     }
 
-    with patch("main.resolve_text_provider", return_value=provider), patch(
-        "main.post_chat_completion", return_value=response
+    with patch("mathbank.paper_parse.resolve_text_provider", return_value=provider), patch(
+        "mathbank.paper_parse.post_chat_completion", return_value=response
     ), patch("main.get_current_curriculum", return_value={}):
         questions = parse_paper_text_internal("原始试卷文本", True)
 

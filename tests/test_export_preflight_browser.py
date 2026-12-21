@@ -1,6 +1,5 @@
-"""Real local export blocking and persisted preflight history, without model calls."""
+"""Real local export blocking and server preflight reports, without model calls."""
 import json
-from pathlib import Path
 
 from PIL import Image
 from test_preview_browser import browser, pytestmark  # noqa: F401
@@ -26,29 +25,31 @@ def test_missing_image_blocks_bundle_and_report_survives_workspace_redraw(browse
         PaperStore.cart=[{id:q.id,score:5,solution_space:0}];
         PaperStore.questionsMap[q.id]=q;
         Object.assign(PaperStore.meta,{paper_type:'exam',show_secret:false,show_notice:false});
-        localStorage.removeItem('mathbank_paper_export_preflights');
+        localStorage.setItem('mathbank_paper_export_preflights', JSON.stringify([{id:'1'.repeat(32),status:'passed'}]));
+        const original = window.fetch;
+        window.fetch = async (...args) => {
+            const response = await original(...args);
+            if (args[0] === '/api/paper/export/bundle') window.__blockedBundle = await response.clone().json();
+            return response;
+        };
         renderPaperCanvas();
         return true;
     })()""" % json.dumps(question))
     browser.settle()
     browser.evaluate('exportPaperBundle().then(()=>true)')
-    result = browser.evaluate("""(() => {
-        const history=JSON.parse(localStorage.getItem('mathbank_paper_export_preflights')||'[]');
-        return {history,text:document.getElementById('paperExportPreflightStatus')?.textContent,
-          cart:PaperStore.cart.map(q=>q.id)};
-    })()""")
-    assert len(result['history']) == 1 and result['history'][0]['status'] == 'blocked'
-    assert result['history'][0]['id'] in result['text']
+    result = browser.evaluate("""(() => ({
+        id: window.__blockedBundle.preflight.id,
+        cart: PaperStore.cart.map(q=>q.id),
+        hasHistory: !!document.getElementById('paperExportPreflightStatus')
+    }))()""")
     assert result['cart'] == [question['id']]
-    browser.evaluate('renderPaperCanvas();true')
+    assert result['hasHistory'] is False
+    browser.evaluate('renderPaperCanvas(); true')
     browser.settle()
-    selector = '#paperExportPreflightStatus button'
-    browser.command('scrollintoview', selector)
-    browser.settle()
-    browser.command('click', selector)
-    browser.command('wait', '--fn', "document.querySelector('#paperExportPreflightStatus pre')?.textContent.trim().startsWith('{')")
-    report = json.loads(browser.evaluate("document.querySelector('#paperExportPreflightStatus pre').textContent"))
-    assert report['id'] == result['history'][0]['id']
+    assert browser.evaluate("!document.getElementById('paperExportPreflightStatus')")
+    report = browser.evaluate("fetch('/api/paper/export/preflight/" + result["id"]
+                              + "').then(response=>response.json()).then(data=>data.preflight)")
+    assert report['id'] == result['id']
     assert report['errors'][0]['question_id'] == question['id']
     assert report['errors'][0]['field'] == 'content'
     assert report['status'] == 'blocked' and report['counts']['errors'] >= 1

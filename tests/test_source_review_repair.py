@@ -353,3 +353,37 @@ def test_patch_cannot_introduce_undecoded_private_use_glyphs_even_if_referee_wou
     result = run(state)
     assert not result["outputs"] and result["calls"] == 1 and result["recheck_calls"] == 0
     assert "缺字" in result["repairs"][item["id"]]["reason"]
+
+
+def test_pdf_locked_solution_ignores_other_field_and_rechecks_only_real_patch(state):
+    item = state.items[0]
+    item.update(retain_labelled_answer=True)
+    item["output"]["answer_markdown"] = item["original"]["answer_markdown"] = "原始解题过程。"
+    patch = proposal(item)
+    patch["patches"].extend([
+        {"field":"content", "before":"求值", "after":"求值"},
+        {"field":"answer_markdown", "before":"原始解题过程。", "after":"修改解答。"}])
+    state.responses = [response([], raw=json.dumps({"items":[patch],"evidence":"多余的说明不能作为最终核验依据。"})),
+                       response([verdict(item, "equivalent")])]
+    result = run(state, pdf_proposal=True)
+    assert result["calls"] == 2
+    assert result["outputs"][item["id"]]["answer_markdown"] == "原始解题过程。"
+    audit = result["repairs"][item["id"]]
+    assert audit["unchanged_patches"] == audit["ignored_answer_patches"] == 1
+    assert audit["ignored_summary"] and audit["history"][0]["patches"] == patch["patches"][:1]
+
+
+@pytest.mark.parametrize("case", ["overlap", "missing", "generic", "unknown", "summary_object"])
+def test_pdf_proposal_compatibility_does_not_accept_bad_identity_or_patch(state, case):
+    item = state.items[0]
+    item["retain_labelled_answer"] = True
+    patch = proposal(item)
+    if case in {"overlap", "missing"}:
+        value = "x-1" if case == "overlap" else "不存在"
+        patch["patches"].append({"field":"content", "before":value, "after":value})
+    if case == "unknown":
+        patch["id"] = "unknown"
+    packet = {"items":[patch], "evidence":{} if case == "summary_object" else "附加说明"}
+    state.responses = [response([], raw=json.dumps(packet))]
+    result = run(state, pdf_proposal=case!="generic")
+    assert not result["outputs"] and result["calls"] == 1

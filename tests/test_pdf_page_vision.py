@@ -673,3 +673,55 @@ def test_page_timeout_then_success_reports_actual_attempts(setup, monkeypatch):
     assert result["usage_complete"] is False
     assert [item["status"] for item in result["attempts"]] == ["failed", "succeeded"]
     assert any(item.get("retrying") for item in events)
+
+
+@pytest.mark.parametrize("damage", [
+    "求 $\ndfrac{1}{2}$、$\nsqrt{5}$ 和 $\ndfrac{1}{3}+\nsqrt{2}$。",
+    r"\begin{choices}\item 1\item \item 3\item 4\end{choices}",
+])
+@pytest.mark.parametrize("repeat", [False, True])
+def test_quality_feedback_only_retries_damaged_page(setup, monkeypatch, damage, repeat):
+    original = vision.post_chat_completion
+    good = r"已知 $\frac{1}{2}$，求 $\sqrt{2}$。"
+
+    def post(*args, **kwargs):
+        text = damage if not setup.calls or repeat else good
+        packet = dict(page_result(), markdown="private text " + text, figures=[])
+        setup.response["choices"][0]["message"]["content"] = json.dumps(packet)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(vision, "post_chat_completion", post)
+    result = call(setup, include_transcription_evidence=True)
+    assert result["visual_calls"] == len(setup.calls) == 2
+    before, after = [entry[1]["messages"][-1]["content"] for entry in setup.calls]
+    assert before[1:] == after[1:] and after[0]["text"].startswith(before[0]["text"] + "\n上次")
+    assert "private text" not in after[0]["text"]
+    assert result["layout"]["page_complete"] is not repeat
+    assert result["markdown"] == "private text " + (damage if repeat else good)
+    assert result["attempts"][0]["retrying"]
+    from mathbank.pdf_transcription_scopes import _verify_witness, _sha, _json
+    data = _verify_witness(result["_transcription_witness"])
+    assert data["request_inputs_sha256"] == _sha(_json(setup.calls[-1][1]))
+
+
+@pytest.mark.parametrize("text", [
+    r"\begin{choices}\item 1\item 2\item 3\end{choices}",
+    "第一行\n第二行 $x\nin A$，$a\ngeqslant b$",
+    "`$\ndfrac{1}{2}$ $\nsqrt{2}$ $\nsqrt{1}+\ndfrac{3}{4}$`",
+])
+def test_real_breaks_code_and_cross_page_choices_do_not_trigger_retry(setup, text):
+    result = call(setup, dict(page_result(), markdown=text, figures=[]))
+    assert len(setup.calls) == 1 and result["markdown"] == text
+
+
+def test_quality_feedback_does_not_rebind_a_changed_page(setup, monkeypatch):
+    original = vision.post_chat_completion
+    def post(*args, **kwargs):
+        response = original(*args, **kwargs)
+        Path(setup.image).write_bytes(b"different page")
+        return response
+    monkeypatch.setattr(vision, "post_chat_completion", post)
+    bad = dict(page_result(), markdown=r"\begin{choices}\item a\item \item b\end{choices}", figures=[])
+    with pytest.raises(ValueError, match="原页或高清图已变化"):
+        call(setup, bad, include_transcription_evidence=True)
+    assert len(setup.calls) == 1

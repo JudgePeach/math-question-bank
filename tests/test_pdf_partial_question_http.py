@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 from mathbank.ai_providers import resolve_text_provider
 from mathbank.database import SessionLocal, Question, engine
 import main
+from mathbank import document_pdf_worker, paper_parse
 
 root = Path.cwd().resolve()
 assert Path(main.__file__).resolve().parent == root
@@ -33,9 +34,9 @@ strategy = os.environ['MATHBANK_ISOLATED_PDF_STRATEGY']
 main.METADATA_CACHE = {'curriculum_version': 'A', 'curriculum': {'必修一': {'函数': ['函数值']}}}
 main.schedule_database_export = lambda *_a, **_k: None
 provider = resolve_text_provider('deepseek-flash', {'DEEPSEEK_API_KEY': 'fake-offline-only'})
-main.resolve_text_provider = lambda *_a, **_k: provider
+paper_parse.resolve_text_provider = document_pdf_worker.resolve_text_provider = lambda *_a, **_k: provider
 source = '一、解答题\n1. 第一题完整原文，请计算一加一。\n2. 第二题完整原文，请计算二加二。'
-main.inspect_and_extract_pdf = lambda *_a, **_k: {'pdf_type': 'scanned',
+document_pdf_worker.inspect_and_extract_pdf = lambda *_a, **_k: {'pdf_type': 'scanned',
     'pages': [{'page_index': 0, 'needs_ocr': True, 'markdown': ''}]}
 ocr_calls, split_calls = [], []
 def ocr(*_a, **_k):
@@ -69,7 +70,7 @@ def post(config, payload, **kwargs):
     assert config is provider and kwargs['retry_connection'] is False
     split_calls.append(1)
     return Reply()
-main.post_chat_completion = post
+paper_parse.post_chat_completion = document_pdf_worker.post_chat_completion = post
 with fitz.open() as pdf:
     page = pdf.new_page(width=300, height=400)
     page.insert_text((30, 40), 'Isolated PDF fixture')

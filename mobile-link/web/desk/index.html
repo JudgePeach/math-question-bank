@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MathBank Link · 设备配对</title>
+<link rel="icon" href="/logo.png"><link rel="stylesheet" href="/ui.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<header><div class="wrap nav">
+ <div class="brand"><img alt="" width="34" height="34" src="/logo.png">MathBank <span>Link</span></div>
+ <div class="local">仅本机可管理</div>
+ <button id="stop" type="button">停止助手</button>
+</div></header>
+<main class="wrap">
+ <div class="heading"><div><h1>手机连接</h1><p id="availability">配对一次，手机再次打开时会自动重连。</p></div><div class="state" id="state" role="status">正在准备</div></div>
+ <div id="warn" role="alert" hidden></div>
+ <div class="route-picker" id="modes" hidden>
+   <div><b>同一局域网</b><p>安卓扫码，免登录</p></div>
+   <select aria-label="电脑联网地址" id="network"></select>
+   <button id="useLan" class="primary">局域网扫码直连</button>
+   <button id="useTail">跨网 · Tailscale</button>
+   <button id="pause">暂停连接</button>
+ </div>
+ <section id="setup">
+  <div class="scene"><svg width="220" height="164" viewBox="0 0 220 164" fill="none" aria-hidden="true">
+   <circle cx="110" cy="82" r="71" fill="#DDEBFF"/><circle cx="110" cy="82" r="58" fill="#EAF3FF" stroke="#A7C4EA" stroke-dasharray="4 4"/>
+   <rect x="29" y="42" width="124" height="78" rx="9" fill="#173D70"/>
+   <rect x="34" y="47" width="114" height="68" rx="5" fill="white"/>
+   <path d="M44 61H78M44 71H68M44 81H76" stroke="#AFCCEB" stroke-width="4" stroke-linecap="round"/>
+   <path d="M69 101L128 60V101Z" fill="#DEEDFF" stroke="#2869B7" stroke-width="2.4" stroke-linejoin="round"/>
+   <path d="M24 121H158" stroke="#315784" stroke-linecap="round" stroke-width="6"/>
+   <rect x="159" y="57" width="39" height="67" rx="7" fill="#153C71"/>
+   <rect x="162.5" y="61" width="32" height="59" rx="4" fill="white"/>
+   <path d="M169 92L187 76V92Z" fill="#DEEDFF" stroke="#2869B7" stroke-width="2"/>
+   <path d="M169 100H187M169 106H180" stroke="#B8CEEC" stroke-width="3" stroke-linecap="round"/>
+   <circle cx="150" cy="81" r="13" fill="#087664"/><path d="M145 81L149 85L156 77" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg></div>
+  <div class="setupInfo"><h2 id="headline">正在连接 Tailscale</h2>
+   <p id="hint">首次启动需要为这台电脑授权。</p>
+   <a class="primary" id="login" target="_blank" rel="noopener noreferrer" hidden>登录 Tailscale</a>
+  </div>
+ </section>
+ <div class="columns" id="ready" hidden>
+  <section class="pair">
+   <h2>添加手机</h2>
+   <p class="sub" id="pairHelp">安卓用 MathBank Link 扫码，iPhone 先连接 Tailscale，再用相机扫码。</p>
+   <div class="qr" id="qrBox">
+    <img id="qr" width="202" height="202" alt="仅含题库私网地址的二维码" hidden>
+    <svg id="closed" width="88" height="88" viewBox="0 0 88 88" fill="none" aria-hidden="true">
+     <g stroke="#82a1c6" stroke-width="3.5" stroke-linecap="round"><path d="M11 29V16Q11 11 16 11H29M59 11H72Q77 11 77 16V29M77 59V72Q77 77 72 77H59M29 77H16Q11 77 11 72V59"/></g>
+     <rect x="30" y="41" width="28" height="21" rx="5" fill="#2863aa"/>
+     <path d="M35 41V35a9 9 0 0 1 18 0V41" stroke="#2863aa" stroke-width="4"/><path d="M44 50v4" stroke="white" stroke-width="4" stroke-linecap="round"/>
+    </svg>
+   </div>
+   <button id="window" class="primary">允许新配对</button>
+   <p id="timer">开启后 5 分钟内可申请配对。</p>
+   <div class="address"><span id="host"></span><button id="copy">复制地址</button></div>
+  </section>
+  <div>
+   <section id="pending" hidden>
+    <h2>确认配对</h2>
+    <p class="sub">确认手机显示相同的六位数，再允许连接。</p>
+    <div id="requests"></div>
+   </section>
+   <section class="known">
+    <div class="row"><h2>已授权设备</h2><span id="count">0 台</span></div>
+    <div id="devices"></div>
+    <div class="empty" id="empty">
+     <svg width="78" height="70" viewBox="0 0 78 70" stroke-linejoin="round" fill="none" aria-hidden="true">
+      <rect x="22" y="5" width="33" height="56" rx="7" stroke="#7b9bbf" stroke-width="2.5" fill="#eff6ff"/>
+      <path d="M33 11H44M35 55H42" stroke="#7b9bbf" stroke-width="3" stroke-linecap="round"/>
+      <path d="M29 38L47 23V38Z" stroke="#6a98ce" stroke-width="2" fill="#d2e6ff"/><circle cx="55" cy="48" r="12" fill="#2161ae"/><path d="M50 48H60M55 43V53" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+     </svg>
+     <strong>还没有配对的手机</strong><p>新申请会显示在这里，需由你在本机确认。</p>
+    </div>
+   </section>
+   <section class="notes"><h2>让手机访问题库</h2>
+    <ol><li>在这台 Mac 上启动本地题库，保持电脑联网和唤醒。</li><li>在已授权设备中点「题库权限」，按需允许查题、组卷或编辑。</li><li>手机点「测速」刷新权限。回到电脑可在「试卷记录」接续暂存的选题。</li></ol>
+   </section>
+  </div>
+ </div>
+ <footer>关闭窗口后助手仍会运行。请从程序坞重新打开，或按 ⌘Q 退出。配对和权限会保留。</footer>
+</main>
+<dialog id="confirm"><h2 id="confirmTitle"></h2><p id="confirmInfo"></p><div class="actions"><button id="cancel">取消</button><button id="yes" class="danger">确认</button></div></dialog>
+<dialog id="permissions"><h2 id="who">题库权限</h2><p>从上到下依次增加权限。默认只能看演示题。</p>
+ <div id="levels"></div>
+ <div class="actions"><button id="noScope">取消</button><button class="primary" id="applyScope">保存权限</button></div>
+</dialog>
+</body></html>

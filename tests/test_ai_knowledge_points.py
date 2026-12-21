@@ -5,6 +5,7 @@ import re
 from types import SimpleNamespace
 
 import pytest
+from mathbank import ai_question_api
 
 from mathbank.ai_knowledge_points import (
     annotate_ai_knowledge_points, build_ai_knowledge_prompt, load_ai_knowledge_catalog,
@@ -80,13 +81,13 @@ def test_duplicate_points_and_non_list_are_dropped_with_bounded_local_warnings()
     assert question["knowledge_points"] == [] and question["knowledge_point_warnings"]
 
 
-def test_same_single_question_post_returns_points_and_coarse_form(monkeypatch, db_session):
+def test_same_single_question_post_returns_points_and_coarse_form(monkeypatch, client):
     import main
     provider = SimpleNamespace(api_key="isolated", api_base="https://example.invalid/v1", model_name="isolated",
                                credential_label="isolated", reasoning_effort=None, provider_code="test")
-    monkeypatch.setattr(main, "resolve_text_provider", lambda *_: provider)
+    monkeypatch.setattr(ai_question_api, "resolve_text_provider", lambda *_: provider)
     monkeypatch.setattr(main, "get_current_curriculum", lambda: {"必修一": {"函数": ["概念"]}})
-    monkeypatch.setattr(main, "load_ai_knowledge_catalog", lambda *_: deepcopy(CATALOG))
+    monkeypatch.setattr(ai_question_api, "load_ai_knowledge_catalog", lambda *_: deepcopy(CATALOG))
     calls = []
     def post(_provider, payload, **_kwargs):
         calls.append(payload)
@@ -96,8 +97,8 @@ def test_same_single_question_post_returns_points_and_coarse_form(monkeypatch, d
             "compulsory": "必修一", "chapter": "函数", "knowledge": "概念", "question_form": "choice",
             "knowledge_points": [point(), point(code="unknown")]
         }, ensure_ascii=False)}}]})
-    monkeypatch.setattr(main, "post_chat_completion", post)
-    result = main.ai_classify("研究函数$f(x)$。", "原解使用导数。", "", db_session)
+    monkeypatch.setattr(ai_question_api, "post_chat_completion", post)
+    result = client.post("/api/ai/classify", data={'content': '研究函数$f(x)$。', 'answer_markdown': '原解使用导数。'}, headers={"X-Local-Token": main.LOCAL_TOKEN}).json()
     assert result["status"] == "success" and result["question_form"] == "choice"
     assert len(calls) == 1 and "local:teacher-function" in calls[0]["messages"][0]["content"]
     assert result["knowledge_points"][0]["status"] == "confirmed"
@@ -120,25 +121,25 @@ def test_word_metadata_keeps_source_and_bad_points_without_full_source_fallback(
     assert questions[0]["knowledge_point_warnings"]
 
 
-def test_single_question_rejects_stale_curriculum_before_request(monkeypatch, db_session):
+def test_single_question_rejects_stale_curriculum_before_request(monkeypatch, client):
     import main
     provider = SimpleNamespace(api_key="isolated", api_base="https://example.invalid/v1", model_name="isolated",
                                credential_label="isolated", reasoning_effort=None, provider_code="test")
-    monkeypatch.setattr(main, "resolve_text_provider", lambda *_: provider)
+    monkeypatch.setattr(ai_question_api, "resolve_text_provider", lambda *_: provider)
     monkeypatch.setattr(main, "get_active_version_code", lambda: "A")
-    monkeypatch.setattr(main, "post_chat_completion", lambda *_a, **_k: pytest.fail("Stale version must not spend an API request"))
-    result = main.ai_classify("函数$f(x)$", "", "", db_session, "B")
+    monkeypatch.setattr(ai_question_api, "post_chat_completion", lambda *_a, **_k: pytest.fail("Stale version must not spend an API request"))
+    result = client.post("/api/ai/classify", data={'content': '函数$f(x)$', 'expected_version_code': 'B'}, headers={"X-Local-Token": main.LOCAL_TOKEN})
     assert result.status_code == 409
 
 
 @pytest.mark.parametrize("knowledge", ["概念", "模型合并的小节", None])
-def test_single_request_normalizes_unique_placement_and_keeps_usable_points(monkeypatch, db_session, knowledge):
+def test_single_request_normalizes_unique_placement_and_keeps_usable_points(monkeypatch, client, knowledge):
     import main
     provider = SimpleNamespace(api_key="isolated", api_base="https://example.invalid/v1", model_name="isolated",
                                credential_label="isolated", reasoning_effort=None, provider_code="test")
-    monkeypatch.setattr(main, "resolve_text_provider", lambda *_: provider)
+    monkeypatch.setattr(ai_question_api, "resolve_text_provider", lambda *_: provider)
     monkeypatch.setattr(main, "get_current_curriculum", lambda: {"选修二": {"4. 函数": ["概念"]}})
-    monkeypatch.setattr(main, "load_ai_knowledge_catalog", lambda *_: deepcopy(CATALOG))
+    monkeypatch.setattr(ai_question_api, "load_ai_knowledge_catalog", lambda *_: deepcopy(CATALOG))
     calls = []
     def post(*_args, **_kwargs):
         calls.append(True)
@@ -146,8 +147,8 @@ def test_single_request_normalizes_unique_placement_and_keeps_usable_points(monk
             "compulsory": "选择性必修第二册", "chapter": "函数", "knowledge": knowledge,
             "question_form": "detailed_answer", "knowledge_points": [point()]
         }, ensure_ascii=False)}}]})
-    monkeypatch.setattr(main, "post_chat_completion", post)
-    result = main.ai_classify("研究函数$f(x)$。", "", "", db_session)
+    monkeypatch.setattr(ai_question_api, "post_chat_completion", post)
+    result = client.post("/api/ai/classify", data={'content': '研究函数$f(x)$。'}, headers={"X-Local-Token": main.LOCAL_TOKEN}).json()
     assert result["status"] == "success" and calls == [True]
     assert (result["compulsory"], result["chapter"]) == ("选修二", "4. 函数")
     assert result["knowledge"] == ("概念" if knowledge == "概念" else "")
@@ -155,14 +156,15 @@ def test_single_request_normalizes_unique_placement_and_keeps_usable_points(monk
 
 
 @pytest.mark.parametrize("source_format", ["tex", "markdown"])
-def test_source_import_returns_valid_points_from_its_existing_single_post(monkeypatch, source_format):
+def test_source_import_returns_valid_points_from_its_existing_single_post(client, monkeypatch, source_format):
     import main
+    from mathbank import document_text_api
     provider = SimpleNamespace(api_key="isolated", api_base="https://example.invalid/v1", model_name="isolated",
                                credential_label="isolated", provider_label="isolated",
                                reasoning_effort=None, provider_code="test")
-    monkeypatch.setattr(main, "resolve_text_provider", lambda *_: provider)
+    monkeypatch.setattr(document_text_api, "resolve_text_provider", lambda *_: provider)
     monkeypatch.setattr(main, "get_current_curriculum", lambda: {"必修一": {"函数": []}})
-    monkeypatch.setattr(main, "load_ai_knowledge_catalog", lambda *_: deepcopy(CATALOG))
+    monkeypatch.setattr(document_text_api, "load_ai_knowledge_catalog", lambda *_: deepcopy(CATALOG))
     calls = []
     def post(_provider, payload, **_kwargs):
         calls.append(payload)
@@ -172,8 +174,11 @@ def test_source_import_returns_valid_points_from_its_existing_single_post(monkey
                 "difficulty": "challenge", "referenced_images": [],
                 "knowledge_points": [point(evidence="函数"), point(code="invented", evidence="函数")]}]
         }, ensure_ascii=False)}}]})
-    monkeypatch.setattr(main, "post_chat_completion", post)
-    result = main.ai_parse_paper("1. 研究函数的定义。", "孤立试卷", "{}", "false", source_format)
+    monkeypatch.setattr(document_text_api, "post_chat_completion", post)
+    response = client.post("/api/ai/parse-paper", headers={"X-Local-Token": main.LOCAL_TOKEN},
+                           data={"latex_content": "1. 研究函数的定义。", "paper_title": "孤立试卷", "source_format": source_format})
+    assert response.status_code == 200, response.text
+    result = response.json()
     assert isinstance(result, dict) and result["status"] == "success"
     assert len(calls) == 1 and "local:teacher-function" in calls[0]["messages"][0]["content"]
     question = result["questions"][0]
@@ -184,14 +189,15 @@ def test_source_import_returns_valid_points_from_its_existing_single_post(monkey
 
 @pytest.mark.parametrize("source_format", ["tex", "markdown"])
 @pytest.mark.parametrize("evidence_kind", ["token", "tag"])
-def test_source_import_restores_formula_lock_evidence_before_point_validation(monkeypatch, source_format, evidence_kind):
+def test_source_import_restores_formula_lock_evidence_before_point_validation(client, monkeypatch, source_format, evidence_kind):
     import main
+    from mathbank import document_text_api
     provider = SimpleNamespace(api_key="isolated", api_base="https://example.invalid/v1", model_name="isolated",
                                credential_label="isolated", provider_label="isolated",
                                reasoning_effort=None, provider_code="test")
-    monkeypatch.setattr(main, "resolve_text_provider", lambda *_: provider)
+    monkeypatch.setattr(document_text_api, "resolve_text_provider", lambda *_: provider)
     monkeypatch.setattr(main, "get_current_curriculum", lambda: {"必修一": {"函数": []}})
-    monkeypatch.setattr(main, "load_ai_knowledge_catalog", lambda *_: deepcopy(CATALOG))
+    monkeypatch.setattr(document_text_api, "load_ai_knowledge_catalog", lambda *_: deepcopy(CATALOG))
     calls = []
     def post(_provider, payload, **_kwargs):
         calls.append(payload)
@@ -205,8 +211,11 @@ def test_source_import_restores_formula_lock_evidence_before_point_validation(mo
                 "category_compulsory": "必修一", "category_chapter": "函数", "category_knowledge": "",
                 "difficulty": "challenge", "referenced_images": [], "knowledge_points": [point(evidence=evidence)]}]
         }, ensure_ascii=False)}}]})
-    monkeypatch.setattr(main, "post_chat_completion", post)
-    result = main.ai_parse_paper("1. 已知$f(x)=x^2$，研究其定义。", "孤立试卷", "{}", "false", source_format)
+    monkeypatch.setattr(document_text_api, "post_chat_completion", post)
+    response = client.post("/api/ai/parse-paper", headers={"X-Local-Token": main.LOCAL_TOKEN},
+                           data={"latex_content": "1. 已知$f(x)=x^2$，研究其定义。", "paper_title": "孤立试卷", "source_format": source_format})
+    assert response.status_code == 200, response.text
+    result = response.json()
     assert isinstance(result, dict) and result["status"] == "success"
     assert len(calls) == 1
     question = result["questions"][0]

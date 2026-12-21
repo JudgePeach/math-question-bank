@@ -27,9 +27,12 @@ from mathbank.content_locks import (
 )
 from mathbank.paths import TEST_UPLOADS_DIR, UPLOADS_DIR
 from mathbank.document_requests import DOCUMENT_AI_TIMEOUT_SECONDS
+from mathbank.import_formula_review import EMPTY_DENOMINATOR, FORMULA_REASON, has_formula_gap, pdf_detail_evidence
 from mathbank.source_review_images import prepare_candidate_images, _references
 from mathbank.source_review_results import parse_review_response
 from mathbank.source_review_repair import MAX_EXTRA_CALLS, RepairStopped, output_hash, repair_verified_differences
+from mathbank.import_integrity import STRUCTURE_REASON, structural_gap
+from mathbank.pdf_review_plan import pending_layout, prioritize
 from mathbank.pdf_symbol_risks import SYMBOL_RISK_REASONS, bound_symbol_risk_hints
 from mathbank.task_manager import TaskCancelled
 
@@ -62,6 +65,7 @@ _INVALID_REASONS = {
     "invalid_verdict": "本题核验结论的原题号、页码、逐项判断或依据无效，保留原核对提示。",
 }
 _REVIEWABLE_REASONS = {
+    FORMULA_REASON, EMPTY_DENOMINATOR, STRUCTURE_REASON,
     POSITION_REASON,
     "原版答案文字或公式位置与原文未能完整对应，请对照原文核对。",
     "原文公式定位信息不完整，请对照原文核对。",
@@ -178,7 +182,8 @@ def _locally_eligible(source: str, output: str) -> bool:
     return _local_block_reason(source, output) is None
 
 
-def _visual_block_reason(source: str, output: str, *, allow_image_changes: bool = False) -> str | None:
+def _visual_block_reason(source: str, output: str, *, allow_image_changes: bool = False,
+                         allow_formula_draft: bool = False) -> str | None:
     """Reject unusable evidence, not the formula difference being adjudicated."""
     if "MATHBANKGUARDSYMBOL" in source + output or _REFERENCE.search(source + "\n" + output):
         return "source_evidence_missing"
@@ -190,7 +195,7 @@ def _visual_block_reason(source: str, output: str, *, allow_image_changes: bool 
         if any("插图" in match.group() or "img" in match.group().lower()
                for match in _UNCERTAIN_TEXT.finditer(value)):
             return "figure_risk"
-    if _UNCERTAIN_TEXT.search(output):
+    if not allow_formula_draft and (_UNCERTAIN_TEXT.search(output) or has_formula_gap(output)):
         return "formula_difference"
     source_images = _image_positions(source, _formulas(source))
     output_images = _image_positions(output, _formulas(output))
@@ -210,8 +215,10 @@ def _candidate(index: int, question: dict, diagnostics: dict, *, allow_image_cha
     if not isinstance(diagnostics, dict):
         return None
     review = question.get("source_review")
-    if (not isinstance(review, dict) or review.get("required") is not True
-            or not _reviewable_reasons(review.get("reasons"))):
+    if not isinstance(review, dict) or review.get("required") is not True:
+        return None
+    mixed = not _reviewable_reasons(review.get("reasons"))
+    if mixed and not pending_layout(index, question, diagnostics, _reviewable_reasons):
         return None
     symbol_hints = None
     if set(review["reasons"]) & SYMBOL_RISK_REASONS:
@@ -257,7 +264,8 @@ def _candidate(index: int, question: dict, diagnostics: dict, *, allow_image_cha
                for other in all_matches) != 1:
             return None
         field_output = output if match["field"] == "content" else answer_output.replace("[EXTRACTED_ORIGINAL]", "").strip()
-        if _visual_block_reason(source, field_output, allow_image_changes=allow_image_changes) is not None:
+        if _visual_block_reason(source, field_output, allow_image_changes=allow_image_changes,
+                allow_formula_draft=bool(review.get("formula_focus") and FORMULA_REASON in review["reasons"])) is not None:
             return None
     source = stem["source_excerpt"]
     answer_source = answers[0]["source_excerpt"] if answers else ""
@@ -273,10 +281,18 @@ def _candidate(index: int, question: dict, diagnostics: dict, *, allow_image_cha
         return None
     result = {"id": f"item_{index + 1:03d}", "question_index": index, "source_number": number,
               "source_pages": sorted(pages), "source_excerpt": source, "output": output}
+    if number in diagnostics.get("pdf_labelled_answers_matched", []):
+        result["retain_labelled_answer"] = True
+    if mixed:
+        result["layout_review_pending"] = True
+    if STRUCTURE_REASON in review["reasons"]:
+        result["check_structure"] = True
     if answers:
         result.update(source_answer_excerpt=answer_source, output_answer=answer_output.replace("[EXTRACTED_ORIGINAL]", "").strip())
     if symbol_hints is not None:
         result["visual_symbol_risks"] = symbol_hints
+    if review.get("formula_focus") and FORMULA_REASON in review["reasons"]:
+        result["formula_focus"] = deepcopy(review["formula_focus"])
     return result
 
 
@@ -367,12 +383,40 @@ def _cached_excerpt_matches(candidate: dict, diagnostics: dict, baseline: dict) 
     return bool(actual_pages) and actual_pages <= set(candidate["source_pages"]) <= nonempty_pages
 
 
+def _keeps_aligned_math(item, output, diagnostics):
+    """A visual rewrite must not undo text bound to original glyphs."""
+    from collections import Counter
+    protected = {e["formula_sha256"] for e in diagnostics.get("pdf_transcript_alignment", [])
+                 if e.get("formula_sha256") and e.get("page_number") in item["source_pages"]}
+    lines = {e["line_sha256"] for e in diagnostics.get("pdf_transcript_alignment", [])
+             if e.get("line_sha256") and e.get("page_number") in item["source_pages"]}
+    if not protected and not lines:
+        return True
+
+    def counts(body):
+        result=Counter(key for f in _formulas(body)
+                       if (key := hashlib.sha256(f.formula.encode()).hexdigest()) in protected)
+        if lines:
+            result.update(key for row in body.splitlines()
+                          if (key := hashlib.sha256(row.strip().encode()).hexdigest()) in lines)
+        return result
+
+    for field in ("content", "answer_markdown"):
+        if item["output"][field] != output[field]:
+            expected = counts(item["original"][field]) & counts(item["output"][field])
+            if expected - counts(output[field]):
+                return False
+    return True
+
+
 def _snapshot(questions: list, diagnostics: dict, indices: list[int], source_pages=None) -> str:
     data = {"question_count": len(questions), "questions": [{"index": index, "content": questions[index].get("content"),
             "answer_markdown": questions[index].get("answer_markdown"), "source_review": questions[index].get("source_review")}
             for index in indices],
             "source_matches": diagnostics.get("source_matches"), "pdf_review_items": diagnostics.get("pdf_review_items"),
-            "source_pages": source_pages}
+            "source_pages": source_pages, "aligned_math": diagnostics.get("pdf_transcript_alignment"),
+            "issues": diagnostics.get("unmatched_source"),
+            "labelled_answers": diagnostics.get("pdf_labelled_answers_matched")}
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
@@ -479,7 +523,21 @@ def _verification_prompt(candidates, baseline, image_evidence=None):
     if baseline is not None:
         for item in prompt_items:
             item["evidence_reused"] = True
-    return prompts.build_pdf_source_verification_prompt(prompt_items)
+    prompt = prompts.build_pdf_source_verification_prompt(prompt_items)
+    if any(item.get("retain_labelled_answer") for item in candidates):
+        prompt += ("\nretain_labelled_answer 表示本题完整保留了逐页转录的【答案】和【解析】。"
+                   "【标注】【知识点】等教学标签不属于原解，省略它们不算漏答。仍须对照原页核验所有解答细节。"
+                   "若原页自身前后矛盾，忠实转录应按一致处理，不得按数学推导改正原页。")
+    if any(item.get("formula_focus") for item in candidates):
+        prompt += ("\n候选中的[公式待核对]、[文字待核对]等并非原件内容。逐字检查标记旁的完整数学式与标点。"
+                   "候选仍带标记时不能判 equivalent。原件清晰却存在标记或多抄少抄时判 different，指出具体差异并将对应检查置为 false。"
+                   "不得仅因已经标了疑点就视为正确，不确定时仍须判 uncertain。")
+    if any(item.get("check_structure") for item in candidates):
+        prompt += "\n逐个核对题干原页的选项和小问，缺一项即不完整。不得把下一道题、答案中的分步或页码当作小问。"
+    if any(item.get("layout_review_pending") for item in candidates):
+        prompt += ("\nlayout_review_pending 表示本机仍保留版面疑点。照常核对全部六项，包括配图。"
+                   "若题文或原解有识别错误，具体说明原页字形和位置。不要依据推理修正原卷自身的笔误或矛盾。")
+    return prompt
 
 
 def _text_chars(content) -> int:
@@ -496,7 +554,7 @@ def _planned_text_chars(candidates, baseline, image_evidence) -> int:
 def verify_pdf_source_suspicions(
     questions: list[dict], diagnostics: dict, page_urls: list[str], page_numbers: list[int], *,
     check_cancelled: Callable[[], None] = _no_cancel, source_pages: list[dict] | None = None,
-    candidate_image_paths=(), progress=lambda message: None,
+    candidate_image_paths=(), progress=lambda message: None, pdf_bytes=None,
 ) -> dict:
     """Check bounded batches once each; errors retain unresolved review details."""
     check_cancelled()
@@ -518,13 +576,14 @@ def verify_pdf_source_suspicions(
             report["skipped_reasons"] = [_skipped_entry(index, questions[index], diagnostics, "source_evidence_missing") for index in required]
             report["notes"] = ["首次页面识别缓存无法完整对应原页，已保留人工核对；未重新识图。"]
             return report
-    for index in required:
+    for index in prioritize(questions, required):
         check_cancelled()
         candidate = _candidate(index, questions[index], diagnostics, allow_image_changes=True)
         if candidate is None:
             report["skipped_reasons"].append(_skipped_entry(index, questions[index], diagnostics))
             continue
-        if baseline is not None and not _cached_excerpt_matches(candidate, diagnostics, baseline):
+        if ((baseline is None and candidate.get("layout_review_pending"))
+                or (baseline is not None and not _cached_excerpt_matches(candidate, diagnostics, baseline))):
             report["skipped_reasons"].append(_skipped_entry(index, questions[index], diagnostics, "source_evidence_missing"))
             continue
         single_images = _candidate_images([candidate], candidate_image_paths)
@@ -555,6 +614,7 @@ def verify_pdf_source_suspicions(
     for candidates in batches:
         check_cancelled()
         batch_report = _verify_candidate_batch(questions, diagnostics, candidates, page_urls, page_numbers,
+                                                pdf_bytes=pdf_bytes,
                                                 check_cancelled=check_cancelled, source_pages=source_pages, baseline=baseline,
                                                 candidate_image_paths=candidate_image_paths,
                                                 repair_budget=repair_budget, progress=progress)
@@ -564,6 +624,10 @@ def verify_pdf_source_suspicions(
             if key in batch_report:
                 report[key] = report.get(key, 0) + batch_report[key]
         report["items"].extend(batch_report["items"])
+        if batch_report.get("detail_pages"):
+            report.setdefault("detail_pages", []).extend(batch_report["detail_pages"])
+        if batch_report.get("option_detail_pages"):
+            report.setdefault("option_detail_pages", []).extend(batch_report["option_detail_pages"])
         report["invalid_items"].extend(batch_report["invalid_items"])
         report["notes"].extend(batch_report["notes"])
         for key, value in batch_report["usage"].items():
@@ -578,7 +642,7 @@ def verify_pdf_source_suspicions(
 
 def _verify_candidate_batch(questions, diagnostics, candidates, page_urls, page_numbers, *,
                             check_cancelled, source_pages, baseline, candidate_image_paths,
-                            repair_budget=None, progress=lambda message: None):
+                            repair_budget=None, progress=lambda message: None, pdf_bytes=None):
     """Execute one batch once; a failed batch never retries or erases evidence."""
     required = [index for index, q in enumerate(questions)
                 if isinstance(q, dict) and isinstance(q.get("source_review"), dict) and q["source_review"].get("required") is True]
@@ -602,7 +666,19 @@ def _verify_candidate_batch(questions, diagnostics, candidates, page_urls, page_
         if not _complete_images(image_evidence):
             raise _VerificationError("候选图片证据不完整，未发起核验")
         prompt = _verification_prompt(candidates, baseline, image_evidence)
-        content = [{"type": "text", "text": prompt}, *page_content, *image_evidence["messages"]]
+        details = pdf_detail_evidence(pdf_bytes, candidates, check_cancelled)
+
+        def precision_views(numbers):
+            return [part for page in sorted(numbers) if page in details for part in details[page]["messages"]]
+
+        content = [{"type": "text", "text": prompt}, *page_content,
+                   *precision_views(wanted_pages), *image_evidence["messages"]]
+        if details and _text_chars(content) > MAX_TOTAL_CHARS:
+            details.clear()
+            content = [{"type": "text", "text": prompt}, *page_content, *image_evidence["messages"]]
+        if details:
+            report["detail_pages"] = sorted(details)
+            report["option_detail_pages"] = [n for n in sorted(details) if details[n].get("option_row")]
         if _text_chars(content) > MAX_TOTAL_CHARS:
             raise _VerificationError("完整核验请求超过文字额度")
         payload = {"model": provider.model_name, "messages": [{"role": "user", "content": content}],
@@ -649,6 +725,16 @@ def _verify_candidate_batch(questions, diagnostics, candidates, page_urls, page_
         except Exception as exc:
             raise _VerificationError("核验结果无法解析") from exc
         decisions, invalid_items = _valid_decisions(parsed, candidates)
+        # A missing formula can enter the correction flow but it can never
+        # pass the first referee unchanged, even on a false "equivalent".
+        for item in candidates:
+            decision = decisions.get(item["id"])
+            if (decision and decision["decision"] == "equivalent"
+                    and (any(has_formula_gap(item.get(k)) for k in ("output", "output_answer"))
+                         or structural_gap(item["source_excerpt"], item["output"]))):
+                decisions[item["id"]] = {**decision, "decision": "uncertain",
+                    "checks": {**decision["checks"], "complete_content": False},
+                    "evidence": "候选仍含未恢复的公式或字符，无法确认原文完整。"}
         check_cancelled()
         if page_evidence_hash != hashlib.sha256(json.dumps(_page_messages(page_urls, page_numbers, wanted_pages), sort_keys=True).encode()).hexdigest():
             raise _VerificationError("核验期间原页图像已变化，旧结果未采用")
@@ -680,7 +766,8 @@ def _verify_candidate_batch(questions, diagnostics, candidates, page_urls, page_
             if not _complete_images(images):
                 raise RepairStopped("修正候选图片证据不完整，未继续请求。")
             pages_needed = set().union(*(set(item["source_pages"]) for item in changed))
-            return [*_page_messages(page_urls, page_numbers, pages_needed), *images["messages"]]
+            return [*_page_messages(page_urls, page_numbers, pages_needed),
+                    *precision_views(pages_needed), *images["messages"]]
 
         def recheck_content(items):
             changed = revised_candidates(items)
@@ -690,12 +777,19 @@ def _verify_candidate_batch(questions, diagnostics, candidates, page_urls, page_
         def validate_repair(item, output):
             if sum(len(value) for value in [*item["original"].values(), *output.values()]) > MAX_ITEM_CHARS:
                 raise RepairStopped("修正后的完整题文超出单题核验额度。")
+            if item.get("retain_labelled_answer") and output["answer_markdown"] != item["output"]["answer_markdown"]:
+                raise RepairStopped("原解已有逐字依据，不接受对该字段的改写。")
+            if structural_gap(item["original"]["content"], output["content"]):
+                raise RepairStopped("修正后选项或小问仍不完整，未采用。")
+            if not _keeps_aligned_math(item, output, diagnostics):
+                raise RepairStopped("模型建议与原页字形或分数线证据冲突，已保留原式，请对照原页核对。")
             if any(_visual_block_reason(item["original"][field], output[field], allow_image_changes=True)
                    for field in ("content", "answer_markdown")):
                 raise RepairStopped("修正后仍有来源、缺字或图片完整性问题，未采用。")
 
         repair = repair_verified_differences([
-            {key: item[key] for key in ("id", "source_number", "source_pages")} | {
+            {key: item[key] for key in ("id", "source_number", "source_pages", "retain_labelled_answer")
+             if key in item} | {
                 "original": {"content": item["source_excerpt"], "answer_markdown": item.get("source_answer_excerpt", "")},
                 "output": {"content": item["output"], "answer_markdown": item.get("output_answer", "")}}
             for item in candidates], decisions, provider=provider, request=post_chat_completion,
@@ -704,7 +798,7 @@ def _verify_candidate_batch(questions, diagnostics, candidates, page_urls, page_
             validate_output=validate_repair, check_evidence=check_repair_evidence,
             check_cancelled=check_cancelled, budget=repair_budget if repair_budget is not None else {"remaining": MAX_EXTRA_CALLS},
             max_chars=MAX_TOTAL_CHARS, max_output_tokens=MAX_OUTPUT_TOKENS, progress=progress,
-            timeout_seconds=DOCUMENT_AI_TIMEOUT_SECONDS)
+            timeout_seconds=DOCUMENT_AI_TIMEOUT_SECONDS, pdf_proposal=True)
         report["calls"] += repair["calls"]
         if repair["repairs"]:
             report.update(repair_calls=repair["repair_calls"], recheck_calls=repair["recheck_calls"], repaired=0)
@@ -734,7 +828,11 @@ def _verify_candidate_batch(questions, diagnostics, candidates, page_urls, page_
                                     candidate_image_evidence_hash=image_evidence["fingerprint"])
             if baseline is not None:
                 verification.update(evidence_reused=True, source_baseline_hash=baseline["hash"])
+            if details:
+                verification["detail_sha256"] = {str(n): details[n]["hashes"] for n in candidate["source_pages"] if n in details}
             if decision["decision"] == "equivalent":
+                verification["verified_output_sha256"] = output_hash({
+                    key: questions[index].get(key, "") for key in ("content", "answer_markdown")})
                 if candidate["id"] in repair["outputs"]:
                     corrected = repair["outputs"][candidate["id"]]
                     staged_outputs[index] = corrected

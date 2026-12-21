@@ -27,6 +27,7 @@ from mathbank.document_projects import DocumentProjectStore
 from mathbank.document_task_store import DocumentTaskStore, DurableDocumentTasks
 from mathbank.ai_providers import resolve_text_provider
 import main
+from mathbank import document_pdf_worker, paper_parse
 from mathbank.database import SessionLocal, Question, engine
 
 ROOT = Path.cwd().resolve()
@@ -40,7 +41,7 @@ CURRICULUM = {"必修二": {"9. 统计": ["9.2 用样本估计总体"]}}
 main.METADATA_CACHE = {"curriculum_version": "A", "curriculum": CURRICULUM}
 main.schedule_database_export = lambda *_a, **_k: None
 provider = resolve_text_provider("deepseek-flash", {"DEEPSEEK_API_KEY": "fake-offline-only"})
-main.resolve_text_provider = lambda *_a, **_k: provider
+paper_parse.resolve_text_provider = document_pdf_worker.resolve_text_provider = lambda *_a, **_k: provider
 main.DOCUMENT_TASKS.shutdown()
 task_store = DocumentTaskStore(ROOT / ".system_generated" / "document_tasks")
 main.DOCUMENT_TASK_STORE = task_store
@@ -74,7 +75,7 @@ hybrid_parallel.request_pdf_parallel_split = forbidden
 parse_cache.run_project_legacy_parse = forbidden
 
 source = "一、解答题\n1. 识图原文甲：请计算一加一。\n2. 识图原文乙：请计算二加二。"
-main.inspect_and_extract_pdf = lambda *_a, **_k: {
+document_pdf_worker.inspect_and_extract_pdf = lambda *_a, **_k: {
     "pdf_type": "scanned", "pages": [{"page_index": 0, "needs_ocr": True, "markdown": ""}]}
 ocr_calls = []
 def ocr(path, **kwargs):
@@ -128,7 +129,7 @@ def post(config, payload, **kwargs):
         reply.headers = {"Retry-After": "0"}
         return reply
     return Reply()
-main.post_chat_completion = post
+paper_parse.post_chat_completion = document_pdf_worker.post_chat_completion = post
 
 with fitz.open() as pdf:
     page = pdf.new_page(width=300, height=400)

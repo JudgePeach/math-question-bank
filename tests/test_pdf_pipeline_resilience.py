@@ -81,7 +81,7 @@ def test_pdf_user_title_takes_precedence_over_detected_heading(monkeypatch):
     main.DOCUMENT_TASKS.create(task_id, document_type="pdf", temp_assets=[],
                               document_input={"options": {"paper_title": "教师指定标题"}})
     monkeypatch.setattr(main, "ocr_pdf_page_image", lambda *_a, **_k: "1. 计算 $1+1$。")
-    monkeypatch.setattr(main, "extract_title_from_latex", lambda _source: "原卷识别标题")
+    monkeypatch.setattr("mathbank.document_pdf_worker.extract_title_from_latex", lambda _source: "原卷识别标题")
     monkeypatch.setattr(main, "parse_paper_text_internal", lambda *_a, **_k: [
         {"content": "计算 $1+1$。", "answer_markdown": ""}])
     try:
@@ -147,7 +147,7 @@ def test_resume_reuses_accepted_split_after_postprocessing_failure(monkeypatch):
     task_id = "resume-split-" + uuid4().hex
     raw = pdf_bytes(count=1)
     main.DOCUMENT_TASKS.create(task_id, document_type="pdf", temp_assets=[])
-    monkeypatch.setattr(main, "inspect_and_extract_pdf", lambda *_a, **_k: {"pages": [
+    monkeypatch.setattr("mathbank.document_pdf_worker.inspect_and_extract_pdf", lambda *_a, **_k: {"pages": [
         {"page_index": 0, "markdown": "1. 计算 $1+1$。", "needs_ocr": False}]})
     split_calls = []
     monkeypatch.setattr(main, "parse_paper_text_internal", lambda *_a, **_k: split_calls.append(True) or [

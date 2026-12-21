@@ -77,3 +77,14 @@ def test_answer_sheet_has_bounded_question_figure_location():
     assert diagnostic["question_id"] == "81"
     assert str(diagnostic["question_number"]) == "15"
     assert diagnostic["field"] == "figure"
+
+
+def test_long_file_line_log_preserves_first_failure_before_truncation(tmp_path):
+    error = './paper.tex:6: Missing $ inserted.\nl.6 x_\n'
+    log = 'header\n' * 1500 + error + 'filler\n' * 1500 + '! Emergency stop.\n'
+    Path(tmp_path, 'paper.log').write_text(log)
+    retained = paper._latex_failure_message([], str(tmp_path))
+    result = build_local_latex_diagnostic(retained, '')
+    assert result['kind'] == 'math_delimiter'
+    assert result['line_number'] == 6
+    assert error.strip() in result['technical_error']

@@ -202,3 +202,34 @@ def test_server_geometry_is_absent_from_the_joint_model_candidate_inventory():
         info=inspect_pdf_page(triangle(document),0)
         assert "_label_geometry" in candidate(info)
         assert all("_label_geometry" not in value for value in _prompt_page_info(info)["candidates"])
+
+
+@pytest.mark.parametrize("obstacle", ["prose", "option", "drawing"])
+def test_bound_label_gets_real_paper_margin_even_with_a_blocked_opposite_edge(obstacle):
+    with fitz.open() as doc:
+        info = inspect_pdf_page(triangle(doc), 0)
+        item = candidate(info)
+        left, top, right, bottom = item["bbox"]
+        near = [left + 5, bottom + .4, right - 5, bottom + 20]
+        if obstacle == "drawing":
+            info["candidates"].append({"id":"next", "bbox":near, "type":"raster"})
+        else:
+            text = "A." if obstacle == "option" else "Another question follows here."
+            info["text_blocks"].append({"bbox":near, "text":text})
+        bounds = refine_figure_bbox(info, item["bbox"], [item["id"]])["bbox"]
+        assert bounds[1] <= label_box(info, "A")[1] - 2 * 1000 / info["height"]
+        assert bounds[0] < left and bounds[2] > right
+        assert bottom <= bounds[3] < near[1]
+
+
+def test_grouped_italic_labels_have_room_after_intersecting_and_detached_repairs():
+    with fitz.open() as doc:
+        info = inspect_pdf_page(triangle(doc), 0)
+        item = candidate(info)
+        left, _, right, bottom = item["bbox"]
+        block = [left - 12, bottom - 16, right + 9, bottom + 9]
+        info["text_blocks"].append({"bbox":block, "text":"A\nB\nE"})
+        bounds = refine_figure_bbox(info, item["bbox"], [item["id"]])["bbox"]
+        assert bounds[0] <= block[0] - 5 and bounds[2] >= block[2] + 5
+        assert bounds[3] > block[3] and contains(bounds, label_box(info, "A"))
+        assert refine_figure_bbox(info, bounds, [item["id"]])["bbox"] == bounds

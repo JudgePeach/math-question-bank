@@ -4,7 +4,10 @@ from collections import Counter, defaultdict
 import re
 import unicodedata
 
-from mathbank.content_locks import _NUMBER, _formulas, _is_escaped, _source_parts, markdown_literal_ranges
+from mathbank.content_locks import (
+    _NUMBER, _PAGE_FOOTER, _formulas, _is_escaped, _math_key, _page_footer_ranges,
+    _source_parts, markdown_literal_ranges, strip_source_answer_label,
+)
 
 _FRAC = re.compile(r"\\(?:dfrac|tfrac|frac)(?![A-Za-z])[ \t]*")
 _HAN = re.compile(r"[\u3400-\u9fff]")
@@ -16,6 +19,143 @@ _FORBIDDEN = re.compile(r"\\(?:text|mbox|verb|operatorname)(?![A-Za-z])")
 _ANSWER_LINE = re.compile(r"(?m)^[ \t]*【答案】[ \t]*([^\n]+)")
 _EXPLANATION = re.compile(r"(?m)^[ \t]*【(?:解析|详解|解答)】")
 _TEACHING_NOTES = re.compile(r"(?m)^[ \t]*【(?:标注|知识点|素养|方法)】")
+
+
+def _footer_lines(text):
+    """Only actual page counters, never accompanying notices or examples."""
+    if "页" not in text or "共" not in text:
+        return []
+    from .source_metadata import _atomic_ranges
+
+    atomic, issues = _atomic_ranges(text)
+    if issues:
+        return []
+    protected = atomic + markdown_literal_ranges(text)
+    result = []
+    for start, end in _page_footer_ranges(text):
+        line = text[start:end]
+        if not _PAGE_FOOTER.fullmatch(line) or any(start < b and end > a for a, b in protected):
+            continue
+        number, total = re.findall(r'\d+', line)
+        if max(len(number), len(total)) <= 5 and 0 < int(number) <= int(total):
+            result.append((start, end, (int(number), int(total))))
+    return result
+
+
+def _remove_footers(text, ranges):
+    for start, end in reversed(ranges):
+        left, right = text[:start].rstrip("\r\n"), text[end:].lstrip("\r\n")
+        text = left + ("\n\n" if left and right else "") + right
+    return text
+
+
+def _restore_axis_label(original, output, number):
+    """Restore a lost noun after a coordinate formula, never infer an axis."""
+    from .source_metadata import _atomic_ranges
+
+    if "轴" not in original or original.count("轴") != output.count("轴") + 1:
+        return output
+
+    def body(value):
+        value = value.strip()
+        heading = _NUMBER.match(value)
+        if heading:
+            if int(heading[1] or heading[2]) != number:
+                return None
+            value = value[heading.end():]
+        return strip_source_answer_label(value).strip()
+
+    before, after = body(original), body(output)
+    if not before or not after:
+        return output
+    expected = _formulas(original, literal_ranges=markdown_literal_ranges(original))
+    actual = _formulas(output, literal_ranges=markdown_literal_ranges(output))
+    if not expected or [_math_key(f.formula) for f in expected] != [_math_key(f.formula) for f in actual]:
+        return output
+    # An otherwise identical field fixes the occurrence even when the formula
+    # occurs more than once. Keep the splitter's whitespace, images and TeX.
+    a, b = "".join(before.split()), "".join(after.split())
+    if len(a) != len(b) + 1:
+        return output
+    pos = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), len(b))
+    if a[pos] != "轴" or a[pos+1:] != b[pos:]:
+        return output
+    for src, dst in zip(expected, actual):
+        if not re.match(r"[ \t]*轴", original[src.end:]):
+            continue
+        tokens = _math_key(src.formula)
+        if not tokens or tokens[-1] not in {"x", "y", "z"}:
+            continue
+        if "".join(original[src.end:].split()) != a[pos:]:
+            continue
+        for value, offset in ((original, src.end), (output, dst.end)):
+            atomic, issues = _atomic_ranges(value)
+            if issues or any(left <= offset < right for left, right in atomic + markdown_literal_ranges(value)):
+                return output
+        # Keep an existing space between a formula and its following noun.
+        offset = dst.end
+        while offset < len(output) and output[offset] in " \t":
+            offset += 1
+        candidate = output[:offset] + "轴" + output[offset:]
+        if "".join((body(candidate) or "").split()) == a:
+            return candidate
+    return output
+
+
+def protect_pdf_card_text(questions, source, diagnostics, source_pages, page_numbers):
+    """Repair only the card, against an exact page/field receipt, never the transcript."""
+    from .pdf_source_verify import _source_baseline
+
+    if not source_pages or not diagnostics.get("source_matches"):
+        return
+    try:
+        baseline = _source_baseline(source_pages, page_numbers)
+    except ValueError:
+        return
+    if baseline["markdown"] != source:
+        return
+    footers = {}
+    for page, start, _, text in baseline["ranges"]:
+        for a, b, key in _footer_lines(text):
+            if not text[b:].strip() and key[0] == page:
+                footers[start + a, start + b] = key
+
+    matches = diagnostics["source_matches"]
+    owners = Counter((m["field"], m["source_number"]) for m in matches)
+    fields = Counter((m["question_index"], m["field"]) for m in matches)
+    for m in matches:
+        i, field, number = m["question_index"], m["field"], m["source_number"]
+        start, end = m["source_start"], m["source_end"]
+        if (type(i) is not int or not 0 <= i < len(questions) or type(number) is not int or number < 1
+                or field not in {"content", "answer_markdown"} or fields[i, field] != 1
+                or owners[field, number] != 1 or type(start) is not int or type(end) is not int
+                or not 0 <= start < end <= len(source)
+                or source[start:end] != m["source_excerpt"]):
+            continue
+        output = questions[i].get(field) or ""
+        if not output or max(len(output), end - start) > 40000:
+            continue
+        heading = _NUMBER.match(output.lstrip())
+        if heading and int(heading[1] or heading[2]) != number:
+            continue
+        original = m["source_excerpt"]
+        candidates = _footer_lines(original) if footers else []
+        originals = Counter(key for _, _, key in candidates)
+        owned = {key: (a, b) for a, b, key in candidates
+                 if footers.get((start + a, start + b)) == key and originals[key] == 1}
+        lines = _footer_lines(output) if owned else []
+        counts = Counter(key for _, _, key in lines)
+        remove = [(a, b) for a, b, key in lines if key in owned and counts[key] == 1]
+        clean = _remove_footers(output, remove)
+        if not clean.strip():
+            continue
+        fixed = _restore_axis_label(_remove_footers(original, sorted(owned.values())), clean, number)
+        if fixed != output:
+            questions[i][field] = fixed
+            diagnostics.setdefault("pdf_card_text_repairs", []).append({
+                "question_index": i, "source_number": number, "field": field,
+                "footer_count": len(remove), "axis_label_restored": fixed != clean,
+            })
 
 
 def _group(text, start):
@@ -50,6 +190,22 @@ def _fraction(text, start):
     return command.end() + 1, first, second + 1, stop
 
 
+def _complete_fraction(inner):
+    """A bounded, fully braced fraction, including complete nested fractions."""
+    fractions = list(_FRAC.finditer(inner))
+    if not fractions or len(fractions) > 12 or fractions[0].start() != 0:
+        return False
+    for match in fractions:
+        bounds = _fraction(inner, match.start())
+        if not bounds or _is_escaped(inner, match.start()):
+            return False
+        a, b, c, d = bounds
+        if (not inner[a:b].strip() or not inner[c:d].strip()
+                or match.start() == 0 and d+1 != len(inner)):
+            return False
+    return True
+
+
 def clean_empty_fraction_wrappers(source):
     """Unwrap a complete inner fraction; never infer a missing operand."""
     patches = []
@@ -69,11 +225,7 @@ def clean_empty_fraction_wrappers(source):
             if formula[denominator:end].strip():
                 continue
             inner = formula[left:right].strip()
-            inner_bounds = _fraction(inner, 0)
-            if (inner_bounds and inner_bounds[-1] + 1 == len(inner)
-                    and inner[inner_bounds[0]:inner_bounds[1]].strip()
-                    and inner[inner_bounds[2]:inner_bounds[3]].strip()
-                    and len(list(_FRAC.finditer(inner))) == 1):
+            if _complete_fraction(inner):
                 patches.append((span.start + match.start(), span.start + end + 1, inner))
                 covered_until = end + 1
             else:
@@ -203,7 +355,10 @@ def find_choice_grids(page):
 
 
 def protect_choice_grids(layout, document, *, crop, check_cancelled):
-    """Bind a physical table crop to the same numbered choice in the transcript."""
+    """Bind option tables and composite picture choices before paper splitting."""
+    from .pdf_picture_choices import split_picture_choices
+
+    split_picture_choices(layout, document, crop=crop, check_cancelled=check_cancelled)
     for index, page_state in enumerate(layout["pages"]):
         check_cancelled()
         text = layout["page_texts"][index]
@@ -287,8 +442,94 @@ def restore_dropped_choice_blocks(questions, parts):
     return restored
 
 
+
+def _restore_choice_tails(questions, parts):
+    """Restore lost option prose only when every other slot agrees exactly."""
+    from .source_metadata import _atomic_ranges
+
+    sources = defaultdict(list)
+    for part in parts:
+        sources[_choice_stem_identity(part.text)].append(part)
+    counts = Counter(_choice_stem_identity(q.get("content") or "") for q in questions)
+    numbers = Counter(p.number for p in parts)
+    recovered = []
+    for index, question in enumerate(questions):
+        actual = question.get("content") or ""
+        key = _choice_stem_identity(actual)
+        if (len(key) < 12 or counts[key] != 1 or len(sources[key]) != 1
+                or question.get("question_type") not in {"single_choice", "multi_choice", "multiple_choice"}):
+            continue
+        part = sources[key][0]
+        original = part.text.strip()
+        header = _NUMBER.match(original)
+        if not header or not part.number or numbers[part.number] != 1 or max(len(original), len(actual)) > 16000:
+            continue
+        original = original[header.end():].strip()
+        if (any(token in original+actual for token in ("![", "插图待补", "<", "\\includegraphics",
+                                                         "待核对", "\\verb", "\\begin{tabular", "\\correct"))
+                or markdown_literal_ranges(original) or markdown_literal_ranges(actual)
+                or _atomic_ranges(original)[1] or _atomic_ranges(actual)[1]):
+            continue
+        a, b = _CHOICE_ENV.search(original), _CHOICE_ENV.search(actual)
+        if (not a or not b or original[:a.start()].strip() != actual[:b.start()].strip()
+                or original[a.end():].strip() or actual[b.end():].strip()
+                or original.count(r"\begin{choices}") != 1 or actual.count(r"\begin{choices}") != 1):
+            continue
+        expected, received = _choices(original), _choices(actual)
+        if (not expected or not received or a[1].partition(r"\item")[0].strip()
+                or b[1].partition(r"\item")[0].strip() or original[a.start():a.start(1)] != actual[b.start():b.start(1)]):
+            continue
+        edits = []
+        for n, ((x, y), (left, right)) in enumerate(zip(expected, received)):
+            full = original[x:y].strip()
+            short = actual[left:right].strip()
+            if not short:
+                break
+            if short == full:
+                continue
+            # A complete math token followed by omitted Chinese prose.
+            # Never complete a number, sign, inequality or bare variable.
+            formulas = _formulas(short)
+            suffix = full[len(short):].strip()
+            if (not full.startswith(short) or len(formulas) != 1 or formulas[0].formula != short
+                    or not _HAN.match(suffix) or "\n" in suffix or len(suffix) > 400
+                    or suffix.count("$") % 2 or re.search(r"\\(?:begin|end|item)\b", suffix)):
+                break
+            edits.append((left+actual[left:right].index(short)+len(short), full[len(short):], "ABCD"[n]))
+        else:
+            if 1 <= len(edits) <= 2:
+                for pos, tail, _ in reversed(edits):
+                    actual = actual[:pos]+tail+actual[pos:]
+                question["content"] = actual
+                recovered.append({"question_index": index, "source_number": part.number,
+                                  "options": [letter for _, _, letter in edits]})
+    return recovered
+
+
+def _inline_body(text):
+    """Keep every math token, option, image URL and condition in the key."""
+    if not text or len(text) > 16000 or markdown_literal_ranges(text, include_links=False):
+        return ""
+    text = _NUMBER.sub("", text.strip(), count=1) if _NUMBER.match(text.strip()) else text.strip()
+    if len(text) < 10 or not _HAN.search(text):
+        return ""
+    text = text.replace(r"$\fillin$", r"\fillin").replace("![插图](/static/", "![](/static/")
+    # Ignore whitespace next to a math delimiter in prose only. Preserve
+    # command boundaries, math spacing, image names and adjacent digits.
+    formulas = _formulas(text)
+    cursor, key = 0, []
+    for formula in formulas:
+        prose = text[cursor:formula.start].strip()
+        key.append((re.sub(r"\n{2,}", "\n", prose), formula.formula))
+        cursor = formula.end
+    key.append((re.sub(r"\n{2,}", "\n", text[cursor:].strip()), ""))
+    return tuple(key)
+
+
 def enforce_source_fields(questions, source, layout):
     """Use uniquely associated explicit source answer blocks and table crops."""
+    from .import_formula_review import has_formula_gap
+
     report = {"answer_blocks_restored": 0, "choice_tables_restored": 0}
     annotated = {}
     for index, part in enumerate(_source_parts(source, [])):
@@ -305,16 +546,35 @@ def enforce_source_fields(questions, source, layout):
             if len(value) <= 12000 and len(list(_ANSWER_LINE.finditer(value))) == 1:
                 annotated[part.owner] = (annotated[part.owner][0], value)
     table_figures = [f for page in layout["pages"] for f in page["figures"] if f.get("kind") == "choice_table"]
+    # A common Chinese prefix says nothing about the variables, signs or
+    # option order. Match the entire stem, and count unlabelled peers too.
+    by_body = defaultdict(list)
+    for q in questions:
+        by_body[_inline_body(q.get("content") or "")].append(q)
+    owners = Counter(_inline_body(part.text) for part, _ in annotated.values())
     for part, value in annotated.values():
         if value is None:
             continue
-        matches = [q for q in questions if _same_stem(part.text,q.get("content") or "")]
-        if len(matches) != 1 or sum(_same_stem(other.text,matches[0].get("content") or "")
-                                    for other, _ in annotated.values()) != 1:
+        key = _inline_body(part.text)
+        if not key or owners[key] != 1 or len(by_body[key]) != 1:
             continue
-        question=matches[0]
+        question = by_body[key][0]
+        output = (question.get("content") or "").strip()
+        heading = _NUMBER.match(output)
+        if (heading and int(heading[1] or heading[2]) != part.number
+                or question.get("source_number") not in (None, part.number)):
+            continue
+        # OCR placeholders are not printed evidence. Reapplying them here
+        # can destroy a clean answer after a successful visual recheck.
+        answer = (question.get("answer_markdown") or "").strip()
+        if has_formula_gap(value) and answer:
+            # If the text is already identical except for explicit headings,
+            # restore those headings without introducing any new defect.
+            plain = re.sub(r"(?m)^【(?:答案|解析|解答|详解)】[ \t]*", "", value)
+            if plain != answer or not has_formula_gap(answer):
+                continue
         if question.get("answer_markdown") != value:
-            question["answer_markdown"]=value
+            question["answer_markdown"] = value
             report["answer_blocks_restored"] += 1
     for item in table_figures:
         matches = [q for q in questions if _same_stem(item["stem"],q.get("content") or "")]
@@ -329,7 +589,70 @@ def enforce_source_fields(questions, source, layout):
         if updated is not None and updated != value:
             question["content"]=updated
             report["choice_tables_restored"] += 1
-    blocks_added = restore_dropped_choice_blocks(questions, [part for part, _ in annotated.values()])
+    stems = [part for part, _ in annotated.values()]
+    tails = _restore_choice_tails(questions, stems)
+    if tails:
+        report["choice_tails_restored"] = tails
+    blocks_added = restore_dropped_choice_blocks(questions, stems)
     if blocks_added:
         report["choice_blocks_restored"] = blocks_added
     return report
+
+
+def audit_pdf_cards(questions, diagnostics, source_pages):
+    """Check the final cards independently of model success or review eligibility."""
+    from .question_assets import embedded_question_assets
+    from .pdf_transcript_quality import assess_pdf_transcript_quality
+    from .import_formula_review import widespread_command_damage
+
+    if diagnostics.get("pdf_partial_checkpoint"):
+        return  # The recovery merge may retain previously edited cards.
+    positions = defaultdict(list)
+    for item in diagnostics.get("source_matches", []):
+        positions[item["question_index"], item["field"]].append(item.get("source_number"))
+    pairs = diagnostics.get("pdf_answer_pairs", {}).get("pairs", [])
+    separate = {p["question_index"]: p["source_number"] for p in pairs}
+    figures = {f["image_path"] for page in source_pages for f in page.get("figures", [])
+               if f.get("attached") and f.get("image_path")}
+    referenced = set()
+    stems = Counter(n for (_, field), nums in positions.items() if field == "content"
+                    for n in nums if type(n) is int and n > 0)
+    report = {"cards": len(questions), "located_stems": 0, "answers": 0, "located_answers": 0,
+              "attached_figures": len(figures), "issues": []}
+    expected = diagnostics.get("pdf_numbered_exam", {}).get("paired_questions")
+    if type(expected) is int and 0 < expected <= 999:
+        report["paired_questions"] = expected
+
+    for i, question in enumerate(questions):
+        def flag(code, message):
+            report["issues"].append({"question_index": i, "code": code})
+            review = question.setdefault("source_review", {})
+            review["required"] = True
+            if message not in review.setdefault("reasons", []):
+                review["reasons"].append(message)
+
+        numbers = positions[i, "content"]
+        number = numbers[0] if len(numbers) == 1 and stems[numbers[0]] == 1 else None
+        report["located_stems"] += int(number is not None)
+        content = question.get("content") or ""
+        answer = question.get("answer_markdown") or ""
+        if answer.strip():
+            report["answers"] += 1
+            answers = positions[i, "answer_markdown"]
+            if number is not None and (answers == [number] or separate.get(i) == number):
+                report["located_answers"] += 1
+            if number is not None and answers and answers != [number]:
+                flag("answer_number", "题干与原解的题号不一致，请核对是否串题。")
+        elif number is not None and "paired_questions" in report:
+            flag("missing_answer", "原卷有对应答案，题卡答案为空，请对照原页。")
+        if "choices" in content and assess_pdf_transcript_quality(content)["retryable_failure"]:
+            flag("choice_structure", "选择题选项为空或边界异常，请核对选项。")
+        if widespread_command_damage(content) or widespread_command_damage(answer):
+            flag("math_commands", "多个公式命令疑似被换行截断，请对照原页。")
+        paths = set(embedded_question_assets(content, answer))
+        referenced.update(paths)
+        if any(f.get("image_path") and f["image_path"] not in paths
+               for f in question.get("pdf_source_figures", [])):
+            flag("figure_reference", "已归位的配图未在本题题干或原解中引用，请核对。")
+    report["unreferenced_figures"] = len(figures - referenced)
+    diagnostics["pdf_card_audit"] = report

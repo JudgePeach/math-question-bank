@@ -111,7 +111,7 @@ def test_repaired_native_page_skips_all_visual_calls_and_shares_one_split(monkey
 
     source = '题目 1：已知 $x_i^2=1$，求 $x_i$。'
     monkeypatch.setattr('requests.sessions.Session.request', lambda *a, **k: pytest.fail('No model network'))
-    monkeypatch.setattr(main, 'inspect_and_extract_pdf', lambda *a, **k: {
+    monkeypatch.setattr('mathbank.document_pdf_worker.inspect_and_extract_pdf', lambda *a, **k: {
         'pdf_type': 'text_based', 'pages': [{'page_index': 0, 'markdown': source, 'needs_ocr': False,
         'quality_reasons': [], 'native_repair': {'status': 'repaired', 'notes': ['本地恢复2处上下标。']}}]})
     def forbidden(*a, **k): pytest.fail('Repaired native page must not request visual recognition')
@@ -164,13 +164,14 @@ def test_real_repaired_pdf_splits_once_without_vision(db_session, monkeypatch):
     output = SYSTEM_GENERATED_DIR / 'pdf-structure-repair'
     output.mkdir(exist_ok=True)
     calls = []
-    post = main.post_chat_completion
+    from mathbank.ai_http import post_chat_completion as post
     def observe(provider, payload, **kwargs):
         assert not calls, 'No paid retries or second model call in this audit'
         calls.append(provider.model_name)
         kwargs['retry_connection'] = False
         return post(provider, payload, **kwargs)
-    monkeypatch.setattr(main, 'post_chat_completion', observe)
+    monkeypatch.setattr('mathbank.paper_parse.post_chat_completion', observe)
+    monkeypatch.setattr('mathbank.document_pdf_worker.post_chat_completion', observe)
     def forbid(*a, **k): pytest.fail('The repaired page must not request vision')
     monkeypatch.setattr(pdf_page_vision, 'request_pdf_page', forbid)
     monkeypatch.setattr(pdf_region_vision, 'request_pdf_regions', forbid)

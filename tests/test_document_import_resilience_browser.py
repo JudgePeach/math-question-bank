@@ -177,3 +177,64 @@ def test_formula_notice_precedes_content_only_for_specific_unresolved_risks(brow
     assert not result[1]['visible'] and not result[2]['visible']
     browser.command('screenshot', str(tmp_path / 'specific-formula-review-notice.png'))
     browser.evaluate('MathBankDocumentImportSession.clear(); true')
+
+
+def test_automatic_recovery_summary_and_edited_card_with_no_extra_requests(browser, tmp_path):
+    browser.command("network", "route", "**/api/ai/**", "--abort")
+    browser.evaluate("selectWorkspace('import','导入中心');true")
+    browser.command("wait", "--fn", "Object.keys(parsedClassificationCatalog() || {}).length>0")
+    assert browser.evaluate(r"""(() => {
+        const tree=parsedClassificationCatalog(), book=Object.keys(tree)[0];
+        const chapter=Object.keys(tree[book])[0], leaf=tree[book][chapter][0] || '';
+        const q={content:'求函数 $f(x)=x^2-4x+5$ 的最小值。',answer_markdown:'',question_type:'detailed_answer',
+            difficulty:'normal',category_compulsory:book,category_chapter:chapter,category_knowledge:leaf,
+            classification_review:{required:false,confirmed_by:'ai',reason:'已对照题干与目录。'},
+            source_review:{required:false,verified_by:'vision',formula_focus:{fields:['content']},
+                verification:{decision:'equivalent',evidence:'原页已核对。'},repair:{attempts:1,status:'confirmed'}}};
+        replaceParsedQuestions([q]);renderParsedQuestionsList(parsedQuestionsData);
+        document.getElementById('importPlaceholder').classList.add('hidden');
+        document.getElementById('parsedQuestionsWrapper').classList.remove('hidden');
+        renderSourceIntegrityReport({source_review_count:0,classification_recovery:{calls:1,resolved:1},
+            pdf_source_verification:{status:'completed',checked:1,confirmed:1,repaired:1,calls:3},
+            pdf_layout:{pages_checked:2,figures_attached:2,figures_extracted:2,
+                crop_review:{calls:2,recropped:2,pending:0}}});
+        return true;
+    })()""")
+    assert browser.evaluate("getCheckedUnsavedIndices()") == [0]
+    assert browser.evaluate("document.querySelector('.card-classification-status').textContent") == "AI 已补全分类"
+    assert browser.evaluate("!document.querySelector('.card-formula-review-notice:not([hidden])')")
+    assert not browser.evaluate("document.querySelector('#parsedSourceIntegrityReport').open")
+    browser.command("click", "#parsedSourceIntegrityReport > summary")
+    text = browser.evaluate("document.querySelector('#parsedSourceIntegrityReport').textContent")
+    assert "已补全 1 道题的分类" in text and "自动修正 1 题" in text and "重裁或补回 2 张" in text
+    for width in (1440, 375):
+        browser.command("set", "viewport", str(width), "950")
+        browser.command("scrollintoview", "#parsedSourceIntegrityReport")
+        browser.settle()
+        assert browser.evaluate("document.querySelector('#parsedSourceIntegrityReport').checkVisibility()")
+        assert browser.evaluate("document.querySelector('#parsedSourceIntegrityReport').getBoundingClientRect().right<=innerWidth+1")
+        browser.command("screenshot", str(tmp_path / f"automatic-review-{width}.png"))
+    browser.command("set", "viewport", "1600", "1100")
+    browser.command("fill", "#parsed-card-0 .card-content-textarea", "已修改的函数题。")
+    assert browser.evaluate("document.querySelector('.card-source-review-panel').dataset.reviewState") == "edited"
+    browser.evaluate("MathBankDocumentImportSession.clear(); true")
+
+
+def test_unused_suggestions_are_optional_but_uncovered_targets_stay_visible(browser):
+    warning = "第2项AI知识点建议未采用：辅助方法缺少解析依据。"
+    coverage = "第一问尚无主要考查依据。"
+    show_questions(browser, [
+        {"content": "已知函数，讨论单调性。", "knowledge_points": [
+            {"code": "demo", "name": "函数的单调性", "role": "main", "status": "confirmed"}],
+         "knowledge_point_warnings": [warning, coverage]},
+        {"content": "求解析式。", "knowledge_point_warnings": [warning]},
+    ])
+    assert browser.evaluate("document.querySelectorAll('.card-knowledge-discarded').length") == 1
+    notes = "#parsed-card-0 .card-knowledge-discarded"
+    assert not browser.evaluate("document.querySelector(" + json.dumps(notes) + ").open")
+    assert coverage in browser.evaluate("document.querySelector('#parsed-card-0 .card-knowledge-points').innerText")
+    assert warning in browser.evaluate("document.querySelector('#parsed-card-1 .card-knowledge-points').innerText")
+    click_stable(browser, notes + " summary")
+    assert warning in browser.evaluate("document.querySelector('#parsed-card-0 .card-knowledge-points').innerText")
+    assert browser.evaluate("parsedQuestionsData[0].knowledge_point_warnings") == [warning, coverage]
+    browser.evaluate("MathBankDocumentImportSession.clear(); true")

@@ -72,7 +72,7 @@ window.MathBankQaData = {
             id: 'custom-tex-import', category: '导入与识别',
             question: 'TeX / Markdown 试卷导入要注意什么？自定义 LaTeX 模板拆分失败怎么办？',
             answer: ['群主处理过因自定义模板导致 TeX 导入困难的案例：可以先把 TeX 编译成 PDF，再尝试导入 PDF。个别题仍需核对和手动调整，不能保证所有自定义模板都能直接拆分。'],
-            currentNote: '试卷导入拆分支持上传 TeX 或 Markdown（.md）文件，有配图时可通过“配套图片（可选）”选择对应图片。Markdown 格式支持尚不完善，拆分结果可能有误，请谨慎使用；入库前逐题核对题干、公式、配图及答案对应关系。',
+            currentNote: '试卷导入拆分支持上传 TeX 或 Markdown（.md）文件，有配图时可通过“配套图片（可选）”选择对应图片。在「批量导入」中可与 Word、PDF 一起拆题，默认同时处理 4 份，可在运行中调低或提高至 8 份。多文件 LaTeX 请选择含 main.tex 和子目录的工程文件夹或 ZIP。Markdown 格式支持尚不完善，拆分结果可能有误，请谨慎使用；入库前逐题核对题干、公式、配图及答案对应关系。',
             keywords: ['tex', 'latex', 'markdown', 'md', '.md', '自定义模板', '拆分', 'pdf', '谨慎使用', '配图'],
             sources: [{date: '2026-09-17', answerSeqs: [1395]}]
         },

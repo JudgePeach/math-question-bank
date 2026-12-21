@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
+from mathbank import paper_selection_api
 from mathbank.paper_selection_ai import candidate_prompt_items, prepare_full_review
 from test_paper_selection_api import add, select, no_real_selection_requests  # noqa: F401
 
@@ -15,17 +16,16 @@ def body(ids, analysis='模拟模型说明'):
 
 
 def mock_stages(monkeypatch, callback, *, images=False):
-    import main
     provider = SimpleNamespace(api_key='synthetic', api_base='https://example.invalid',
         model_name='gemini-3.8-flash-high' if images else 'synthetic',
         provider_code='zhongzhan_claude' if images else 'test',
         provider_label='测试', credential_label='测试', reasoning_effort=None)
-    monkeypatch.setattr(main, 'resolve_text_provider', lambda _: provider)
+    monkeypatch.setattr(paper_selection_api, 'resolve_text_provider', lambda _: provider)
     calls = []
     def post(_provider, payload, **kwargs):
         calls.append((payload, kwargs))
         return callback(len(calls), payload)
-    monkeypatch.setattr(main, 'post_chat_completion', post)
+    monkeypatch.setattr(paper_selection_api, 'post_chat_completion', post)
     return calls
 
 

@@ -1,0 +1,146 @@
+/* Local phone workbench. Native WebView and Safari share the same controls. */
+#welcomeTitle{overflow-wrap:anywhere}
+#disconnect{display:flex;margin:8px auto}
+#sample #scopeHint{padding:10px 13px;background:#e8f2ff;color:#215184;border-radius:12px}
+.inBank .page{max-width:670px;padding-inline:16px}
+.inBank header{height:54px}
+.inBank .link{margin:0;min-height:44px}
+.inBank footer{display:none}
+#bank{padding:12px 0 calc(104px + var(--link-bottom));color:var(--ink);overflow-wrap:anywhere}
+#bank h1{font-size:24px;margin:0}
+#bank h2{font-size:17px;margin:4px 0 7px}
+#bank h3{font-size:16px;margin:12px 0 6px}
+#bank button{font-size:15px;font-weight:550}
+#bank .primary,#bank .secondary,#bank .bk-accent{margin-top:10px}
+#bank input,#bank textarea,#bank select{min-width:0;max-width:100%;font:inherit;font-size:16px;line-height:1.5;box-sizing:border-box;width:100%;min-height:46px;border-radius:12px;padding:10px 12px;background:#fff;color:var(--ink);border:1px solid #cad8e9;margin:0}
+#bank textarea{resize:vertical;display:block}
+#bank select{padding-right:23px;text-overflow:ellipsis}
+#bank .bk-field{display:block;margin:12px 0 0;font-weight:400}
+#bank .bk-field>span{font-size:13px;font-weight:600;display:block;color:#48617a;margin-bottom:5px}
+#bank input:focus,#bank textarea:focus,#bank select:focus{outline:2px solid #5595e8;outline-offset:1px}
+#bank .bk-panel{padding:16px;border-radius:17px;border:1px solid var(--line);background:#fff;margin:12px 0;box-shadow:0 3px 9px #10375804}
+#bank .bk-question{padding:6px 15px 3px;margin-top:7px;scroll-margin-top:10px}
+#bank .bk-question>.bk-between{min-height:44px}
+#bank .bk-between{display:flex;justify-content:space-between;align-items:center;gap:10px}
+#bank .bk-between>strong{font-size:14px;color:#225b9d}
+.bk-role{font-size:13px;color:#146b59;background:#e3f4ee;border-radius:8px;padding:3px 10px}
+#desks{margin-bottom:12px}
+.bk-capture img{border:1px solid var(--line);border-radius:8px}
+.bk-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:end}
+.bk-grid .bk-hint{align-self:center;margin:0}
+.bk-search{display:flex;margin-top:13px}
+#bank .bk-search-btn{min-height:46px;flex:0 0 72px;margin-left:8px;background:var(--blue);color:white}
+#bank .bk-meta{font-size:14px;color:var(--muted);border-top:1px solid var(--line)}
+#bank .bk-stem{display:block;text-align:left;overflow:hidden;padding:0;width:100%;border-radius:5px;background:transparent;color:var(--ink);font-weight:400;font-size:16px}
+#bank .bk-add{min-width:68px;min-height:44px;font-size:14px;flex:none}
+#bank .bk-add[aria-pressed=true]{color:var(--green)}
+#bank .bk-back{padding:0}
+#bank .bk-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;position:sticky;top:var(--link-top);z-index:8;margin:-5px -3px 10px;padding:3px 5px;border-bottom:1px solid var(--line);background:#f5f8fc}
+#bank .bk-toolbar .bk-back{padding:0 8px 0 2px;min-width:94px;justify-content:flex-start}
+#bank .bk-order{white-space:nowrap;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+#bank .bk-reset{margin:0 0 6px;font-size:14px;padding:0 12px;background:#e7f1ff}
+#bank .bk-jump summary{font-variant-numeric:tabular-nums;cursor:pointer;min-height:44px;display:flex;align-items:center;gap:4px;line-height:1.4;font-size:13px;list-style:none}
+#bank .bk-jump summary::-webkit-details-marker{display:none}
+#bank .bk-jump summary::after{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-3px 0 0 3px}
+#bank .bk-jump[open] summary::after{transform:rotate(225deg);margin-top:3px}
+#bank .bk-pager,#bank .bk-meta{position:relative;gap:6px}
+#bank .bk-jump-panel{position:absolute;z-index:9;left:0;right:0;top:100%;padding:12px;background:white;border:1px solid var(--line);border-radius:14px;display:flex;box-shadow:0 6px 18px #1a416516}
+#bank .bk-pager .bk-jump-panel{top:auto;bottom:100%}
+#bank .bk-jump-panel input{flex:1}
+#bank .bk-jump-panel button{flex:0 0 68px}
+#bank .bk-body{min-width:0}
+#bank .bk-stem:active{background:#eef5ff}
+#bank .bk-stem:focus-visible{outline-offset:2px}
+@media(max-width:375px){#bank .bk-meta,#bank .bk-jump summary,#bank .bk-order{font-size:12px}#bank .bk-actions{gap:4px}#bank .bk-actions button{padding:6px}}
+.bk-hint,.bk-source,.bk-pic-note{display:block;color:#536983;font-size:13px;line-height:1.65;margin:6px 0 8px}
+.bk-source{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:7px 0 9px}
+.bk-expanded .bk-source{white-space:normal}
+.bk-reveal{margin:10px 0;border-top:1px solid var(--line)}
+.bk-filter summary,.bk-reveal summary{line-height:1.55;padding:12px 0}
+#bank .bk-filter .bk-panel{margin-top:0}
+#bank .bk-filter summary{list-style:none;display:flex;align-items:center;gap:7px}
+#bank .bk-filter summary::-webkit-details-marker{display:none}
+#bank .bk-filter summary span{white-space:nowrap}
+#bank .bk-filter summary small{font-size:13px;font-weight:400;color:var(--muted);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#bank .bk-filter summary::after{content:'';width:7px;height:7px;margin:-4px 5px 0 auto;flex:none;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+#bank .bk-filter[open] summary::after{transform:rotate(225deg);margin-top:4px}
+#bank .bk-filter .bk-panel{padding-top:6px}
+#bank .bk-rules{border-bottom:1px solid var(--line);padding-bottom:6px}
+#bank .bk-rule{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 44px;gap:7px;align-items:center;margin:8px 0 14px}
+#bank .bk-rule select{padding:7px 4px}
+#bank .bk-rule input{grid-column:1/-1}
+#bank .bk-rule input[aria-invalid=true]{border-color:#ad471b}
+#bank .bk-rule-error{grid-column:1/-1;color:#913d18;font-size:13px}
+#bank .bk-filter select{appearance:none;-webkit-appearance:none;padding-right:23px;
+ background-image:linear-gradient(45deg,transparent 50%,#476480 50%),linear-gradient(135deg,#476480 50%,transparent 50%);
+ background-position:calc(100% - 14px) center,calc(100% - 9px) center;
+ background-repeat:no-repeat;background-size:5px 5px}
+#bank .bk-pick-actions{position:sticky;bottom:calc(59px + var(--link-bottom));background:#fff;padding:5px 0 14px;margin:10px 0 -8px;border-top:1px solid var(--line)}
+#bank .bk-pick-actions button{margin-top:4px}
+body.typing #bank .bk-pick-actions{position:static}
+#bank .bk-remove{font-size:23px;font-weight:400;color:var(--muted)}
+#bank .bk-applied{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
+#bank .bk-applied button{max-width:100%;font-size:14px;line-height:1.5;border-radius:10px;padding:5px 10px;background:#e7f1ff;overflow-wrap:anywhere;text-align:left}
+#bank .bk-rule.bk-exclude select:nth-child(2),#bank .bk-applied .bk-exclude{color:#913d18;background-color:#fff0e7}
+#bank .bk-math{font-size:17px;white-space:pre-wrap;line-height:1.9;overflow-x:auto;overflow-wrap:anywhere;padding:4px 0 6px;letter-spacing:0}
+/* Count actual line boxes, with no inner padding to expose line five.
+   Leave inline KaTeX breakpoints in this flow so long sums count as
+   multiple lines. A separate display formula stays one scrollable unit. */
+#bank .bk-stem{padding:4px 0}
+#bank .bk-stem .bk-math{font-size:16px;line-height:1.8;padding:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+#bank .bk-stem div.bk-eq{display:inline-block;width:100%;vertical-align:middle}
+#bank .bk-tools{display:flex;flex-wrap:wrap;align-items:center;column-gap:12px;border-top:1px solid var(--line);scroll-margin-top:16px}
+#bank .bk-tools button{font-size:14px;padding:0 3px;gap:5px;min-width:56px}
+#bank .bk-tools .bk-detail{margin-left:auto;flex-direction:row-reverse;color:#426181}
+#bank .bk-toggle[aria-expanded=true] svg{transform:rotate(180deg)}
+#bank .bk-toggle-answer[aria-expanded=true]{color:var(--green)}
+#bank .bk-solution{border-top:1px solid var(--line);padding:12px 0 5px}
+#bank .bk-solution strong{font-size:14px;color:var(--green)}
+#bank .bk-solution .bk-math,#bank .bk-full .bk-math{font-size:16px;line-height:1.8}
+#bank .bk-tools svg,#bank .bk-filter summary svg{flex:none;width:17px;height:17px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none}
+#bank .bk-eq{font-size:.95em;white-space:normal}
+#bank div.bk-eq{max-width:100%;overflow-x:auto}
+#bank .bk-eq .katex-display{margin:8px 0}
+#bank .bk-eq .katex-display>.katex{text-align:left}
+#bank .bk-tex{color:#774318;white-space:pre-wrap;font:14px/1.6 ui-monospace,monospace}
+.bk-picture{display:block;max-width:100%;max-height:45vh;margin:12px auto;object-fit:contain;cursor:zoom-in}
+body.typing #bank .bk-nav{display:none}
+body.typing #bank{padding-bottom:36px}
+#bank input,#bank textarea,#bank select{scroll-margin-block:72px 24px}
+body:not(.typing) #bank .bk-filter :is(input,select,button){scroll-margin-bottom:calc(146px + var(--link-bottom))}
+body:not(.typing) #bank .bk-tools button{scroll-margin-bottom:calc(78px + var(--link-bottom))}
+body.viewing{overflow:hidden;overscroll-behavior:none}
+/* Older Android WebViews ignore the inset shorthand on the full-screen viewer. */
+#bank .bk-viewer{position:fixed;top:0;right:0;bottom:0;left:0;z-index:65;color:#fff;background:#10253c;display:grid;grid-template-rows:auto minmax(0,1fr) auto;padding:var(--link-top) 0 var(--link-bottom)}
+.bk-photo-bar,.bk-photo-tools{display:flex;align-items:center;justify-content:space-between;padding:9px 16px;gap:12px}
+.bk-photo-stage{overflow:hidden;touch-action:none;display:flex;align-items:center;justify-content:center;background:#081a2d;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.bk-photo-stage img{display:block;max-width:100%;max-height:100%;pointer-events:none;transform-origin:center;object-fit:contain}
+.bk-photo-tools{justify-content:center;gap:0}
+#bank .bk-photo-tools button+button{margin-left:12px}
+#bank .bk-viewer button{background:#224460;border-radius:12px;color:#fff;min-width:52px;padding:0 14px}
+#bank .bk-photo-tools button:nth-child(2){min-width:90px;font-variant-numeric:tabular-nums}
+#bank .bk-photo-tools button:not(:nth-child(2)){font-size:21px}
+#bank .bk-photo-tools button:disabled{cursor:default;opacity:.5}
+#bank .bk-score{width:82px;text-align:center;font-variant-numeric:tabular-nums}
+.bk-total{display:block;padding-top:12px}
+#bank .bk-accent{background:#e6effb;color:#154e94;padding:10px;min-height:50px}
+#bank .bk-actions .bk-accent{margin:0}
+.bk-pager{color:var(--muted);font-size:14px}
+.bk-badges{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0}
+#bank .bk-tag{display:inline-flex;align-items:center;max-width:100%;background:#e8f2ff;border-radius:10px;color:#164f99;padding:0 7px;font-size:13px}
+#bank .bk-tag button{font-size:13px;min-width:24px}
+#bank .bk-tag button+button{font-size:20px;min-width:35px}
+#bank .bk-suggestions{max-height:185px;overflow-y:auto}
+#bank .bk-suggestions button{width:100%;text-align:left;padding:8px 5px;display:block}
+.bk-nav{z-index:20;position:fixed;left:0;bottom:0;right:0;margin:auto;max-width:670px;display:flex;justify-content:space-evenly;background:#fff;border-top:1px solid var(--line);box-shadow:0 -4px 16px #28497007;padding:5px 10px calc(6px + var(--link-bottom))}
+#bank .bk-tab{display:flex;gap:1px;flex-direction:column;flex:1;min-width:0;padding:6px 0 4px;font-size:12px;position:relative;color:#516782}
+.bk-tab svg{width:22px;height:22px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none}
+#bank .bk-tab[aria-current]{background:#ecf4ff;color:#1056ad}
+.bk-tab small{position:absolute;top:3px;left:58%;min-width:17px;font-size:11px;line-height:17px;padding:0 4px;color:#fff;background:#1565be;border-radius:10px}
+.bk-notice{position:fixed;bottom:calc(78px + var(--link-bottom));z-index:40;left:0;right:0;margin:auto;max-width:min(90%,560px);border-radius:12px;padding:12px 15px;color:white;background:#116356;font-size:14px;box-shadow:0 6px 20px #0c294721;pointer-events:none}
+.bk-notice.bk-bad{background:#983e18}
+.bk-recovery{background:#fff4df;padding:9px 14px;border-radius:12px;color:#724412;font-size:14px;margin:0 0 14px}
+.bk-recovery span{display:block}
+#bank .bk-conflict{border-color:#e6ac69;background:#fff9eb}
+@media(max-width:365px){.inBank .page{padding-inline:12px}#bank .bk-panel{padding:13px}#bank .bk-question{padding:5px 12px 2px}#bank .bk-tools{column-gap:7px}#bank .bk-between>strong{font-size:13px}#bank button{font-size:14px}}
+@media(prefers-reduced-motion:reduce){#bank button{transition:none}#bank button:active{transform:none}}

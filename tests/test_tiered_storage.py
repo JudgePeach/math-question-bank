@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import threading
+import zipfile
 
 import pytest
 
@@ -126,6 +127,23 @@ def test_readonly_external_view_and_local_replacement_priority(store):
     assert storage.readable_path(path).read_bytes() == b"new version"
 
 
+def test_readonly_batch_reuses_disk_identity_without_hydrating_images(store):
+    storage, root, volume, _, now = store
+    images = [add_file(root, "one.png", b"one"), add_file(root, "two.png", b"two")]
+    evict(storage, now)
+    calls = []
+
+    def locate(expected_uuid):
+        calls.append(expected_uuid)
+        return volume
+
+    storage.volume_provider = locate
+    with storage.readable_batch() as read:
+        assert [read(path).read_bytes() for path in images] == [b"one", b"two"]
+    assert calls == [UUID, UUID]
+    assert all(not path.exists() for path in images)
+
+
 def test_retire_and_restore_root_never_resurrects_old_assets(store):
     storage, root, _, _, now = store
     path = add_file(root)
@@ -207,10 +225,12 @@ def test_original_url_serving_and_backup_word_read_cold_assets(store):
     from starlette.routing import Mount
     from starlette.testclient import TestClient
     from mathbank.asset_lifecycle import RetainedUploadStaticFiles, register_asset_store
-    from mathbank.backup import _copy_referenced_uploads
+    from mathbank.backup import _write_referenced_uploads
     from mathbank.word_export_helper import _resolve_image_paths
     storage, root, _, online, now = store
     path = add_file(root)
+    second = add_file(root, "second.png", b"second image")
+    third = add_file(root, "third.png", b"third image")
     uploads = path.parent
     register_asset_store(uploads, root / ".system_generated/retained_uploads")
     app = Starlette(routes=[Mount('/static', RetainedUploadStaticFiles(
@@ -221,19 +241,51 @@ def test_original_url_serving_and_backup_word_read_cold_assets(store):
         assert response.status_code == 200 and response.content == b"new image"
     now[0] += 3601
     storage.cycle()
-    assert not path.exists()
-    target = root / "backup-images"
-    count, missing = _copy_referenced_uploads(uploads, target, {'uploads/new.png'})
-    assert count == 1 and not missing
-    assert (target/'new.png').read_bytes() == b"new image"
+    assert not any(image.exists() for image in (path, second, third))
+    discover = storage.volume_provider
+    volume_checks = []
+
+    def count_discovery(uuid):
+        volume_checks.append(uuid)
+        return discover(uuid)
+
+    storage.volume_provider = count_discovery
+    references = {"uploads/new.png", "uploads/second.png", "uploads/third.png"}
+    target = root / "backup-images.zip"
+    with zipfile.ZipFile(target, "w") as archive:
+        files, missing = _write_referenced_uploads(archive, uploads, references)
+    assert set(files) == references and not missing
+    assert volume_checks == [UUID, UUID]
+    with zipfile.ZipFile(target) as archive:
+        assert archive.read("uploads/new.png") == b"new image"
+        assert archive.read("uploads/second.png") == b"second image"
+        assert archive.read("uploads/third.png") == b"third image"
+    assert all(image.exists() for image in (path, second, third))
     now[0] += 3601
     storage.cycle()
     assert _resolve_image_paths(['/static/uploads/new.png'], uploads) == [path]
     now[0] += 3601
     storage.cycle()
     online[0] = False
-    with pytest.raises(ts.TieredStorageError):
-        _copy_referenced_uploads(uploads, root/'missing-backup', {'uploads/new.png'}, allow_missing_uploads=True)
+    with zipfile.ZipFile(root / "missing-backup.zip", "w") as archive:
+        with pytest.raises(ts.TieredStorageError):
+            _write_referenced_uploads(archive, uploads, references, allow_missing_uploads=True)
+
+
+@pytest.mark.parametrize("read_next", [True, False])
+def test_backup_batch_rejects_replaced_mount_during_hydration(store, read_next):
+    storage, root, volume, _, now = store
+    first = add_file(root)
+    second = add_file(root, "second.png", b"second image")
+    evict(storage, now)
+    with pytest.raises(ts.TieredStorageError, match="挂载状态已变化"):
+        with storage.hydrate_batch() as hydrate:
+            assert hydrate(first)
+            volume.rename(volume.with_name("moved"))
+            volume.mkdir()
+            if read_next:
+                hydrate(second)
+    assert not second.exists()
 
 
 def test_cold_quarantine_offline_is_recoverable_but_readonly_does_not_restore(store):
@@ -248,6 +300,9 @@ def test_cold_quarantine_offline_is_recoverable_but_readonly_does_not_restore(st
         url_prefix='static/uploads', reason='question-reference-removed')
     assert storage.readable_path(path) == path and not path.exists()
     online[0] = True
+    with storage.readable_batch(include_retained=True) as read:
+        assert read(path).read_bytes() == b"new image"
+        assert not path.exists()
     result = resolve_upload_asset('/static/uploads/new.png', uploads_dir=path.parent,
                                   url_prefix='static/uploads')
     assert result.read_bytes() == b"new image"

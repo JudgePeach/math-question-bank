@@ -125,7 +125,7 @@ def test_metadata_response_keeps_every_body_answer_image_and_review_byte_identic
         assert "原版答案" not in payload["messages"][1]["content"]
         assert "<mathbank-math" not in payload["messages"][1]["content"]
         return Response(response_rows(payload))
-    result = run(post, draft=draft)
+    result = run(post, draft=draft, knowledge_catalog=[])
     assert len(calls) == 1 and all(options["timeout"] == DOCUMENT_AI_TIMEOUT_SECONDS for _payload, options in calls)
     assert calls[0][1]["retry_connection"] is False and calls[0][1]["allow_redirects"] is False
     assert all(payload["max_tokens"] <= 3000 for payload, _options in calls)
@@ -804,7 +804,7 @@ def test_qwen_compact_budget_keeps_512_floor_for_small_compatible_replies():
     calls = []
     def post(config, payload, **options):
         calls.append(deepcopy(payload)); return Response(compact_response_rows(payload))
-    run(post, draft=plan(1), provider=STREAM)
+    run(post, draft=plan(1), provider=STREAM, knowledge_catalog=[])
     assert calls[0]["max_tokens"] == 512 and calls[0]["enable_thinking"] is False
 
 
@@ -817,7 +817,7 @@ def test_non_qwen_explicit_reasoning_retains_the_original_output_budget():
     calls = []
     def post(config, payload, **options):
         calls.append(deepcopy(payload)); return Response(compact_response_rows(payload))
-    result = run(post, draft=plan(19), provider=provider, parallelism=1)
+    result = run(post, draft=plan(19), provider=provider, parallelism=1, knowledge_catalog=[])
     assert len(calls) == 1
     assert calls[0]["reasoning_effort"] == "high" and calls[0]["max_tokens"] == 256 + 128 * 19
     assert result["diagnostics"]["pdf_draft_metadata"]["classified_count"] == 19

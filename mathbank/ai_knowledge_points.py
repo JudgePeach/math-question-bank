@@ -129,6 +129,9 @@ def restore_ai_knowledge_evidence(question, restore_text):
             value = [restore_text(value, "content") for value in target]
             if value != target:
                 edits["target_evidence"] = value
+                if (item.get("role") == "main" and item.get("evidence_source") == "content"
+                        and item.get("evidence") == target):
+                    edits["evidence"] = list(value)
         if edits:
             if restored is None:
                 restored = copy(points)
@@ -242,6 +245,12 @@ def annotate_ai_knowledge_points(question, catalog=None, *, raw=_MISSING, image_
                 image_summary, image_problem = validate_image_step(question, item, image_proof, image_sources)
             targets = (validate_target_evidence(question.get("content", ""), item["target_evidence"])
                        if "target_evidence" in item else None)
+            # A multi-part main point may repeat all exact target quotations
+            # in the scalar evidence field. Keep the full list of targets
+            # and one literal quotation. Formula checks still apply to each.
+            if (role == "main" and source == "content" and targets
+                    and isinstance(evidence, list) and evidence == item["target_evidence"]):
+                evidence = targets[0]
             if not isinstance(code, str) or code not in known:
                 problem = "编码不在现有知识点目录"
             elif not isinstance(role, str) or role not in {"main", "auxiliary"}:

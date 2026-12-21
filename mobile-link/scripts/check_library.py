@@ -1,0 +1,106 @@
+"""End-to-end WebKit and dashboard test against only the isolated synthetic desktop."""
+import os
+from playwright.sync_api import sync_playwright, expect
+from lab import cfg, admin, track, out, root
+
+assert cfg['web'].startswith('127.0.0.1:')
+assert os.environ.get('MATHBANK_LINK_FIXTURE','').startswith('/tmp/mbl.')
+assert admin()['library']
+admin('open')
+with sync_playwright() as pw:
+    b = pw.webkit.launch(proxy={'server': 'http://' + cfg['web']})
+    mac = pw.chromium.launch(channel="chrome")
+    p = b.new_page(is_mobile=True, has_touch=True, device_scale_factor=2,
+                   viewport={"width":390,"height":844}, ignore_https_errors=True)
+    desk = mac.new_page(viewport={"width":1200,"height":900})
+    track("connected-phone")
+    p.set_default_timeout(12000)
+    errors=[]
+    p.on("pageerror",lambda error:errors.append(str(error)))
+    def click(name):
+        p.get_by_role('button',name=name,exact=True).first.click()
+    def snapshot(name):
+        p.screenshot(path=out/("bank-"+name+".png"),full_page=False)
+    def grant(role):
+        desk.locator('#devices .entry').filter(has_text='· Web').get_by_text('题库权限').click()
+        desk.locator('#levels input[value="'+role+'"]').check()
+        desk.locator('#applyScope').click()
+        expect(desk.locator('#permissions')).not_to_be_visible()
+        expect(desk.locator('#devices .entry').filter(has_text='· Web').locator('.privilege strong')).to_have_text(
+            {'read':'只读查题','paper':'查题和组卷','edit':'允许录入和编辑','ocr':'允许识图','sample':'仅演示'}[role])
+        p.locator('#ping').click()
+    try:
+        desk.goto(cfg['admin'])
+        p.goto('https://'+cfg['host']+'/')
+        p.locator('#request').click()
+        expect(p.locator('#number')).to_be_visible()
+        code=p.locator('#number').inner_text().replace(' ','')
+        request=desk.locator('#requests .entry').filter(has_text=code[:3]+' '+code[3:])
+        request.get_by_text('允许',exact=True).click()
+        expect(p.locator('#download')).to_contain_text('已校验')
+        grant('read')
+        expect(p.locator('.bk-question').first).to_be_visible()
+        expect(p.locator('.bk-question .katex').first).to_be_visible()
+        assert not p.locator('[data-tab=edit]').count()
+        snapshot('list')
+        print('read granted',flush=True)
+        p.locator('.bk-question .bk-stem').first.click()
+        expect(p.locator('.bk-picture')).to_be_visible()
+        expect(p.locator('.bk-reveal[open]')).to_have_count(1)
+        expect(p.locator('.bk-reveal .katex').first).to_be_visible()
+        snapshot('detail')
+        grant('edit')
+        expect(p.locator('[data-tab=edit]')).to_be_visible()
+        expect(p.locator('.bk-add').first).to_be_visible()
+        p.locator('.bk-add').first.click()
+        p.locator('.bk-add').nth(1).click()
+        p.locator('[data-tab=cart]').click()
+        expect(p.locator('.bk-score')).to_have_count(2)
+        p.locator('.bk-score').first.fill('9')
+        p.locator('.bk-score').first.blur()
+        click('暂存到电脑')
+        expect(p.locator('.bk-notice')).to_contain_text('已暂存')
+        snapshot('cart')
+        p.once('dialog',lambda d:d.accept())
+        click('保存正式试卷')
+        expect(p.locator('.bk-notice')).to_contain_text('试卷已保存')
+        expect(p.locator('#bank h2').first).to_have_text('课堂小练')
+        p.locator('[data-tab=edit]').click()
+        p.locator('textarea').first.fill('隔离测试手机录入 $f(x)=x^2$，求 $f(3)$。')
+        p.locator('textarea').nth(1).fill('$9$')
+        with p.expect_file_chooser() as pick:
+            click('拍照或选图')
+        pick.value.set_files(root/'web/phone/logo.png')
+        click('插入题干')
+        expect(p.locator('textarea').first).to_have_value(__import__('re').compile('图1'))
+        p.locator('#bank summary').first.click()
+        expect(p.locator('#bank .bk-picture')).to_be_visible()
+        snapshot('edit')
+        click('查重并入库')
+        expect(p.locator('#bank .bk-math').first).to_contain_text('隔离测试手机录入')
+        click('编辑此题')
+        p.locator('textarea').nth(1).fill('计算得 $3^2=9$')
+        click('查重并保存修改')
+        expect(p.locator('#bank h2').first).to_be_visible()
+        expect(p.locator('.bk-reveal[open]')).to_have_count(1)
+        expect(p.locator('.bk-reveal')).to_contain_text('计算得')
+        p.locator('[data-tab=home]').click()
+        p.locator('input[aria-label="搜索题库"]').fill('隔离测试手机录入')
+        click('搜索')
+        expect(p.locator('.bk-question')).to_have_count(1)
+        p.reload()
+        expect(p.locator('[data-tab=cart] small')).to_have_text('2')
+        grant('sample')
+        expect(p.locator('#bank')).to_be_hidden()
+        assert p.locator('#bank').inner_text()==''
+        expect(p.locator('#sample')).to_be_visible()
+        assert not errors,errors
+        print('PASS: web paired, scoped library, formulas, photos, basket, save, edit, search, reload and permission downgrade.')
+    except Exception:
+        print('ERRORS',errors)
+        print('BODY',p.locator('body').inner_text()[:740])
+        snapshot('failure')
+        raise
+    finally:
+        b.close()
+        mac.close()

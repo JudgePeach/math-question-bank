@@ -13,28 +13,28 @@ import uuid
 
 import pytest
 
-from mathbank import backup, sync_helper
+from mathbank import incremental_backup, library_transfer_api, sync_helper
 from mathbank.storage_access import StorageAccessError
 from test_library_transfer_api import transfer_api, _export, _seed, _question_count  # noqa: F401
 from test_library_transfer_tasks_api import tasks_api, _start_import, _wait  # noqa: F401
 
 
-@pytest.mark.parametrize("blocked", ["database_file", "database_directory", "images", "snapshots"])
+@pytest.mark.parametrize("blocked", ["database_file", "database_directory", "images", "incremental"])
 def test_import_permission_failure_precedes_backup_copy_and_question_writes(tasks_api, monkeypatch, blocked):
     api = tasks_api
     _seed(api)
     archive = _export(api)
-    database = Path(api.main.DATABASE_PATH)
+    database = api.service.database_path
     target = {"database_file": database, "database_directory": database.parent,
-              "images": api.uploads, "snapshots": api.backups / "snapshots"}[blocked]
-    original_open, original_mkstemp = Path.open, tempfile.mkstemp
+              "images": api.uploads, "incremental": api.backups / "incremental"}[blocked]
+    original_mkstemp = tempfile.mkstemp
     blocked_operations = []
 
-    def no_file_write(path, mode="r", *args, **kwargs):
-        if blocked == "database_file" and path == target and mode == "r+b":
-            blocked_operations.append("file")
-            raise PermissionError(errno.EACCES, "private source database filename")
-        return original_open(path, mode, *args, **kwargs)
+    def no_database_file_write(path):
+        assert Path(path) == target
+        blocked_operations.append("file")
+        raise StorageAccessError(path, label="题库数据库文件", stage="check_file",
+                                 cause=PermissionError(errno.EACCES, "private source database filename"))
 
     def no_probe_directory(*args, **kwargs):
         if blocked != "database_file" and Path(kwargs.get("dir", "")) == target:
@@ -42,9 +42,11 @@ def test_import_permission_failure_precedes_backup_copy_and_question_writes(task
             raise PermissionError(errno.EACCES, "private account and path")
         return original_mkstemp(*args, **kwargs)
 
-    monkeypatch.setattr(Path, "open", no_file_write)
+    if blocked == "database_file":
+        monkeypatch.setattr(library_transfer_api, "check_database_write_access", no_database_file_write)
     monkeypatch.setattr(tempfile, "mkstemp", no_probe_directory)
-    monkeypatch.setattr(backup, "_snapshot_database", lambda *_args, **_kwargs: pytest.fail("backup copied before permission check"))
+    monkeypatch.setattr(incremental_backup, "_snapshot_database",
+                        lambda *_args, **_kwargs: pytest.fail("backup copied before permission check"))
     before = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in api.uploads.iterdir()}
     accepted = _start_import(api, archive)
     assert accepted.status_code == 202, accepted.text
@@ -55,22 +57,22 @@ def test_import_permission_failure_precedes_backup_copy_and_question_writes(task
     assert blocked_operations
     assert _question_count(api) == 1
     assert {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in api.uploads.iterdir()} == before
-    assert not list((api.backups / "snapshots").glob("*.zip"))
+    assert not list((api.backups / "incremental" / "snapshots").glob("*.json.gz"))
 
 
 def test_export_accepts_readonly_database_and_does_not_probe_input_images_for_write(tasks_api, monkeypatch):
     api = tasks_api
     _seed(api)
-    database = Path(api.main.DATABASE_PATH)
+    database = api.service.database_path
     old_mode = stat.S_IMODE(database.stat().st_mode)
-    monkeypatch.setattr(api.main, "check_database_write_access", lambda *_args, **_kwargs: pytest.fail("export required database write access"))
-    original_check = api.main.check_directory_access
+    monkeypatch.setattr(library_transfer_api, "check_database_write_access", lambda *_args, **_kwargs: pytest.fail("export required database write access"))
+    original_check = library_transfer_api.check_directory_access
 
     def check(path, **kwargs):
         assert Path(path) != api.uploads, "export required input image directory write access"
         return original_check(path, **kwargs)
 
-    monkeypatch.setattr(api.main, "check_directory_access", check)
+    monkeypatch.setattr(library_transfer_api, "check_directory_access", check)
     try:
         database.chmod(stat.S_IREAD)
         assert _export(api)
@@ -89,13 +91,13 @@ def test_text_only_import_does_not_require_image_directory_write_probe(tasks_api
     api = tasks_api
     _seed(api, with_image=False)
     archive = _export(api)
-    original_check = api.main.check_directory_access
+    original_check = library_transfer_api.check_directory_access
 
     def check(path, **kwargs):
         assert Path(path) != api.uploads, "text-only import probed the image directory"
         return original_check(path, **kwargs)
 
-    monkeypatch.setattr(api.main, "check_directory_access", check)
+    monkeypatch.setattr(library_transfer_api, "check_directory_access", check)
     response = _start_import(api, archive)
     assert response.status_code == 202
     assert _wait(api, response.json()["task_id"])["status"] == "completed"

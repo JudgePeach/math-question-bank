@@ -1,16 +1,14 @@
 """Answer-slot decoration is canonicalized across source and export copies."""
 
-import ast
 from io import BytesIO
-import re
 
 from docx import Document
 
 from mathbank.content_locks import lock_visible_math, reconcile_visible_math
 from mathbank.docx_helper import extract_docx_markdown
+from mathbank.fillin import normalize_fillin_macro
 from mathbank.fillin_placeholders import normalize_fillin_placeholder_clusters
 from mathbank.paper_helper import clean_content_for_latex
-from mathbank.paths import PROJECT_ROOT
 from mathbank.source_metadata import normalize_source_fillin
 from mathbank.word_export_helper import BlankToken, tokenize_mixed_content
 
@@ -18,17 +16,8 @@ from mathbank.word_export_helper import BlankToken, tokenize_mixed_content
 CLUSTER = r"\fillin\underline{▲}\fillin"
 
 
-def _normalizer():
-    tree = ast.parse((PROJECT_ROOT / "main.py").read_text())
-    function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
-                    and node.name == "normalize_fillin_macro")
-    namespace = {"re": re}
-    exec(compile(ast.Module(body=[function], type_ignores=[]), "main.py", "exec"), namespace)
-    return namespace["normalize_fillin_macro"]
-
-
 def test_ocr_and_storage_normalizer_merge_old_blank_glyphs_after_their_conversion():
-    normalize = _normalizer()
+    normalize = normalize_fillin_macro
     for slot in (CLUSTER, r"____\underline{▲}____", r"\_\_\_\_\underline{▲}\_\_\_\_",
                  r"$\fillin$\underline{▲}$\fillin$"):
         assert normalize("结果为" + slot + "．") == r"结果为\fillin．"
@@ -49,8 +38,8 @@ def test_native_word_runs_are_repaired_after_source_preservation_without_changin
     raw = extracted["markdown"]
     assert CLUSTER in raw
     expected = raw.replace(CLUSTER, r"\fillin")
-    assert normalize_source_fillin(raw, _normalizer()) == expected
-    assert normalize_source_fillin(expected, _normalizer()) == expected
+    assert normalize_source_fillin(raw, normalize_fillin_macro) == expected
+    assert normalize_source_fillin(expected, normalize_fillin_macro) == expected
     assert extracted["markdown"] == raw
 
 

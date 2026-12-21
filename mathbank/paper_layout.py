@@ -2,6 +2,7 @@
 import math
 
 MAX_SOLUTION_SPACE_CM = 30.0
+MAX_PAPER_QUESTION_CONTENT = 500_000
 SOLUTION_LINE_PX = 21.84
 SOLUTION_LINE_BP = SOLUTION_LINE_PX * 72 / 96
 SOLUTION_LINE_CM = SOLUTION_LINE_PX * 2.54 / 96
@@ -9,6 +10,7 @@ MAX_SOLUTION_LINES = int(MAX_SOLUTION_SPACE_CM / SOLUTION_LINE_CM)
 
 # (font size, nominal leading) in PDF points, before the ctex line spread.
 PAPER_LINE_SPREAD = 1.3
+ANSWER_MODES = ("with_questions", "answers_only")
 PAPER_TYPOGRAPHY_BP = {
     "title": (18, 24),
     "subject": (14, 19),
@@ -16,6 +18,15 @@ PAPER_TYPOGRAPHY_BP = {
     "section": (11, 16),
     "body": (10.5, SOLUTION_LINE_BP),
 }
+
+
+def paper_answer_mode(value) -> str:
+    """The teacher copy can omit stems. The student copy never uses this setting."""
+    if value is None:
+        return "with_questions"
+    if value not in ANSWER_MODES:
+        raise ValueError("请选择「单独答案」或「题目＋答案」。")
+    return value
 
 
 def paper_typography_css() -> str:
@@ -27,13 +38,6 @@ def paper_typography_css() -> str:
         effective_leading = leading * PAPER_LINE_SPREAD if role == "body" else leading
         properties.append(f"--paper-{role}-leading:{effective_leading * 96 / 72:.4f}px")
     return ".a4-paper-sheet{" + ";".join(properties) + "}"
-
-
-def paper_layout_head() -> str:
-    return (
-        f"<script>window.__paperSolutionLines = {{px: {SOLUTION_LINE_PX}, max: {MAX_SOLUTION_LINES}}};</script>\n"
-        f"<style>{paper_typography_css()}</style>"
-    )
 
 
 def solution_space_line_count(item: dict) -> int | None:
@@ -48,6 +52,11 @@ def solution_space_line_count(item: dict) -> int | None:
 def paper_question_overrides(item: dict) -> dict:
     """Extract validated, optional changes that belong to one paper only."""
     overrides = {}
+    content = item.get("content_override")
+    if content is not None:
+        if not isinstance(content, str) or not content.strip() or len(content) > MAX_PAPER_QUESTION_CONTENT:
+            raise ValueError("本卷题文须为非空文本，且不能超过 50 万字。")
+        overrides["content_override"] = content
     lines = solution_space_line_count(item)
     if lines is not None:
         overrides["solution_space_lines"] = lines

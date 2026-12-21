@@ -115,35 +115,43 @@ def test_http_and_cli_share_one_read_only_teaching_workflow(isolated_app):
 
         assert cli('--catalog', '--knowledge-query', '单调性') == get(
             '/api/agent/knowledge-points', q='单调性')
-        assert cli('--knowledge-point', '1136') == get(
-            '/api/agent/questions', knowledge_point_codes=['1136'])
-        candidates = cli('--knowledge-point', '1136', '--no-seq-num')
-        assert candidates == get('/api/agent/questions', knowledge_point_codes=['1136'],
-                                 include_seq_num='false')
-        assert 'seq_num' not in candidates['items'][0]
+        candidates = cli('--knowledge-point', '1136')
+        candidate, = candidates['items']
+        search = get('/api/agent/questions', knowledge_point_codes=['1136'])
+        api_candidate, = search['items']
+        assert candidate == {key: value for key, value in api_candidate.items()
+                             if key not in {'id', 'association_group_id'}}
+        assert candidate['seq_num'] == 1 and api_candidate['id'] == 7
+        assert cli('--knowledge-point', '1136', '--no-seq-num') == candidates
+
         detail = cli('--ids', '7,999', '--profile', 'teaching')
-        assert detail['missing_ids'] == [999]
-        assert detail['items'][0]['content'] == question.content
-        assert detail['items'][0]['answer_markdown'] == question.answer_markdown
-        assert detail['items'][0]['review'] == question.review
-        assert public(detail) == get('/api/agent/questions/batch', ids='7,999', profile='teaching')
-        assert detail['items'][0]['seq_num'] == 1
+        assert detail['missing_count'] == 1 and 'missing_ids' not in detail and 'requested_ids' not in detail
+        item, = detail['items']
+        batch = get('/api/agent/questions/batch', ids='7,999', profile='teaching')
+        api_item, = batch['items']
+        assert batch['missing_ids'] == [999] and batch['requested_ids'] == [7, 999]
+        assert api_item['id'] == 7 and 'id' not in item
+        for field in ('seq_num', 'content', 'answer_markdown', 'review', 'knowledge_points', 'assets'):
+            assert public(item[field]) == api_item[field]
+
         sequence_detail = cli('--seq-nums', '#1,7')
         assert sequence_detail['missing_seq_nums'] == [7]
-        website, = get('/api/questions', q='#1', page=1)['items']
-        assert [(item['id'], item['seq_num'], item['content']) for item in sequence_detail['items']] == [
-            (website['id'], website['seq_num'], website['content'])
-        ]
-        batch_without_seq = cli('--ids', '7,999', '--no-seq-num')
-        assert 'seq_num' not in batch_without_seq['items'][0]
-        assert public(batch_without_seq) == get('/api/agent/questions/batch', ids='7,999',
-                                                include_seq_num='false')
-        assert public(batch_without_seq['items'][0]) == get('/api/agent/questions/7', include_seq_num='false')
+        website = get('/api/questions/by-sequence', seq_num=1)
+        by_number, = sequence_detail['items']
+        assert website['id'] == 7 and 'id' not in by_number
+        assert (by_number['seq_num'], by_number['content']) == (website['seq_num'], website['content'])
+        api_without_number = get('/api/agent/questions/7', include_seq_num='false')
+        assert 'seq_num' not in api_without_number and api_without_number['id'] == 7
+
         assets = cli('--assets', '--ids', '7,999')
-        assert assets['missing_ids'] == [999]
-        assert assets['items'][0]['seq_num'] == 1
-        assert Path(assets['items'][0]['assets'][0]['local_path']).resolve() == image.resolve()
-        assert public(cli('--assets', '--ids', '7,999', '--no-seq-num')) == get('/api/agent/assets', ids='7,999')
+        asset_item, = assets['items']
+        assert assets['missing_count'] == 1 and 'missing_ids' not in assets and 'requested_ids' not in assets
+        assert asset_item['seq_num'] == 1 and 'id' not in asset_item
+        assert Path(asset_item['assets'][0]['local_path']).resolve() == image.resolve()
+        api_assets = get('/api/agent/assets', ids='7,999')
+        assert api_assets['items'][0]['id'] == 7 and api_assets['missing_ids'] == [999]
+        assert public(asset_item['assets']) == api_assets['items'][0]['assets']
+        assert cli('--assets', '--ids', '7,999', '--no-seq-num') == assets
         assert fingerprint() == before
     ''')
 

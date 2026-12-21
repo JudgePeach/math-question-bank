@@ -57,7 +57,7 @@ def seed_project(text, *, protocol=None, unknown=False, detail=False, with_layou
         state["split_input"]={"source_markdown":protocol,"model_source":locked,
             "model_source_sha256":hashlib.sha256(locked.encode()).hexdigest()}
     state=seal_pdf_checkpoint(state,assets=assets,resolve_asset=main._document_project_service().asset_resolver)
-    input_data=main._register_document_input(job_id,raw,"pdf","repair.pdf",**OPTIONS)
+    input_data=main._document_task_service().register_input(job_id,raw,"pdf","repair.pdf",**OPTIONS)
     main.DOCUMENT_TASKS.create(job_id,status="pending",project_id=pid,document_type="pdf",document_input=input_data,temp_assets=assets)
     main.DOCUMENT_TASKS.fail(job_id,"isolated legacy interruption",pdf_resume_state=state,
         page_images=[page_url],page_numbers=[1],pdf_source_pages=[{"page_number":1,"markdown":text_with_marker}],temp_assets=assets)
@@ -79,7 +79,8 @@ def terminal(client,job_id):
 
 def source_reference_post(provider,payload,**kwargs):
     return post(provider,payload,**kwargs)
-main.post_chat_completion=source_reference_post
+from mathbank import paper_parse
+paper_parse.post_chat_completion = document_pdf_worker.post_chat_completion = source_reference_post
 '''
 
 
@@ -215,7 +216,8 @@ root_image=Path(main.UPLOAD_DIR)/"project-owned-old.png"
 tmp_image=Path(main.TMP_UPLOAD_DIR)/"project-owned-old-slice.png"
 orphan=Path(main.UPLOAD_DIR)/"unregistered-old-control.png"
 for image in [root_image,tmp_image,orphan]:
-    main.Image.new("RGB",(4,4),"white").save(image)
+    from PIL import Image
+    Image.new("RGB",(4,4),"white").save(image)
     os.utime(image,(time.time()-86400,time.time()-86400))
 root_url=f"/{main.UPLOAD_DIR_REL}/{root_image.name}"
 tmp_url=f"/{main.UPLOAD_DIR_REL}/tmp/{tmp_image.name}"
@@ -258,7 +260,7 @@ old_prepared={"transcription_sha256":hashlib.sha256(merge_pdf_page_texts(old_tex
     "page_texts":deepcopy(old_texts),"layout_result":None}
 state["prepared"]=deepcopy(old_prepared)
 state=seal_pdf_checkpoint(state,assets=images,resolve_asset=main._document_project_service().asset_resolver)
-input_data=main._register_document_input(old_id,raw,"pdf","native-upgrade.pdf",**OPTIONS)
+input_data=main._document_task_service().register_input(old_id,raw,"pdf","native-upgrade.pdf",**OPTIONS)
 main.DOCUMENT_TASKS.create(old_id,status="pending",project_id=pid,document_type="pdf",document_input=input_data,temp_assets=images)
 main.DOCUMENT_TASKS.fail(old_id,"isolated pre-upgrade interruption",pdf_resume_state=state,page_images=images,
     page_numbers=list(range(1,8)),pdf_source_pages=old_pages,temp_assets=images)
@@ -271,7 +273,7 @@ if CASE in {"native6_unchanged_all_page_edits","native5_with_real_page_edit"}:
         manual_page="<!-- MATHBANK_PDF_PAGE:1 -->\n一、解答题\n1. 教师真实逐页校对正文$9+1$。"
         entries[0]["markdown"]=manual_page
     main.DOCUMENT_PROJECTS.save_draft(pid,{"questions":[],"page_edits":entries,"paperTitle":"保存过的逐页稿"},0)
-main.inspect_and_extract_pdf=lambda *_a,**_kw:{"pdf_type":"mixed","pages":[
+document_pdf_worker.inspect_and_extract_pdf=lambda *_a,**_kw:{"pdf_type":"mixed","pages":[
     {"page_index":index,"markdown":"","needs_ocr":True,
      "quality_reasons":["native_formula_missing_after_quality_upgrade"] if index!=3 else []}
     for index in range(7)]}

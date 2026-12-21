@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f5f8fc">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>MathBank Link · 连接我的题库</title>
+<link rel="icon" href="logo.png">
+<link rel="apple-touch-icon" href="logo.png">
+<link rel="stylesheet" href="ui.css">
+<link rel="stylesheet" href="math/katex.min.css">
+<link rel="stylesheet" href="math/stix/math.css">
+<link rel="stylesheet" href="bank.css">
+<link rel="stylesheet" href="fold.css">
+<link rel="stylesheet" href="crop.css">
+<link rel="stylesheet" href="about.css">
+<script defer src="math/katex.min.js"></script>
+<script defer src="crop.js"></script>
+<script defer src="fold.js"></script>
+<script defer src="bank.js"></script>
+<script defer src="about.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<div class="page">
+<header>
+ <div class="brand"><img src="logo.png" alt="" width="32" height="32">MathBank <span>Link</span></div>
+ <div class="header-actions">
+  <button class="quiet" type="button" id="aboutOpen" aria-haspopup="dialog">关于</button>
+  <button class="quiet" type="button" id="change" hidden>连接设置</button>
+ </div>
+</header>
+<main>
+<section id="welcome" hidden>
+  <div id="retention" hidden>
+   <button id="hold" type="button" role="switch" aria-checked="false" aria-describedby="holdNote">后台保持连接<span aria-hidden="true"></span></button>
+   <p id="holdNote" role="status">切换应用或锁屏时保留连接，可能增加耗电。可从通知关闭。划掉应用或暂时断开后停止。</p>
+  </div>
+  <div class="scene" aria-hidden="true">
+  <svg width="320" height="170" viewBox="0 0 320 170" fill="none">
+  <path d="M24 134H299" stroke="#B8CFE8" stroke-linecap="round"/>
+  <path d="M112 107L108 130H89M130 107L134 130H153" stroke="#385D89" stroke-width="3.8" stroke-linecap="round"/>
+  <rect x="38" y="22" width="164" height="91" rx="9" fill="#183E70"/>
+  <rect x="43" y="27" width="154" height="81" rx="5" fill="#fff"/>
+  <path d="M56 45H183M56 56H99M56 64H87M56 72H97M56 80H80" stroke="#C2D5E9" stroke-width="3" stroke-linecap="round"/>
+  <path d="M119 91L171 53V91Z" fill="#D9ECFF" stroke="#226CC4" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M163 91V83H171" stroke="#226CC4" stroke-width="2"/>
+  <circle cx="56" cy="36" r="2.5" fill="#2478D3"/><path d="M64 36H91" stroke="#2478D3" stroke-width="3" stroke-linecap="round"/>
+  <rect x="243" y="44" width="48" height="89" rx="9" fill="#143D70"/>
+  <rect x="247" y="48" width="40" height="81" rx="6" fill="#fff"/>
+  <path d="M261 53H273M254 105H280M254 112H272" stroke="#B8D6F4" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M255 90L279 72V90Z" fill="#DFEFFF" stroke="#226CC4" stroke-width="1.8" stroke-linejoin="round"/>
+  <path class="pulse" d="M197 78H247" stroke="#14877C" stroke-width="2.8" stroke-dasharray="3 5"/>
+  <circle cx="222" cy="78" r="15" fill="#E6FAF6" stroke="#9EDBD2" stroke-width="1.5"/>
+  <path d="M216 78L220 82L228 74" stroke="#00776A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  </div>
+  <h1 id="welcomeTitle">连接你的电脑</h1>
+  <p class="desc" id="welcomeNote">登录一次，扫码配对。以后打开应用就能回到这台电脑。</p>
+  <div class="modes" role="group" aria-label="连接方式">
+    <button type="button" id="lan" aria-pressed="true">局域网</button>
+    <button type="button" id="embedded" aria-pressed="false">应用内连接</button>
+    <button type="button" id="system" aria-pressed="false">官方客户端</button>
+  </div>
+  <p class="hint" id="explain">内置 Tailscale，只连接题库，无需系统 VPN 权限。</p>
+  <button id="begin" class="primary">连接 Tailscale</button>
+  <button id="newHost" class="secondary" hidden>连接另一台电脑</button>
+  <button id="disconnect" class="quiet" hidden>暂时断开，保留配对</button>
+</section>
+<section id="login" hidden>
+ <div class="symbol"><span></span></div>
+ <h1 id="loginTitle">正在连接私网</h1>
+ <p class="desc" id="loginHint">首次连接可能需要一点时间。</p>
+ <button class="primary" id="sign" hidden>在浏览器登录</button>
+ <button class="secondary" id="check">重新检查</button>
+</section>
+<section id="choose" hidden>
+ <h1>添加电脑</h1>
+ <p class="desc" id="chooseNote">先在电脑上点「允许新配对」。点选发现的电脑，或扫描管理页上的二维码。</p>
+ <div id="desks"></div>
+ <button class="primary" id="scan"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" stroke="currentColor" fill="none" stroke-linecap="round" stroke-width="2"><path d="M3 8V4H8M16 4H21V8M3 16V20H8M16 20H21V16M4 12H20"/></svg>扫描二维码</button>
+ <div id="manual">
+ <div class="divider">或手动输入</div>
+ <label for="host">电脑的私网地址</label>
+ <input id="host" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="mb-desk.••••.ts.net">
+ <button class="secondary" id="connect">连接这台电脑</button>
+ </div>
+</section>
+<section id="pair" hidden>
+ <div class="eyebrow" id="pairHost"></div>
+ <h1 id="pairTitle">检查配对状态</h1>
+ <p class="desc" id="pairHelp"></p>
+ <div id="number" hidden></div>
+ <p id="waiting" class="hint" hidden></p>
+ <button id="request" class="primary" hidden>申请配对</button>
+ <button id="retry" class="secondary" hidden>重新连接</button>
+ <button id="scanAgain" class="secondary" hidden>重新扫描局域网二维码</button>
+ <button id="forget" class="secondary" hidden>忘记旧电脑并重新扫码</button>
+</section>
+<section id="online" hidden>
+ <div class="link">
+  <div class="device"><i></i><strong id="nodeName"></strong></div>
+  <button id="path" type="button" aria-expanded="false" aria-controls="routeInfo">连接中</button>
+  <button id="ping" class="quiet">测速</button>
+ </div>
+ <div id="routeInfo" hidden>
+  <strong id="routeTitle"></strong>
+  <p id="routeNote"></p>
+  <p>测速包含往返和电脑处理时间，数值越小，响应越快。</p>
+ </div>
+ <div id="bank" hidden></div>
+ <div id="sample">
+ <p class="hint" id="scopeHint">需要查题时，请在电脑「手机连接」里调整「题库权限」，随后点「测速」。</p>
+ <article>
+   <div class="caption"><b>演示题</b><span id="download">正在读取</span></div>
+   <p id="stem"></p>
+   <img id="diagram" alt="直角三角形 ABC，直角顶点为 C" hidden>
+   <details><summary>查看解析</summary><p id="solution"></p></details>
+ </article>
+ <section class="upload">
+  <h2>图片回传</h2>
+  <p class="hint">电脑只保存校验回执。图片在内存中处理，不写入题库。</p>
+  <button class="primary" id="send" disabled>回传上方配图</button>
+  <button class="secondary" id="other">另选一张图片</button>
+  <input hidden id="picker" type="file" accept="image/png,image/jpeg">
+  <div id="receipt" hidden>
+    <strong id="verdict"></strong><p id="meta"></p>
+    <p id="ref"></p>
+    <button class="quiet" id="query">查询原回执</button>
+  </div>
+ </section>
+ </div>
+</section>
+<div role="alert" id="error" hidden></div>
+</main>
+<footer>MathBank Link<span>·</span>私人连接</footer>
+</div>
+<section id="aboutPage" role="dialog" aria-modal="true" aria-labelledby="aboutTitle" hidden>
+ <div class="about-frame">
+  <div class="about-top">
+   <button type="button" id="aboutBack">‹ 返回</button>
+   <h1 id="aboutTitle">关于</h1>
+  </div>
+  <div id="aboutContent"></div>
+ </div>
+</section>
+<noscript>请启用 JavaScript 以连接电脑。</noscript>
+</body>
+</html>

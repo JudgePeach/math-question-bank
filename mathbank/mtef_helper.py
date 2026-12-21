@@ -429,6 +429,8 @@ _UNICODE_LATEX = {
     0x2223: r"\mid", 0x2224: r"\nmid", 0x2226: r"\nparallel",
     0x222C: r"\iint", 0x222D: r"\iiint", 0x222E: r"\oint",
     0x2284: r"\not\subset", 0x2285: r"\not\supset",
+    0x2329: r"\langle", 0x232A: r"\rangle",
+    0x27E8: r"\langle", 0x27E9: r"\rangle",
     0x2288: r"\nsubseteq", 0x2289: r"\nsupseteq",
     0x2295: r"\oplus", 0x2296: r"\ominus", 0x2297: r"\otimes",
     0x2298: r"\oslash", 0x2299: r"\odot", 0x22C5: r"\cdot",
@@ -545,6 +547,14 @@ def _visible_children(node: MtefNode) -> list[MtefNode]:
     return [child for child in node.children if child.kind not in {"definition", "style", "future", "ruler"}]
 
 
+def _plain_superscript(node):
+    if node.kind != "template" or node.attrs != {"selector": 28, "variation": 0, "template_options": 0}:
+        return False
+    slots = _visible_children(node)
+    return (len(slots) == 2 and all(s.kind == "line" for s in slots)
+            and slots[0].attrs.get("null") and not slots[1].attrs.get("null"))
+
+
 def _render_sequence(nodes: list[MtefNode]) -> str:
     parts: list[str] = []
 
@@ -585,7 +595,16 @@ def _render_sequence(nodes: list[MtefNode]) -> str:
                 append_part("\\" + function_name)
                 index = cursor
                 continue
-        append_part(_render_node(node))
+        value = _render_node(node)
+        # Two successive superscript slots may share a baseline, e.g.
+        # "3" then "×0.25". Keep this numeric continuation at one level.
+        # A real nested exponent is a child, not a sibling.
+        if (index and parts and _plain_superscript(node) and _plain_superscript(nodes[index - 1])
+                and re.fullmatch(r"\^\{\d+(?:\.\d+)?\}", parts[-1])
+                and re.fullmatch(r"\^\{\\times\d+(?:\.\d+)?\}", value)):
+            parts[-1] = parts[-1][:-1] + value[2:]
+        else:
+            append_part(value)
         index += 1
     return "".join(parts)
 
@@ -725,6 +744,17 @@ def _render_template(node: MtefNode) -> str:
 
     if selector == 31:
         main = _slot(children, 0)
+        # Some MTEF 5 writers store the actual combining mark after the
+        # operand. It is a stretchable top arrow, not a second operand.
+        # Require both direction records to agree and reject any decoration.
+        if (variation == 2 and node.attrs.get("template_options") == 0
+                and main and len(children) == 2 and children[0].kind == "line"
+                and all(child.kind in {"line", "style", "char"} for child in node.children)
+                and children[1].kind == "char" and children[1].attrs == {
+                    "typeface": 22, "mtcode": 0x20D7, "char8": None, "char16": None,
+                    "function_start": False, "embellishments": [],
+                }):
+            return rf"\overrightarrow{{{main}}}"
         # tvVE_LEFT and tvVE_RIGHT are independent of tvVE_UNDER.
         command = {
             1: 'overleftarrow', 2: 'vec', 3: 'overleftrightarrow',

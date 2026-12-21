@@ -26,6 +26,8 @@ MAX_PATCHES = 8
 MAX_PATCH_CHARS = 4000
 _FIELDS = {"content", "answer_markdown"}
 _INCOMPLETE = re.compile(r"\[(?:公式[^\]\n]{0,80}待核对|特殊字符待核对|插图待补)|MATHBANKGUARDSYMBOL|MBM[0-9]+|\[EXTRACTED_ORIGINAL\]|\ufffd")
+_GAP_TOKEN = re.compile(r"(?:\\left)?\[(?:公式|特殊字符|字符|文字)待(?:核对|复核)(?:[：:][^\]\n]{0,200})?(?:\\right)?\]"
+                        r"|无法识别的公式|公式无法安全提取|[\ufffd\ue000-\uf8ff]")
 
 
 class RepairStopped(ValueError):
@@ -54,9 +56,16 @@ def apply_patches(item, proposal):
                 or not isinstance(patch["field"], str) or patch["field"] not in _FIELDS
                 or not isinstance(patch["before"], str) or len(patch["before"]) > MAX_PATCH_CHARS
                 or not isinstance(patch["after"], str) or len(patch["after"]) > MAX_PATCH_CHARS
-                or patch["before"] == patch["after"]):
+                or (patch["before"] == patch["after"] and not (
+                    item.get("retain_labelled_answer") is True and patch["before"].strip()
+                    and len(proposal["patches"]) > 1))):
             raise RepairStopped("修正建议为空、过长或格式无效，未采用。")
         field, before, after = (patch[key] for key in ("field", "before", "after"))
+        if _GAP_TOKEN.search(before):
+            def visible(value):
+                return re.sub(r"\s+|\$|\\(?:text|mathrm|mbox)\{\}", "", value)
+            if visible(_GAP_TOKEN.sub("", before)) == visible(after):
+                raise RepairStopped("修正仅删除了待核对标记，没有补回原页字形，未采用。")
         if field == "answer_markdown" and not item["original"].get(field, "").strip():
             raise RepairStopped("原文没有可核对的答案，不能自动生成或改写答案。")
         if not before:
@@ -92,7 +101,7 @@ def repair_verified_differences(items, decisions, *, provider, request, attachme
                                 verification_content, parse_verdicts, validate_output,
                                 check_evidence, check_cancelled, budget, max_chars=24000,
                                 max_output_tokens=4096, progress=lambda message: None,
-                                timeout_seconds=DOCUMENT_AI_TIMEOUT_SECONDS):
+                                timeout_seconds=DOCUMENT_AI_TIMEOUT_SECONDS, pdf_proposal=False):
     """Return confirmed outputs and audit records; never mutate caller questions.
 
     Adapters reapply their local gates to every edited candidate and verify the
@@ -176,6 +185,14 @@ def repair_verified_differences(items, decisions, *, provider, request, attachme
                 result["repairs"][item["id"]]["attempts"] += 1
             raw = ask([{"type": "text", "text": prompts.build_source_repair_prompt(active, latest)}, *attachments(active)], "repair")
             parsed = parse_review_response(raw)
+            # Some single-item responses repeat a free-text summary outside
+            # the proposal. It cannot supply evidence, a verdict or a patch.
+            if (pdf_proposal and len(active) == 1 and isinstance(parsed, dict)
+                    and set(parsed) == {"items", "evidence"}
+                    and isinstance(parsed["evidence"], str) and 0 < len(parsed["evidence"].strip()) <= 600
+                    and isinstance(parsed["items"], list) and len(parsed["items"]) == 1):
+                result["repairs"][active[0]["id"]]["ignored_summary"] = True
+                parsed = {"items": parsed["items"]}
             if (not isinstance(parsed, dict) or set(parsed) != {"items"} or not isinstance(parsed["items"], list)
                     or any(not isinstance(entry, dict) or not isinstance(entry.get("id"), str)
                            or entry["id"] not in current for entry in parsed["items"])):
@@ -188,13 +205,32 @@ def repair_verified_differences(items, decisions, *, provider, request, attachme
                 try:
                     if len(entries) != 1:
                         raise RepairStopped("修正响应缺失或重复本题，未采用。")
-                    output = apply_patches(item, entries[0])
+                    proposal = entries[0]
+                    patches = proposal.get("patches")
+                    if (item.get("retain_labelled_answer") is True and isinstance(patches, list)
+                            and 1 <= len(patches) <= MAX_PATCHES and all(
+                                isinstance(p, dict) and set(p) == {"field", "before", "after"}
+                                and all(isinstance(v, str) and len(v) <= MAX_PATCH_CHARS for v in p.values())
+                                and p["field"] in _FIELDS for p in patches)):
+                        allowed = [p for p in patches if p["field"] == "content"]
+                        skipped = len(patches) - len(allowed)
+                        if skipped:
+                            record["ignored_answer_patches"] = record.get("ignored_answer_patches", 0) + skipped
+                            if not allowed:
+                                raise RepairStopped("修正仅涉及本地保留的原解，未覆盖原答案。")
+                            proposal = {**proposal, "patches": allowed}
+                    output = apply_patches(item, proposal)
+                    # No-op entries must also be unique, disjoint and valid.
+                    # Keep only real changes in the recheck/quotation history.
+                    actual = [p for p in proposal["patches"] if p["before"] != p["after"]]
+                    if len(actual) != len(proposal["patches"]):
+                        record["unchanged_patches"] = len(proposal["patches"]) - len(actual)
                     digest = output_hash(output)
                     if digest in seen[identifier]:
                         raise RepairStopped("修正回到了已尝试的题文，已停止循环。")
                     validate_output(item, output)
                     seen[identifier].add(digest)
-                    record["history"].append({"round": round_number, "patches": deepcopy(entries[0]["patches"]),
+                    record["history"].append({"round": round_number, "patches": deepcopy(actual),
                         "evidence": entries[0]["evidence"], "output_sha256": digest, "decision": "not_checked"})
                     proposed.append({**item, "output": output})
                 except RepairStopped as exc:

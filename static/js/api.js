@@ -9,7 +9,7 @@
 
         const MathBankLimits = Object.freeze(Object.fromEntries(Object.entries({
             image_upload_bytes: 10 * 1024 * 1024, text_source_bytes: 5 * 1024 * 1024,
-            document_upload_bytes: 30 * 1024 * 1024, pdf_pages: 80
+            document_upload_bytes: 30 * 1024 * 1024, pdf_pages: 80, document_workers: 8
         }).map(([key, fallback]) => {
             const value = window.__processingLimits?.[key];
             return [key, Number.isSafeInteger(value) && value > 0 ? value : fallback];
@@ -33,6 +33,7 @@
                     'class', 'src', 'alt', 'title', 'colspan', 'rowspan',
                     'role', 'aria-label', 'aria-hidden',
                     'data-preferred-columns', 'data-choice-columns',
+                    'data-enumerate-label', 'data-enumerate-start',
                     'data-safe-image-open', 'data-figure-align-qid'
                 ],
                 ALLOW_DATA_ATTR: false,
@@ -444,6 +445,7 @@
         // Single source of truth for the current editor session identity.
         // Editable form values continue to live in the DOM during this low-risk phase.
         const EditorState = (() => {
+            let editRevision = '';
             const state = {
                 questionId: null,
                 seqNum: null,
@@ -463,6 +465,7 @@
 
             const reset = () => {
                 invalidateAsyncWork();
+                editRevision = '';
                 state.questionId = null;
                 state.seqNum = null;
                 state.createdAt = null;
@@ -473,6 +476,7 @@
 
             const useQuestion = (question) => {
                 invalidateAsyncWork();
+                editRevision = question && question.edit_revision || '';
                 state.questionId = question && question.id != null ? question.id : null;
                 state.seqNum = question && question.seq_num != null ? question.seq_num : null;
                 state.createdAt = question && question.created_at ? question.created_at : null;
@@ -483,6 +487,7 @@
 
             const useDraft = (draft) => {
                 invalidateAsyncWork();
+                editRevision = '';
                 state.questionId = null;
                 state.seqNum = null;
                 state.createdAt = null;
@@ -515,6 +520,10 @@
 
             return Object.freeze({
                 get questionId() { return state.questionId; },
+                get editRevision() { return editRevision; },
+                acknowledgeRevision(candidate, value) {
+                    if (isCurrent(candidate) && typeof value === 'string' && value) editRevision = value;
+                },
                 get seqNum() { return state.seqNum; },
                 get createdAt() { return state.createdAt; },
                 get draftId() { return state.draftId; },
@@ -1535,6 +1544,7 @@
         });
 
         // Settings Modal Controls
+        let settingsLoadId = 0;
         function openSettingsModal() {
             if (window.switchSettingsTab) {
                 window.switchSettingsTab(libraryTransferBusy ? 'transfer' : 'api');
@@ -1548,10 +1558,21 @@
                 indicatorDot.classList.remove('animate-pulse');
             }
             
-            // Prefill inputs with current active settings from backend
+            // Keep the independent assistant and sharing tabs usable during prefill.
+            // A late response must not overwrite edits in a reopened dialog.
+            const loadId = ++settingsLoadId;
+            const apiFields = document.getElementById('settings-tab-api');
+            const metadataFields = document.getElementById('settings-tab-metadata');
+            const save = document.getElementById('btnSettingsSave');
+            apiFields.disabled = metadataFields.disabled = save.disabled = true;
+            const initialData = response => {
+                if (!response.ok) throw new Error('无法读取系统设置');
+                return response.json();
+            };
             fetch('/api/settings')
-                .then(r => r.json())
+                .then(initialData)
                 .then(settings => {
+                    if (loadId !== settingsLoadId) return;
                     document.getElementById('settingsDeepseekKey').value = settings.deepseek_key || '';
                     document.getElementById('settingsSiliconflowKey').value = settings.siliconflow_key || '';
                     document.getElementById('settingsAliBailianKey').value = settings.ali_bailian_key || '';
@@ -1605,18 +1626,25 @@
                     const drawCfg = parseModelConfig(settings.prefer_draw_model, 'siliconflow', 'Qwen/Qwen3-VL-32B-Instruct');
                     document.getElementById('drawModelProvider').value = drawCfg.provider;
                     renderModelSelector('draw', drawCfg.provider, drawCfg.model);
+                    apiFields.disabled = false;
+                    save.disabled = metadataFields.disabled;
                 })
                 .catch(err => {
+                    if (loadId === settingsLoadId) showToast('接口设置读取失败，请重新打开系统设置。', 'error');
                     console.error('获取系统配置失败:', err);
                 });
 
             // 同时拉取最新的自定义维度配置 JSON 并填入，防止直接保存时由于未切换 Tab 导致值为空引发校验错误
             fetch('/api/config/metadata')
-                .then(r => r.json())
+                .then(initialData)
                 .then(data => {
+                    if (loadId !== settingsLoadId) return;
                     document.getElementById('settingsMetadataJson').value = JSON.stringify(data, null, 2);
+                    metadataFields.disabled = false;
+                    save.disabled = apiFields.disabled;
                 })
                 .catch(err => {
+                    if (loadId === settingsLoadId) showToast('维度配置读取失败，请重新打开系统设置。', 'error');
                     console.error('获取元数据配置失败:', err);
                 });
                 
@@ -1630,6 +1658,7 @@
         }
 
         function closeSettingsModal() {
+            window.MathBankMobileLink?.close();
             const modal = document.getElementById('settingsModal');
             window.MathBankModal.close(modal);
             document.body.classList.remove('modal-active');
@@ -1721,6 +1750,9 @@
             e.preventDefault();
             // Enter in the sharing controls must not submit unrelated settings.
             if (activeSettingsTab === 'transfer') return;
+            if (activeSettingsTab === 'assistant') return;
+            if (activeSettingsTab === 'mobile') return;
+            if (document.getElementById('btnSettingsSave').disabled) return;
             const key = document.getElementById('settingsDeepseekKey').value;
             const siliconflowKey = document.getElementById('settingsSiliconflowKey').value;
             const aliBailianKey = document.getElementById('settingsAliBailianKey').value;
@@ -2841,26 +2873,36 @@
         // Settings tab switcher
         let activeSettingsTab = 'api';
         window.switchSettingsTab = function(tabName) {
+            if (activeSettingsTab === 'mobile' && tabName !== 'mobile') window.MathBankMobileLink?.close();
+            if (tabName === 'assistant' || activeSettingsTab === 'assistant' ||
+                tabName === 'mobile' || activeSettingsTab === 'mobile') {
+                document.getElementById('settingsScrollableBody').scrollTop = 0;
+            }
             activeSettingsTab = tabName;
             const btnApi = document.getElementById('btn-settings-api');
+            const btnAssistant = document.getElementById('btn-settings-assistant');
+            const btnMobile = document.getElementById('btn-settings-mobile');
             const btnMeta = document.getElementById('btn-settings-metadata');
             const btnTransfer = document.getElementById('btn-settings-transfer');
             const btnAbout = document.getElementById('btn-settings-about');
             const tabApi = document.getElementById('settings-tab-api');
+            const tabAssistant = document.getElementById('settings-tab-assistant');
+            const tabMobile = document.getElementById('settings-tab-mobile');
             const tabMeta = document.getElementById('settings-tab-metadata');
             const tabTransfer = document.getElementById('settings-tab-transfer');
             const tabAbout = document.getElementById('settings-tab-about');
             const btnSave = document.getElementById('btnSettingsSave');
             
             // Reset all buttons
-            [btnApi, btnMeta, btnTransfer, btnAbout].forEach(b => {
+            [btnApi, btnAssistant, btnMobile, btnMeta, btnTransfer, btnAbout].forEach(b => {
                 if (b) {
+                    b.setAttribute('aria-pressed', String(b.id === 'btn-settings-' + tabName));
                     b.classList.remove('border-brand-500', 'text-brand-600');
                     b.classList.add('border-transparent', 'text-slate-500');
                 }
             });
             // Hide all tabs
-            [tabApi, tabMeta, tabTransfer, tabAbout].forEach(t => {
+            [tabApi, tabAssistant, tabMobile, tabMeta, tabTransfer, tabAbout].forEach(t => {
                 if (t) t.classList.add('hidden');
             });
             
@@ -2871,6 +2913,18 @@
                 }
                 if (tabApi) tabApi.classList.remove('hidden');
                 if (btnSave) btnSave.classList.remove('hidden');
+            } else if (tabName === 'assistant') {
+                btnAssistant.classList.add('border-brand-500', 'text-brand-600');
+                btnAssistant.classList.remove('border-transparent', 'text-slate-500');
+                tabAssistant.classList.remove('hidden');
+                if (btnSave) btnSave.classList.add('hidden');
+                window.MathBankAssistant.open();
+            } else if (tabName === 'mobile') {
+                btnMobile.classList.add('border-brand-500', 'text-brand-600');
+                btnMobile.classList.remove('border-transparent', 'text-slate-500');
+                tabMobile.classList.remove('hidden');
+                if (btnSave) btnSave.classList.add('hidden');
+                window.MathBankMobileLink.open();
             } else if (tabName === 'metadata') {
                 if (btnMeta) {
                     btnMeta.classList.add('border-brand-500', 'text-brand-600');
@@ -3353,9 +3407,10 @@
             document.getElementById('currentThemeDot').style.backgroundColor = color;
             document.getElementById('currentThemeName').textContent = label;
             syncBrowserThemeColor();
+            window.dispatchEvent(new Event('mathbank-theme-changed'));
             if (save) {
                 try { localStorage.setItem('theme-color', chosen); } catch {}
-                window.showToast?.(`已切换至 ${label} 配色`);
+                window.showToast?.('已切换至' + label);
             }
         };
 
@@ -3368,13 +3423,14 @@
             document.body.classList.toggle('dark', isDark);
             syncBrowserThemeColor();
 
-            try { localStorage.setItem('dark-mode', isDark); } catch {}
+            localStorage.setItem('dark-mode', isDark);
             updateDarkModeIcon(isDark);
 
             if (typeof showToast === 'function') {
                 showToast(isDark ? '已开启优雅夜间模式 🌙' : '已返回亮色模式 ☀️');
             }
         };
+
 
         function updateDarkModeIcon(isDark) {
             const btn = document.getElementById('darkModeBtn');
@@ -3392,11 +3448,19 @@
             let savedDarkMode = false;
             try { savedDarkMode = localStorage.getItem('dark-mode') === 'true'; } catch {}
 
-
-            document.documentElement.classList.toggle('dark', savedDarkMode);
-            document.body.classList.toggle('dark', savedDarkMode);
-            updateDarkModeIcon(savedDarkMode);
+            // Apply saved theme color without triggering toast
             window.changeTheme(savedTheme, false);
+
+            // Apply saved dark mode status
+            if (savedDarkMode) {
+                document.documentElement.classList.add('dark');
+                document.body.classList.add('dark');
+                updateDarkModeIcon(true);
+            } else {
+                document.documentElement.classList.remove('dark');
+                document.body.classList.remove('dark');
+                updateDarkModeIcon(false);
+            }
         }
 
         document.addEventListener('DOMContentLoaded', () => {
@@ -3416,9 +3480,9 @@
          * =========================================================================
          * 全局极速自定义 Tooltip 悬浮提示系统 (Global Fast Tooltip System)
          * =========================================================================
-         * 自动接管带有 title 或 data-tooltip 的元素；组卷来源使用可换行的提示样式：
+         * 自动接管带有 title 或 data-tooltip 的元素；组卷来源与题卡标签使用可换行的提示样式：
          * 1. 移入按钮稳定停顿 0.5 秒 (500ms) 后平滑浮现提示文字。
-         * 2. 移出目标立即隐藏；组卷来源可移入气泡继续阅读。
+         * 2. 移出目标立即隐藏；可换行的气泡允许移入继续阅读。
          * 3. 滑入新按钮重新独立计时 0.5 秒，鼠标快速扫过不闪烁。
          * 4. 自动移除原生 title 属性暂存至 dataset.tooltip，防止 2 秒后原生浏览器气泡重叠打架。
          * 5. 智能自适应视口边缘碰撞与上下翻转，点击、滚动与按键时即刻淡出隐藏。
@@ -3473,8 +3537,8 @@
                 const tipHeight = el.offsetHeight || 28;
                 const viewportWidth = window.innerWidth;
                 const viewportHeight = window.innerHeight;
-                // 来源气泡与来源行贴合，鼠标可直接移进去阅读和滚动。
-                const offset = el.classList.contains('is-paper-source') ? 0 : OFFSET_Y;
+                // 长文本气泡贴合触发元素，鼠标可直接移进去阅读和滚动。
+                const offset = el.classList.contains('is-multiline') ? 0 : OFFSET_Y;
 
                 // 水平居中计算并进行安全边缘 Clamp (左右保留 8px 安全边距)
                 let left = rect.left + (rect.width - tipWidth) / 2;
@@ -3509,7 +3573,8 @@
                 showTimer = setTimeout(() => {
                     if (!target || !target.isConnected || activeTarget !== target) return;
                     const el = ensureTooltipElement();
-                    el.classList.toggle('is-paper-source', target.dataset.tooltipVariant === 'paper-source');
+                    const variant = target.dataset.tooltipVariant;
+                    el.classList.toggle('is-multiline', variant === 'paper-source' || variant === 'question-tags');
                     el.textContent = text;
                     el.scrollTop = 0;
                     positionTooltip(target, el);

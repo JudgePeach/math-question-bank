@@ -269,6 +269,10 @@ class RetainedUploadStaticFiles(StaticFiles):
             hydrate(logical)
         except (AssetSecurityError, AssetLifecycleError, OSError, ValueError):
             raise HTTPException(status_code=404)
+        request = Headers(scope=scope)
+        wants_vector = ("image/svg+xml" in request.get("accept", "").lower()
+                        and request.get("sec-fetch-dest", "image") == "image"
+                        and path.lower().endswith(".png"))
         with ASSET_LIFECYCLE_LOCK:
             try:
                 candidate = resolve_upload_asset(
@@ -276,13 +280,26 @@ class RetainedUploadStaticFiles(StaticFiles):
                 )
                 with candidate.open("rb") as stream:
                     stat_result = os.fstat(stream.fileno())
-                    content = stream.read() if scope["method"] == "GET" else b""
+                    content = stream.read() if scope["method"] == "GET" or wants_vector else b""
             except (AssetSecurityError, AssetLifecycleError, OSError):
                 raise HTTPException(status_code=404)
             file_response = FileResponse(candidate, stat_result=stat_result)
-            if self.is_not_modified(file_response.headers, Headers(scope=scope)):
-                return NotModifiedResponse(file_response.headers)
-            return Response(content, media_type=file_response.media_type, headers=dict(file_response.headers))
+        # Decode only after releasing the asset lock. Generic clients, AI and
+        # download links continue to receive the immutable PNG.
+        headers = dict(file_response.headers)
+        headers["vary"] = "Accept, Sec-Fetch-Dest"
+        if wants_vector:
+            from .vector_figures import vector_svg
+            svg = vector_svg(content)
+            if svg:
+                content = svg
+                headers.update({"content-type": "image/svg+xml", "content-length": str(len(svg)),
+                                "etag": '"' + hashlib.sha256(svg).hexdigest() + '"',
+                                "content-security-policy": "default-src 'none'; sandbox",
+                                "x-content-type-options": "nosniff"})
+        if self.is_not_modified(Headers(headers), request):
+            return NotModifiedResponse(Headers(headers))
+        return Response(content if scope["method"] == "GET" else b"", headers=headers)
 
     async def get_response(self, path, scope):
         # StaticFiles.get_path returns OS-native separators, not URL separators.

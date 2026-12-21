@@ -1,16 +1,19 @@
 """Small, standard-library-only write checks for portable local storage.
 
-Probe only private disposable files. Existing databases and lock/log files are
-opened without truncation or writes; permissions and data locations never change.
+Probe directory operations on private disposable files. Existing files are
+opened without truncation or writes. SQLite probes preserve live file locks.
 Do not run these disk operations on every heartbeat or after a successful commit.
 """
 
 from __future__ import annotations
 
 import errno
+import json
 import os
 from pathlib import Path
 import stat
+import subprocess
+import sys
 import tempfile
 import time
 
@@ -116,25 +119,64 @@ def check_directory_access(path: Path, *, label: str, create: bool = True,
 def check_file_write_access(path: Path, *, label: str) -> None:
     """Check an existing file's independent ACL/read-only flag without writes."""
     target = Path(path)
+
+    def open_existing():
+        with target.open("r+b"):
+            pass
+
     try:
-        try:
-            target.stat()
-        except FileNotFoundError:
-            return
-        def open_existing():
-            with target.open("r+b"):
-                pass
         _retry_file_operation(open_existing)
+    except FileNotFoundError:
+        # SQLite may remove a sidecar between the directory and file probes.
+        return
     except OSError as exc:
         raise StorageAccessError(target, label=label, stage="check_file", cause=exc) from exc
+
+
+def _report_database_file_access(paths):
+    """Report the first failed file probe without returning private paths."""
+    for index, path in enumerate(paths):
+        try:
+            check_file_write_access(Path(path), label="")
+        except StorageAccessError as exc:
+            print(json.dumps([index, exc.errno]))
+            break
 
 
 def check_database_write_access(path: Path, *, label: str = "题库数据库") -> None:
     target = Path(path)
     check_directory_access(target.parent, label=label + "所在目录")
-    check_file_write_access(target, label=label + "文件")
-    for suffix in ("-wal", "-shm"):
-        check_file_write_access(Path(str(target) + suffix), label=label + suffix + "日志文件")
+    files = (
+        (target, label + "文件"),
+        (Path(str(target) + "-wal"), label + "-wal日志文件"),
+        (Path(str(target) + "-shm"), label + "-shm日志文件"),
+    )
+    if os.name != "posix":
+        for file_path, file_label in files:
+            check_file_write_access(file_path, label=file_label)
+        return
+
+    # Closing any descriptor for an inode clears this process's POSIX locks on
+    # that inode. A child process can probe O_RDWR without clearing SQLite's
+    # live database and WAL-index locks in the server.
+    command = [
+        sys.executable, "-I", "-S", "-B", "-c",
+        "import sys; sys.path.insert(0, sys.argv.pop(1)); "
+        "from mathbank.storage_access import _report_database_file_access; "
+        "_report_database_file_access(sys.argv[1:])",
+        str(PROJECT_ROOT), *(str(file_path.absolute()) for file_path, _ in files),
+    ]
+    try:
+        result = subprocess.run(command, check=True, capture_output=True, timeout=10)
+        if not result.stdout:
+            return
+        index, error = json.loads(result.stdout)
+        file_path, file_label = files[index]
+        cause = OSError(error, os.strerror(error))
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, IndexError) as exc:
+        raise StorageAccessError(target, label=label + "文件", stage="check_file",
+                                 cause=OSError(errno.EIO, "Database file access check failed")) from exc
+    raise StorageAccessError(file_path, label=file_label, stage="check_file", cause=cause) from cause
 
 
 def check_startup_storage(root: Path = PROJECT_ROOT) -> None:

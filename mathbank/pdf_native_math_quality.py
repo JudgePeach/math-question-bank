@@ -18,8 +18,52 @@ def script_markup_probe(source):
     return _SCRIPT.sub(replace, source)
 
 
+def _detached_choice_vertices(text):
+    labels = r'[ \t]*'.join(r'(?:[（(]' + c + r'[）)]|' + c + r'[.．、])' for c in "ABCD")
+    previous = []
+    for line in text.splitlines():
+        value = line.lstrip("# \t").strip()
+        if not value:
+            continue
+        if previous and re.fullmatch(labels, value):
+            names = Counter(previous)
+            if len(previous) >= 8 and sum(count >= 2 for count in names.values()) >= 2:
+                return True
+        if re.fullmatch(r'[A-Z](?:[ \t]+[A-Z]){1,31}', value):
+            previous.extend(value.split())
+        else:
+            previous.clear()
+    return False
+
+
 def native_math_layout_reasons(visible):
     reasons = []
+    # Symbol-font ∈, ∉ and ∞ can surface as accented letters and currency
+    # symbols. Count distinct mathematical slots, including bold domains
+    # and indexed variables, rather than rejecting foreign words or prices.
+    plain = visible.replace("*", "")
+    # Some exports flatten inline math but expose every diagram vertex
+    # in the text layer. A row of four empty labels alone is not evidence
+    # of text loss. Require an adjacent cluster of repeated detached names.
+    if _detached_choice_vertices(plain):
+        reasons.append('图片选项的点名散落在空标号之前，需从原页核对题干公式和各图位置。')
+    memberships = re.findall(
+        r'(?<![\wÀ-ÿ\\])(?:[A-Za-zα-ω](?:[₀-₉]+|_\{[0-9a-z]+\})?|\))\s*[ÎÏ]\s*'
+        r'(?:[A-Z](?![A-Za-zÀ-ÿ])|[\[(（]\s*[+−-]?\d)', plain)
+    infinity = re.search(r'[(（,，]\s*[+−-]\s*¥\s*[,，)）]', plain)
+    if (memberships and (len(memberships) > 1 or infinity or 'ðð' in plain or 'ð_{' in plain)
+            and re.search(r'[\u3400-\u9fff]', plain) and re.search(r'[=<>≤≥]', plain)):
+        reasons.append('原生数学文字的多个集合或区间符号出现字体错码，需对照原页识别。')
+    # Broken symbol fonts and collapsed vertex subscripts also interleave
+    # diagram labels with answer text. Never try to reconstruct either from
+    # the flat string. Require corroboration, not just a currency sign/index.
+    if (re.search(r'[A-Za-z]\*?\s*¢\s*[(（]', visible)
+            and re.search(r'[+−-]\s*¥\s*[)）]|[A-Za-z]\*?\s*Î\s*[(（]', visible)):
+        reasons.append('原生函数记号与区间符号同时出现字体错码，需对照原页识别。')
+    if (re.search(r'平面|棱柱|棱锥|正方体|长方体', visible)
+            and re.search(r'\*[A-Z]{2,}[₀-₉]{2,}\*', visible)
+            and len(re.findall(r'\*[A-Z][A-Z ]{1,7}\*\d{2}(?!\d)', visible)) >= 2):
+        reasons.append('多个顶点的下标连写并脱离原字母，需联合识别题文和图内点名。')
     # Empty binary slots inside a relation cannot be made valid by unrelated
     # prose or by a denominator later on the line. Literal slots are U+FFFC.
     empty = None
@@ -32,12 +76,17 @@ def native_math_layout_reasons(visible):
         if (left or math_word) and (match[0][-1] != '=' or right or re.match(r'[.，。；;]', after)):
             empty = match
             break
-    for match in re.finditer(_ATOM + r'\s*[+×÷−-]\s*[，。；;]', visible):
-        prefix = re.split(r'[，,。；;\n]', visible[max(0, match.start()-100):match.start()])[-1]
+    # An extractor may italicize the variable immediately before a lost
+    # operand. Only unwrap paired emphasis; a bare * remains an operator.
+    emphasis = re.sub(r"(?<![\\*])\*([" + _LETTER + r"]{1,4})\*(?!\*)", r"\1", visible)
+    for match in re.finditer(_ATOM + r'\s*[+×÷−-]\s*[，。；;]', emphasis):
+        prefix = re.split(r'[，,。；;\n]', emphasis[max(0, match.start()-100):match.start()])[-1]
         if '=' in prefix and not re.search(r'\b(?:grade|rating|level)\s*=\s*$', prefix, re.I):
             empty = match
             break
     if re.search(r'(?:概率|斜率|面积|体积|距离|系数|弦长|半径)(?:为|是|等于)\s*[，。；;]', visible):
+        empty = True
+    if re.search(r"(?:不等式|等式|关系式)[ \t]*[+×÷−-][ \t]*(?:[≤≥≠=]|[<>]=?)[ \t]*(?:恒成立|成立|的解)", emphasis):
         empty = True
     if empty:
         reasons.append('原生提取的数学关系中出现空运算项，需对照原页识别。')

@@ -1218,6 +1218,9 @@
                 formData.append('category_knowledge', knowledge);
                 formData.append('knowledge_points', JSON.stringify(knowledgePoints));
                 if (curriculumVersion) formData.append('expected_version_code', curriculumVersion);
+                if (editorSession.questionId && EditorState.editRevision) {
+                    formData.append('expected_edit_revision', EditorState.editRevision);
+                }
                 formData.append('difficulty', difficulty);
                 formData.append('source', source);
                 formData.append('answer_markdown', answerMarkdown);
@@ -1305,13 +1308,11 @@
                         }
                     }
                     if (!response.ok) {
-                        let message = `服务器返回错误 HTTP ${response.status}`;
-                        message = responseData && (responseData.detail || responseData.message) || message;
-                        throw new Error(message);
+                        throw new Error(questionSaveErrorMessage(responseData, `服务器返回错误 HTTP ${response.status}`));
                     }
 
                     const data = responseData;
-                    if (data.status === 'success') {
+                    if (data?.status === 'success') {
                         referenceRefreshSequence += 1;
                         if (data.warning) {
                             showToast(String(data.warning), 'warning');
@@ -1319,6 +1320,9 @@
                             showToast(editorSession.questionId ? '题目已成功更新！' : '题目已成功保存！');
                         }
                         const editorSessionStillCurrent = EditorState.isCurrent(editorSession);
+                        if (editorSessionStillCurrent && typeof EditorState.acknowledgeRevision === 'function') {
+                            EditorState.acknowledgeRevision(editorSession, data.question.edit_revision);
+                        }
                         const requestStillVisible = editorSessionStillCurrent &&
                             window.editorMatchesBackupSnapshot(requestBackupSnapshot);
                         const mappedBackupSnapshot = window.MathBankImageAssets
@@ -1402,7 +1406,7 @@
                         }
                         return true;
                     } else {
-                        showToast('保存题目失败: ' + (data.detail || data.message || '未知错误'), 'error');
+                        showToast('保存题目失败: ' + questionSaveErrorMessage(data, '服务器未确认保存结果'), 'error');
                         return false;
                     }
                 } catch (err) {
@@ -1426,6 +1430,21 @@
                 }
                 return result;
             });
+        }
+
+        function questionSaveErrorMessage(data, fallback) {
+            const detail = data?.detail;
+            if (typeof detail === 'string' && detail.trim()) return detail;
+            if (typeof detail?.message === 'string' && detail.message.trim()) return detail.message;
+            if (Array.isArray(detail)) {
+                const messages = detail.map(issue => {
+                    if (typeof issue?.msg !== 'string' || !issue.msg.trim()) return '';
+                    const field = Array.isArray(issue.loc) ? issue.loc.slice(1).join('.') : '';
+                    return field ? `${field}：${issue.msg}` : issue.msg;
+                }).filter(Boolean);
+                if (messages.length) return messages.join('；');
+            }
+            return typeof data?.message === 'string' && data.message.trim() ? data.message : fallback;
         }
 
         // AI classification modal handlers
@@ -2243,6 +2262,12 @@
             if (confirmed) return {state: 'confirmed', label: `查看${parsedSourceVerificationLabel(q)}自动核验记录`,
                 explanation: '识图模型已对照原文确认本题，以下保留核验前的记录与确认依据。',
                 reasons: evidence ? [evidence] : originalReasons};
+            if (review.layout_review_pending === true && decision === 'equivalent') {
+                const repaired = review.repair?.status === 'confirmed';
+                return {state: 'pending', label: repaired ? '题文已修正 · 版面仍需核对' : '题文已核对 · 请查看版面提示',
+                    explanation: '模型已对照原页核对题文，配图或跨页提示仍保留，未将整题标为通过。',
+                    reasons: [...originalReasons.filter(r => /^PDF 第 /.test(r)), ...(evidence ? [evidence] : [])]};
+            }
             if (evidence && ['different', 'uncertain'].includes(decision)) {
                 return decision === 'different'
                     ? {state: 'different', label: '模型发现差异 · 查看具体位置',
@@ -2256,7 +2281,12 @@
                 ...(Array.isArray(verification?.skipped_reasons) ? verification.skipped_reasons : []),
             ].find(item => item?.question_index === index && typeof item.reason === 'string' && item.reason.trim());
             const reasons = [...new Set([...(diagnostic ? [diagnostic.reason.trim()] : []), ...originalReasons])];
+            // Keep every specific page, slot and formula. Generic alignment
+            // triggers already appear in the expandable extraction history.
+            const cardReasons = diagnostic ? reasons.filter((reason, i) => i === 0 ||
+                !/^(?:题干|原版答案)?(?:文字或)?公式位置(?:不能对应|与原文未能完整对应)(?:，请对照原文核对)?。?$/.test(reason.trim())) : reasons;
             return {state: 'not_checked', label: '未完成视觉核验 · 查看提取说明',
+                cardReasons,
                 explanation: verification?.status === 'disabled'
                     ? '本次未启用视觉核验，以下是本地提取时的疑点，不是模型确认的错误。'
                     : '本题尚无可采用的视觉核验结论，以下是未完成原因或本地提取疑点，不是模型确认的错误。',
@@ -2287,7 +2317,7 @@
             const explanation = card.querySelector('.card-source-review-explanation');
             if (explanation) explanation.textContent = display.explanation;
             const reasons = card.querySelector('.card-source-review-reasons');
-            if (reasons) reasons.textContent = display.reasons.map(parsedSourceReasonText).join('\n');
+            if (reasons) reasons.textContent = (display.cardReasons || display.reasons).map(parsedSourceReasonText).join('\n');
             const repair = card.querySelector('.card-source-review-repair');
             if (repair) repair.textContent = display.state === 'edited' ? '' : parsedSourceRepairSummary(q);
             updateParsedFormulaNotice(card, q, display);
@@ -2300,7 +2330,7 @@
                 item.native_missing_glyphs === true || ['native_missing_glyphs', 'mtef_unavailable', 'symbols_unavailable']
                     .some(key => Number(item.risk_counters?.[key]) > 0));
             const confirmed = display.state === 'confirmed';
-            const meaningful = !confirmed && display.state !== 'edited' && (review.formula_notice_required === true || native ||
+            const meaningful = !confirmed && display.state !== 'edited' && (review.formula_notice_required === true || native || review.formula_focus ||
                 (display.state === 'different' && display.reasons.some(reason => /公式|符号|字母|上下标/.test(reason))));
             if (!notice && meaningful) {
                 notice = document.createElement('p');
@@ -2311,7 +2341,10 @@
             }
             if (notice) {
                 notice.hidden = !meaningful;
-                notice.textContent = meaningful ? '公式待复核：有具体提取疑点，请对照原文查看。' : '';
+                const fields = Array.isArray(review.formula_focus?.fields) ? review.formula_focus.fields : [];
+                const place = fields.includes('answer_markdown') ? (fields.includes('content') ? '题干和解析' : '解析')
+                    : fields.includes('content') ? '题干' : '';
+                notice.textContent = meaningful ? place + '公式尚未确认，展开原文对照可查看原因。' : '';
             }
         }
 
@@ -2524,7 +2557,8 @@
             panel.className = 'card-classification-review rounded-lg px-3 py-2 text-[10px] ' +
                 (required ? 'border border-amber-200 bg-amber-50 text-amber-800' : 'text-slate-500');
             panel.querySelector('.card-classification-status').textContent = required ? '分类待确认'
-                : (review.confirmed_by === 'user' ? '分类已人工确认' : '分类名称已匹配当前目录');
+                : (review.confirmed_by === 'user' ? '分类已人工确认'
+                    : review.confirmed_by === 'ai' ? 'AI 已补全分类' : '分类名称已匹配当前目录');
             const values = parsedClassificationValues(card, q);
             const problem = parsedClassificationProblem(values);
             const message = panel.querySelector('.card-classification-message');
@@ -2845,13 +2879,18 @@
             const calls = Object.prototype.hasOwnProperty.call(layout, 'joint_visual_calls')
                 ? `联合识图 ${count('joint_visual_calls')} 次，单独配图定位 ${count('visual_calls')} 次`
                 : `配图定位调用 ${count('visual_calls')} 次`;
+            const review = layout.crop_review;
+            const changed = (Number(review?.recropped) || 0) + (Number(review?.restored) || 0);
+            const cropSummary = Number.isSafeInteger(review?.calls) && review.calls > 0
+                ? '。配图复核调用 ' + review.calls + ' 次' +
+                    (changed ? '，已重裁或补回 ' + changed + ' 张' : '') +
+                    (Number.isSafeInteger(review.pending) && review.pending > 0 ? '，' + review.pending + ' 张未确认' : '') : '';
             const prefix = pdfReportReusesSplit(report) || report?.pdf_resume?.reused_layout === true
                 ? '此前图文核对记录：' : 'PDF 图文核对：';
             return prefix + `本地图框检查 ${count('pages_checked')} 页，提取 ${count('figures_extracted')} 张配图，` +
                 `已归位 ${count('figures_attached')} 张，未归位 ${count('unmatched_figures')} 张；` +
-                calls +
-                '本地检查与归位不代表已通过视觉核验。' +
-                (count('review_pages') ? `，${count('review_pages')} 页保留配图说明。` : '。');
+                calls + cropSummary + '。本地检查与归位不代表已通过视觉核验。' +
+                (count('review_pages') ? count('review_pages') + ' 页保留配图说明。' : '');
         }
 
         function pdfCurrentOcrReportSummary(vision, resume, report) {
@@ -3329,11 +3368,106 @@
             const checkedSummary = verification.status === 'partial'
                 ? `本地检查后，收到 ${count('checked')} 题的有效核验结论，`
                 : `本地检查后，AI 核验 ${count('checked')} 题，`;
-            return checkedSummary + `已确认 ${count('confirmed')} 题，` +
+            const corrected = count('repaired') ? `其中自动修正 ${count('repaired')} 题，` : '';
+            const pendingLayout = count('layout_pending')
+                ? '其中 ' + count('layout_pending') + ' 题已核对题文，仍需查看版面提示。' : '';
+            return checkedSummary + `已确认 ${count('confirmed')} 题，` + corrected +
                 `保留提取说明 ${count('pending')} 题（额外调用 ${count('calls')} 次）。` +
+                pendingLayout +
                 (verification.status === 'partial' ? '有效结论已逐题保留，未完成的题目单独提示。' : '') +
                 (count('skipped') ? `其中 ${count('skipped')} 题未执行自动核验。` : '') +
                 (notes.length ? notes.join('；') : '');
+        }
+
+        function importIntegrityActions(report) {
+            const proof = report?.import_integrity;
+            if (!proof || !Array.isArray(proof.remaining) || !Array.isArray(proof.source_restores)) return [];
+            const names = {options: '选项', subparts: '小问', answer_order: '答案对应关系', missing_answer: '原解', missing_figure: '题干配图',
+                verification_invalidated: '修正后的题文'};
+            const describe = (rows, restored) => {
+                const groups = new Map();
+                for (const row of rows) {
+                    if (!row || typeof row.code !== 'string' || !Object.hasOwn(names, row.code)) continue;
+                    const n = row.source_number;
+                    const i = row.question_index;
+                    const label = Number.isSafeInteger(n) && n > 0 && n < 1000 ? '原题 ' + n
+                        : Number.isSafeInteger(i) && i >= 0 && i < 10000 ? '题卡 ' + (i+1) : '';
+                    if (!label) continue;
+                    if (!groups.has(row.code)) groups.set(row.code, new Set());
+                    groups.get(row.code).add(label);
+                }
+                return [...groups.entries()].map(([key, labels]) => {
+                    const bound = [...labels].slice(0, 12).join('、') + (labels.size > 12 ? '等' : '');
+                    if (restored && key === 'answer_order') return bound + ' 的原解相互错位，已按原文归位并复查全卷';
+                    if (restored) return bound + ' 缺少' + names[key] + '，已从原文补回并重新比对全卷';
+                    if (key === 'missing_figure') return bound + ' 提到图形但题干没有图片，请检查原页和选页范围';
+                    if (key === 'verification_invalidated') return bound + ' 在核验后发生变化，原核验已失效';
+                    return bound + ' 的' + names[key] + '仍需对照原件';
+                });
+            };
+            const actions = [...describe(proof.source_restores, true), ...describe(proof.remaining, false)];
+            if (Array.isArray(proof.unlocated_numbers)) {
+                const missing = proof.unlocated_numbers.filter(n => Number.isSafeInteger(n) && n > 0 && n < 1000);
+                if (missing.length) actions.push('原文中有 ' + missing.length + ' 个题号未能定位到题卡，请核对第 '
+                    + missing.slice(0, 12).join('、') + (missing.length > 12 ? ' 等' : '') + ' 题');
+            }
+            return actions;
+        }
+
+        function pdfReportedTokens(report) {
+            if (!report?.pdf_stage_ms || pdfReportReusesSplit(report) || report.pdf_split_resumed || report.pdf_partial_recovery
+                || report.pdf_partial_checkpoint || report.pdf_resume) return '';
+            const stages = [];
+            const valid = n => Number.isSafeInteger(n) && n >= 0;
+            const count = usage => valid(usage?.total_tokens) ? usage.total_tokens : 0;
+            const add = (name, n) => {
+                if (valid(n) && n) stages.push([name, n]);
+            };
+            // OCR and layout share pdf_vision. The hybrid fallback counter
+            // includes the full split, but its usage belongs to pdf_splitting.
+            add('识图与定位', count(report.pdf_vision?.usage));
+            add('配图复查', count(report.pdf_layout?.crop_review?.usage));
+            const attempts = report.pdf_hybrid?.attempts;
+            const hybrid = Array.isArray(attempts)
+                ? attempts.reduce((sum, row) => sum + count(row?.usage), 0) : 0;
+            add('拆题与分类', hybrid + count(report.pdf_splitting?.usage) + count(report.classification_recovery?.usage));
+            add('原页核验与修正', count(report.pdf_source_verification?.usage));
+            const total = stages.reduce((sum, pair) => sum + pair[1], 0);
+            if (!valid(total) || !total) return '';
+            return '模型回报用量合计 ' + total.toLocaleString('en-US') + ' tokens（'
+                + stages.map(([label, n]) => label + ' ' + n.toLocaleString('en-US')).join('，')
+                + '）。仅统计有用量回执的请求，实际计费以平台账单为准';
+        }
+
+        function pdfStageSummary(report) {
+            const times = report?.pdf_stage_ms;
+            const valid = n => Number.isSafeInteger(n) && n >= 0;
+            if (!valid(times?.total) || !valid(times.split)) return '';
+            const seconds = ms => ms > 0 && ms < 100 ? '不足 0.1 秒' : (ms / 1000).toFixed(1) + ' 秒';
+            const labels = [['extraction', '提取与识图'], ['figures', '配图'], ['source', '原文整理'],
+                ['split', '拆题与分类'], ['review', '原页复核与收尾']];
+            const parts = labels.filter(([key]) => valid(times[key]) && times[key] > 0)
+                .map(([key, label]) => label + ' ' + seconds(times[key]));
+            const summary = '本次处理用时 ' + seconds(times.total);
+            return parts.length ? summary + '（' + parts.join('，') + '）' : summary;
+        }
+
+        function pdfSplitRouteSummary(report) {
+            const plan = report?.pdf_hybrid;
+            if (!plan || !report.pdf_stage_ms) return '';
+            if (plan.status === 'full_source_fallback') return '分类结果未能完整对应原文，已改为整卷拆题';
+            if (plan.mode === 'original' && Array.isArray(plan.global_reasons)
+                && plan.global_reasons.includes('metadata_reuse_below_mixed_character_fraction_policy')) {
+                return '能独立保留的题文与原解不足一半，已采用整卷拆题';
+            }
+            if (plan.status !== 'used' || plan.source_basis !== 'first_pass_transcription') return '';
+            if (plan.mode === 'whole_metadata') return '保留逐页转录的题文与原解，模型只做分类';
+            if (plan.mode !== 'hybrid') return '';
+            const kept = plan.attempts?.[0]?.retained_review_drafts;
+            if (plan.calls === 1 && Number.isSafeInteger(kept) && kept > 0 && kept === plan.split_groups) {
+                return '模型只做分类，其中 ' + kept + ' 题沿用待核对的转录稿';
+            }
+            return '已保留可逐题对应的转录稿，另行拆分存疑题组';
         }
 
         function renderSourceIntegrityReport(report) {
@@ -3352,7 +3486,93 @@
             const warnings = pdfLayoutWarnings(report);
             const notes = pdfLayoutNotes(report);
             const reviewItems = pdfReviewItemsForReport(report);
-            if (!unmatched.length && !reviewCount && !layoutSummary && !extractionSummary && !splittingSummary && !verificationSummary && !reviewItems.length && !notes.length) return;
+            const classification = report?.classification_recovery;
+            const anchors = Array.isArray(report?.restored_image_anchors) ? report.restored_image_anchors.length : 0;
+            const actions = [];
+            const timing = pdfStageSummary(report);
+            if (timing) actions.push(timing);
+            const usage = pdfReportedTokens(report);
+            if (usage) actions.push(usage);
+            actions.push(...importIntegrityActions(report));
+            const zoom = report?.pdf_source_verification?.option_detail_pages;
+            if (Array.isArray(zoom)) {
+                const checked = [...new Set(zoom.filter(n => Number.isSafeInteger(n) && n > 0 && n <= 100000))];
+                if (checked.length) actions.push('已放大原件第 ' + checked.join('、') + ' 页的选项行核对细节');
+            }
+            const route = pdfSplitRouteSummary(report);
+            if (route) actions.push(route);
+            const audit = report?.pdf_card_audit;
+            const validCount = n => Number.isSafeInteger(n) && n >= 0;
+            const numbers = list => Array.isArray(list)
+                ? list.filter(n => validCount(n) && n > 0 && n <= 999).slice(0, 20).join('、') : '';
+            const draftNumbers = numbers(report?.pdf_hybrid?.paired_draft_numbers);
+            let auditNotice = '';
+            if (audit && [audit.cards, audit.located_stems, audit.answers, audit.located_answers].every(validCount)
+                    && audit.located_stems <= audit.cards && audit.located_answers <= audit.answers && audit.answers <= audit.cards) {
+                const parts = ['题干 ' + audit.located_stems + '/' + audit.cards];
+                if (audit.answers) parts.push('非空答案 ' + audit.located_answers + '/' + audit.answers);
+                actions.push('在提取文本中定位到' + parts.join('，') + '，定位不代表已对照原页核验');
+                if (validCount(audit.paired_questions) && audit.paired_questions !== audit.cards) {
+                    auditNotice = '原卷题号与答案共 ' + audit.paired_questions + ' 组，生成 ' + audit.cards + ' 题，请核对';
+                }
+                if (validCount(audit.unreferenced_figures) && audit.unreferenced_figures > 0) {
+                    actions.push(audit.unreferenced_figures + ' 张已归位配图未在最终题卡中找到，请对照原页');
+                }
+                const repairs = report?.pdf_source_field_protection?.choice_tails_restored;
+                if (Array.isArray(repairs)) {
+                    for (const item of repairs.slice(0, 20)) {
+                        if (validCount(item?.source_number) && Array.isArray(item.options)
+                                && item.options.length && item.options.every(v => typeof v === 'string' && /^[A-D]$/.test(v))) {
+                            actions.push('第 ' + item.source_number + ' 题已从转录稿补回 ' + item.options.join('、') + ' 选项的后半段');
+                        }
+                    }
+                }
+                const pairs = report?.pdf_answer_pairs;
+                if (Array.isArray(pairs?.pairs) && pairs.pairs.length) {
+                    actions.push(pairs.pairs.length + ' 题已分别核对转录稿中的答案表和简析');
+                }
+                const conflicts = numbers(pairs?.conflicts);
+                if (conflicts) actions.push('第 ' + conflicts + ' 题的答案表、简析或题卡有出入，请核对');
+                if (draftNumbers) auditNotice ||= '第 ' + draftNumbers + ' 题仅保留转录稿，请核对原页';
+                if (auditNotice) actions.push(auditNotice);
+            }
+            if (Array.isArray(report?.pdf_transcript_alignment)) {
+                const changes = report.pdf_transcript_alignment;
+                for (const [kind, action, name] of [
+                    ['fraction_bar_extent', '按原页分数线位置校正', '分式'],
+                    ['missing_cjk_glyph', '按原页字形补回', '漏字'],
+                    ['extra_cjk_glyph', '按原页字形移除', '多识别的文字'],
+                    ['repeated_ink_term', '按原页重复字形校正', '词语'],
+                    ['horizontal_glyph', '按原页字形校正', '横线与汉字混淆'],
+                    ['vector_label_case', '按原页校正', '向量字母大小写'],
+                    ['angle_glyph', '按原页校正', '角号'],
+                    ['absolute_value_bars', '按原页补回', '绝对值线'],
+                    ['fraction_outer_sign', '按原页校正', '分式外的符号'],
+                    ['numeric_table_cell', '按原页字形校正', '表格数字'],
+                    ['score_annotation', '按原页行位置校正', '步骤分值'],
+                    ['formula_review_note', '将识图备注移至核对记录，共', ''],
+                    ['math_delimiter', '整理', '公式定界符'],
+                    ['printed_prose_note', '按原页字形将识图备注移出正文，共', ''],
+                    ['printed_page_number', '按原页排除', '混入正文的页码'],
+                    ['empty_choice_position', '按原页确认', '选择题留空位置']
+                ]) {
+                    const records = changes.filter(item => item?.kind === kind);
+                    if (!records.length) continue;
+                    const pages = [...new Set(records.map(item => item.page_number)
+                        .filter(n => Number.isSafeInteger(n) && n > 0))].sort((a, b) => a - b);
+                    const suffix = pages.length ? '（第 ' + pages.join('、') + ' 页）' : '';
+                    actions.push('已' + action + ' ' + records.length + ' 处' + name + suffix);
+                }
+            }
+            const recovered = Array.isArray(report?.recovered_source_questions)
+                ? report.recovered_source_questions.filter(n => Number.isSafeInteger(n) && n > 0) : [];
+            if (recovered.length) actions.push('已从完整原文补回第 ' + recovered.join('、') + ' 题');
+            if (anchors) actions.push(`已按原文恢复 ${anchors} 道题的配图位置`);
+            if (classification?.calls === 1) {
+                const resolved = Number.isSafeInteger(classification.resolved) ? classification.resolved : 0;
+                actions.push(`教材分类复核调用 1 次，已补全 ${resolved} 道题的分类`);
+            }
+            if (!unmatched.length && !reviewCount && !layoutSummary && !extractionSummary && !splittingSummary && !verificationSummary && !reviewItems.length && !notes.length && !actions.length) return;
             const wrapper = document.getElementById('parsedQuestionsWrapper');
             if (!wrapper) return;
             const panel = document.createElement('details');
@@ -3364,10 +3584,18 @@
             const rejectedQuestions = report?.pdf_question_validation?.rejected_count;
             reportToggle.textContent = Number.isSafeInteger(rejectedQuestions) && rejectedQuestions > 0
                 ? `有 ${rejectedQuestions} 项未生成题卡 · 请对照原页检查漏题`
+                : auditNotice ? auditNotice + " · 查看提取说明"
                 : Number.isSafeInteger(unplacedFigures) && unplacedFigures > 0
                 ? `有 ${unplacedFigures} 张配图未自动归位 · 查看提取说明（不影响导入）`
+                : reviewItems.length ? `提取说明与原文对照 · ${reviewItems.length} 道题可选查看（不影响导入）`
                 : '提取说明与原文对照（可选查看，不影响导入）';
             panel.appendChild(reportToggle);
+            if (actions.length) {
+                const result = document.createElement('p');
+                result.className = 'mb-2';
+                result.textContent = actions.join('。') + '。';
+                panel.appendChild(result);
+            }
             if (splittingSummary) {
                 const summary = document.createElement('p');
                 summary.className = 'pdf-splitting-summary mb-2';
@@ -3451,6 +3679,8 @@
         }
 
         function appendSourceIntegrityLog(report) {
+            const timing = pdfStageSummary(report);
+            if (timing) appendImportLog(timing + '。', 'info');
             const extractionSummary = pdfExtractionReportSummary(report?.pdf_extraction, report?.pdf_vision, report?.pdf_resume, report);
             const splittingSummary = pdfProjectParseReportSummary(report, {includeOcr: !extractionSummary})
                 || ((report?.pdf_project_legacy_parse || report?.pdf_project_parse) ? '' : paperSplittingReportSummary(report?.pdf_splitting, report?.pdf_question_validation));
@@ -3503,7 +3733,7 @@
 
         function blockImportResetWhileSaving() {
             if (window.MathBankDocumentQueue?.active()) {
-                showToast('批量队列正在处理，请在当前卷完成后暂停。', 'info');
+                showToast('批量队列正在处理，请先暂停派发并等待在途试卷完成。', 'info');
                 return true;
             }
             if (parsedQuestionSaveInFlight.size === 0 && !parsedBatchSaveInFlight) return false;
@@ -3686,7 +3916,7 @@
             const figureChoice = document.getElementById('pdfMineruFigures');
             if (figureChoice) figureChoice.disabled = !enabled || document.getElementById('pdfOcrEngine')?.value === 'mineru';
             if (note) note.textContent = enabled
-                ? '对照原页核对疑点，保留待核对说明；题文可在本地校对后入库。'
+                ? 'AI 精读可疑公式，检查配图并按需重裁，尝试补全分类。仅采用复核通过的修正，可能增加模型用量。'
                 : '仅智能图文提取模式可用；当前模式不额外调用模型核验疑点。';
         }
 
@@ -4404,7 +4634,15 @@
                 return;
             }
             texDrop.addEventListener('click', () => texInput.click());
-            texInput.addEventListener('change', (e) => handleTexFileSelect(e.target.files[0]));
+            function addBatch(files) {
+                if (!files?.length || (files.length === 1 && !/\.zip$/i.test(files[0].name))) return false;
+                window.MathBankDocumentQueue.add(files);
+                return true;
+            }
+            texInput.addEventListener('change', (event) => {
+                if (addBatch(event.target.files)) event.target.value = '';
+                else handleTexFileSelect(event.target.files[0]);
+            });
 
             ['dragenter', 'dragover'].forEach(eventName => {
                 texDrop.addEventListener(eventName, (e) => {
@@ -4421,6 +4659,7 @@
             });
 
             texDrop.addEventListener('drop', (e) => {
+                if (addBatch(e.dataTransfer.files)) return;
                 const file = e.dataTransfer.files[0];
                 const lowerFileName = file ? file.name.toLowerCase() : '';
                 if (file && (lowerFileName.endsWith('.tex') || lowerFileName.endsWith('.md') || lowerFileName.endsWith('.pdf') || lowerFileName.endsWith('.docx'))) {
@@ -4604,6 +4843,10 @@
                                 showToast(`已自动从 ${sourceLabel} 文件中读取试卷标题：${autoTitle}`);
                             }
                             const diagnostics = data.diagnostics || {};
+                            if (sourceFormat === 'tex' && diagnostics.external_inputs?.length) {
+                                showToast('此文件引用了子文件。请清空单份输入后，在「批量导入」选择包含主文件和子目录的文件夹或 ZIP。', 'warning');
+                                return;
+                            }
                             if (diagnostics.encoding_fallback) {
                                 showToast(`已按 ${diagnostics.encoding} 编码安全读取该 ${sourceLabel} 文件。`, 'info');
                             }
@@ -4773,7 +5016,7 @@
                 return;
             }
 
-            if (!title) {
+            if (!title && !window.currentPdfFile && !window.currentDocxFile) {
                 if (!confirm('试卷标题为空，导入后题目来源将显示为空。\n确定继续吗？')) {
                     titleInput.focus();
                     return;
@@ -5626,6 +5869,7 @@
             if (blockImportResetWhileSaving()) {
                 return false;
             }
+            window.MathBankDocumentQueue?.remember();
             window.MathBankDocumentImportSession?.clear();
             invalidateImportTextRead();
             setImportTextSourceFormat('tex');
@@ -5650,7 +5894,7 @@
             const texFileName = document.getElementById('texFileName');
             const texFileIcon = document.getElementById('texFileIcon');
             if (texFileName) {
-                texFileName.textContent = "点击或拖放 .tex / .md / .pdf / .docx 试卷文件";
+                texFileName.textContent = "点击或拖放 .tex / .md / .pdf / .docx 试卷，多选加入队列";
                 texFileName.className = "text-xs text-slate-600 font-medium";
             }
             if (texFileIcon) {
@@ -6692,7 +6936,21 @@
                 }
                 rows.append(row);
             });
-            warnings.forEach(message => rows.append(knowledgePointNode('p', message, 'text-[11px] text-amber-700')));
+            // A rejected extra suggestion does not require a teacher decision
+            // when the card already has a grounded main point. Keep missing
+            // coverage and cards without a main point visible.
+            const discarded = [];
+            const hasMain = labels.some(item => item.role === 'main');
+            warnings.forEach(message => {
+                if (hasMain && /^第\d+项AI知识点建议未采用[：:]/.test(message)) discarded.push(message);
+                else rows.append(knowledgePointNode('p', message, 'text-[11px] text-amber-700'));
+            });
+            if (discarded.length) {
+                const notes = knowledgePointNode('details', '', 'card-knowledge-discarded text-[11px] text-slate-500');
+                notes.append(knowledgePointNode('summary', '查看未采用的知识点建议（' + discarded.length + ' 条）', 'cursor-pointer'));
+                discarded.forEach(message => notes.append(knowledgePointNode('p', message)));
+                rows.append(notes);
+            }
         }
 
         function renderParsedQuestionsList(questions) {
@@ -6754,7 +7012,7 @@
                 }
 
                 const card = document.createElement('div');
-                card.className = "glass-card rounded-xl p-4 space-y-3 flex flex-col relative";
+                card.className = "import-question-card glass-card rounded-xl p-4 space-y-3 flex flex-col relative";
                 card.id = `parsed-card-${index}`;
                 card.__sourceQuestion = q;
                 
@@ -6847,6 +7105,7 @@
                 card.querySelector('.card-answer-textarea').value = String(q.answer_markdown || '');
 
                 container.appendChild(card);
+                if (q.assistant_batch_id) window.MathBankAssistantFiles?.addReviewField(card, q, index);
                 renderParsedSourceReview(card, q, index);
                 window.MathBankDocumentImportSession?.renderCandidate?.(card, q, index);
                 setupCardCategoryLinkage(card, q);
@@ -7209,6 +7468,7 @@
             const card = document.getElementById(`parsed-card-${index}`);
             if (!q || !card || !q.savedSnapshot) return;
             const current = captureParsedQuestionSaveSnapshot(index, q, card);
+            const previouslySaved = q.saved;
             q.saved = JSON.stringify(current) === JSON.stringify(q.savedSnapshot);
             q.modifiedAfterSave = !q.saved;
             Object.assign(q, current);
@@ -7232,6 +7492,7 @@
             }
             refreshDocumentResultRetention();
             window.MathBankDocumentImportSession?.saveSoon();
+            if (previouslySaved !== q.saved) window.MathBankDocumentQueue?.rememberSoon?.();
             updateSelectedCount();
         }
 
@@ -7431,6 +7692,7 @@
                     throw new Error(data.message || data.detail || '保存失败');
                 }
 
+                if (q.assistant_batch_id) window.MathBankAssistantFiles?.recordSaved(q);
                 // The request may finish after a new paper has replaced this
                 // index. The backend save remains valid, but stale callbacks
                 // must never mutate the new import session or its card.
@@ -7489,6 +7751,7 @@
                     loadQuestions();
                 }
                 window.MathBankDocumentImportSession?.saveSoon();
+                if (!options.fromBatch) window.MathBankDocumentQueue?.remember();
                 return true;
             })().catch(err => {
                 if (isParsedQuestionSaveContextCurrent(saveGeneration, index, q)) {
@@ -7887,6 +8150,7 @@
                 if (btnText) btnText.textContent = originalText;
                 updateSelectedCount();
                 window.MathBankDocumentImportSession?.saveSoon();
+                window.MathBankDocumentQueue?.remember();
             });
             parsedBatchSaveInFlight = operation;
             updateSelectedCount();
@@ -8983,15 +9247,46 @@
         window.associateRelatedQuestion = associateRelatedQuestion;
         window.clearRelatedQuestion = clearRelatedQuestion;
 
+        // Hand off only to an idle review area. A pending paper, queue review
+        // or late local restore keeps ownership of the current editor.
+        window.MathBankAssistantReview = {
+            ready() {
+                return !window.MathBankDocumentQueue?.active() && !window.currentPdfTaskId
+                    && !window.MathBankDocumentImportSession?.isProject()
+                    && window.MathBankDocumentQueueImport.ready(false)
+                    && (!document.getElementById('importPaperTitle').value.trim()
+                        || (parsedQuestionsData.length && parsedQuestionsData.every(q => q.saved)));
+            },
+            show(batch) {
+                if (!this.ready()) throw new Error('请先完成当前试卷的校对，或清空当前导入区。');
+                if (batch.version_code !== window.activeCurriculumVersion) {
+                    throw new Error('教材版本已变化，请刷新页面后重试。');
+                }
+                beginDocumentImportTask({skipCancellation: true});
+                window.MathBankDocumentImportSession.prepareNewImport();
+                window.pdfPageImages = [];
+                window.pdfPageNumbers = [];
+                document.getElementById('importPaperTitle').value = batch.title;
+                window.MathBankDocumentImportSession.showQuestions(batch.questions);
+                window.MathBankDocumentImportSession.saveSoon();
+                syncImportStep();
+            },
+        };
+
         // Queue review follows the same editor and import receipt path as a single document.
         window.MathBankDocumentQueueImport = {
             ready(allowUnsaved) {
                 return !activeDocumentCreation && !activeDocumentPoll && !parsedBatchSaveInFlight
+                    && !window.currentTexReadToken
+                    && document.getElementById('importLoadingState').classList.contains('hidden')
+                    && !window.currentPdfFile && !window.currentDocxFile && !batchSelectedImages.length
+                    && !document.getElementById('importLatexContent').value.trim()
                     && !parsedQuestionSaveInFlight.size
                     && !(window.activePdfCropSession && !window.activePdfCropSession.closed)
                     && (allowUnsaved || !parsedQuestionsData.some(question => !question.saved));
             },
             options(kind) {
+                if (kind === 'tex' || kind === 'markdown') return {};
                 if (kind === 'docx') {
                     return {docx_verify_suspicions: String(selectedDocxSourceVerification())};
                 }
@@ -9027,7 +9322,14 @@
                 document.getElementById('importLatexContent').value = '';
                 document.getElementById('texFileName').textContent = job.name;
                 document.getElementById('importPaperTitle').value = job.title;
+                window.currentTexDiagnostics = null;
+                setImportTextSourceFormat(job.kind);
                 updateImportSourceView(job.kind);
+                document.getElementById('importSourceDetails').open = false;
+                document.getElementById('texImagesSection').hidden = true;
+                document.getElementById('importFileSummary').classList.add('hidden');
+                document.getElementById('pdfPageRangeContainer').classList.add('hidden');
+                document.getElementById('texFileIcon').className = 'fa-solid fa-file-circle-check text-brand-500 text-xl mb-1.5';
                 const questions = JSON.parse(JSON.stringify(job.questions));
                 session.begin({documentType: job.kind, taskId: job.taskId, clientRequestId: job.id,
                     phase: task.status, paperTitle: job.title, partial: task.partial === true,

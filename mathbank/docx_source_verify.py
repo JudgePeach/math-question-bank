@@ -8,6 +8,7 @@ visual verdict before adoption. Failed transport requests are never retried.
 from __future__ import annotations
 
 import base64
+from collections import Counter
 from copy import deepcopy
 from difflib import SequenceMatcher
 import hashlib
@@ -19,8 +20,13 @@ from mathbank import prompts
 from mathbank.ai_http import post_chat_completion
 from mathbank.ai_providers import apply_model_thinking_policy, resolve_ocr_provider
 from mathbank.asset_security import resolve_upload_asset
-from mathbank.content_locks import _source_parts, _plain_key, _IMAGE_REFERENCE, _REFERENCE, _NUMBER, _bare_math_spelling, _formulas
+from mathbank.content_locks import (
+    _source_parts, _plain_key, _IMAGE_REFERENCE, _REFERENCE, _NUMBER,
+    _bare_math_spelling, _formulas, _math_key, _section_declaration,
+)
 from mathbank.document_requests import DOCUMENT_AI_TIMEOUT_SECONDS
+from mathbank.import_formula_review import FORMULA_REASON, has_formula_gap
+from mathbank.import_integrity import STRUCTURE_REASON, structural_gap
 from mathbank.paths import UPLOADS_DIR, TEST_UPLOADS_DIR
 from mathbank.source_review_images import prepare_candidate_images, _visible_text, _references
 from mathbank.source_review_results import parse_review_response
@@ -34,7 +40,10 @@ MAX_CHARS = 24000
 MAX_OUTPUT_TOKENS = 4096
 _CHECKS = {'same_question', 'complete_content', 'math_and_conditions',
            'options_and_subquestions', 'figures', 'answer'}
+
 _REVIEWABLE = {
+    STRUCTURE_REASON,
+    FORMULA_REASON,
     '无法唯一确定这道题在原文中的位置，请核对是否漏题或串题。',
     '题干文字或公式位置与原文未能完整对应，请对照原文核对。',
     '原版答案文字或公式位置与原文未能完整对应，请对照原文核对。',
@@ -59,6 +68,33 @@ def _readable_formula(value):
     return (not re.search(r'\\text\s*\{\s*(?:\?|\[\s*字符待核对\s*\])\s*\}|\ufffd', value)
             and not any(0xE000 <= ord(char) <= 0xF8FF or 0xF0000 <= ord(char) <= 0xFFFFD
                         or 0x100000 <= ord(char) <= 0x10FFFD for char in value))
+
+
+def _intact_math(value):
+    return Counter(_math_key(f.formula) for f in _formulas(value)
+                   if _readable_formula(f.formula) and not has_formula_gap(f.formula))
+
+
+def _protect_native_formulas(item, revised):
+    """A missing font in a render cannot erase a matching native formula."""
+    for field in ("content", "answer_markdown"):
+        original, candidate = item["original"][field], item["output"][field]
+        if candidate == revised[field]:
+            continue
+        # Require at least the common multiset, including repeated signs.
+        # Changed or unresolved slots can still be corrected from pixels.
+        common = _intact_math(original) & _intact_math(candidate)
+        if common - _intact_math(revised[field]):
+            raise RepairStopped("修正会改动与 Word 原生提取一致的完整公式，已保留原式。")
+
+
+def _unreadable_render(item, decision):
+    """Do not guess a character when the page itself shows a missing glyph."""
+    text = "\n".join(item["original"].values())
+    if not re.search(r'[\ufffd\ue000-\uf8ff]', text):
+        return False
+    return bool(re.search(r'菱形|替换字符|乱码|缺字|不可辨|无法辨认|无法确认|空白字符|未显示|字形缺失',
+                          (decision or {}).get("evidence", "")))
 
 
 def _without_structure_notes(value):
@@ -187,12 +223,15 @@ def _source_candidates(questions, diagnostics, source):
             continue
         if native_missing:
             blocking_checks['complete_content'] = '原生提取有未能保留的字形或结构，干净正文不代表内容已恢复，已保留核对。'
-        elif any(_INCOMPLETE_OUTPUT.search(value) or not _readable_formula(value) for value in output.values()):
+        elif any(_INCOMPLETE_OUTPUT.search(value) or not _readable_formula(value)
+                 or has_formula_gap(value) for value in output.values()):
             blocking_checks['complete_content'] = '待核验结果仍有未解析的公式、缺失字符或图片占位，不能以占位与原文相似解除核对。'
         if sum(map(len, [*original.values(), *output.values()])) > MAX_CHARS:
             skipped.append({'question_index': index, 'source_number': stem.number,
                             'reason': '单题及原文超出本次核验文字额度。'})
             continue
+        if structural_gap(original["content"], output["content"]):
+            blocking_checks["options_and_subquestions"] = STRUCTURE_REASON
         ranges = [{'question_index': index, 'field': part.field, 'source_number': stem.number,
                    'source_start': part.source_start, 'source_end': part.source_end, 'source_excerpt': part.text}
                   for part in (stem, answer) if part is not None]
@@ -349,7 +388,11 @@ def _locate_pages(candidate, pages):
                 # A following heading at the very start of the next page is
                 # outside this text-only question. Keep it for image-bearing
                 # questions, whose floating illustrations may precede a heading.
-                if (not next_page['text'][:following[0][2]].strip()
+                prefix = [s.strip() for s in next_page['text'][:following[0][2]].splitlines() if s.strip()]
+                only_new_section = (len(prefix) <= 2 and all(
+                    re.fullmatch(r'第\s*(?:I{1,2}|[ⅠⅡ])\s*卷|非?选择题部分', line)
+                    or _section_declaration(line) for line in prefix))
+                if (only_new_section
                         and not any(_images(value) for value in candidate['original'].values())):
                     end -= 1
             return [page['page_number'] for page in pages if start[1] <= page['page_number'] <= end]
@@ -451,7 +494,8 @@ def _batch_image_evidence(batch, candidate_image_paths):
             cleaned, count = _without_mathtype_preview_notes(value, image_evidence, field)
             item['output'][field] = cleaned
             item['diagnostic_labels_removed'] += count
-        if not item.get('_native_missing_glyphs') and all(not _INCOMPLETE_OUTPUT.search(value) and _readable_formula(value)
+        if not item.get('_native_missing_glyphs') and all(not _INCOMPLETE_OUTPUT.search(value)
+               and _readable_formula(value) and not has_formula_gap(value)
                for value in item['output'].values()):
             checks.pop('complete_content', None)
         item['blocking_reasons'] = list(checks.values())
@@ -646,9 +690,12 @@ def verify_docx_source_suspicions(questions, diagnostics, source, evidence, *, c
                                      _blocking_checks={}, blocking_reasons=[], diagnostic_labels_removed=0)
                     if candidate.get('_native_missing_glyphs'):
                         candidate['_blocking_checks']['complete_content'] = '原生提取有未能保留的字形或结构，尚无独立恢复依据，已保留核对。'
-                    elif any(_INCOMPLETE_OUTPUT.search(value) or not _readable_formula(value)
+                    elif any(_INCOMPLETE_OUTPUT.search(value) or not _readable_formula(value) or has_formula_gap(value)
                            for value in item['output'].values()):
                         candidate['_blocking_checks']['complete_content'] = '修正后仍有未解析公式或缺失字符。'
+                    if structural_gap(candidate["original"]["content"], item["output"]["content"]):
+                        candidate["_blocking_checks"]["options_and_subquestions"] = STRUCTURE_REASON
+                        candidate["blocking_reasons"].append(STRUCTURE_REASON)
                     changed.append(candidate)
                 _batch_image_evidence(changed, candidate_image_paths)
                 return changed
@@ -666,6 +713,7 @@ def verify_docx_source_suspicions(questions, diagnostics, source, evidence, *, c
                         *repair_attachments(items)]
 
             def validate_repair(item, output):
+                _protect_native_formulas(item, output)
                 candidate = revised_candidates([{**item, 'output': output}])[0]
                 if candidate['_blocking_checks']:
                     raise RepairStopped('；'.join(candidate['blocking_reasons']))
@@ -676,11 +724,14 @@ def verify_docx_source_suspicions(questions, diagnostics, source, evidence, *, c
                 changed = revised_candidates(items)
                 verdicts, _ = _decisions(raw, changed)
                 return {item['id']: verdicts[item['id']] for item in changed
-                        if item['id'] in verdicts and not item['_blocking_checks']}
+                        if item['id'] in verdicts and not item['_blocking_checks']
+                        and not _unreadable_render(item, verdicts[item['id']])}
 
             repair = repair_verified_differences([
                 {key: deepcopy(item[key]) for key in ('id', 'source_number', 'source_pages', 'original', 'output')}
-                | {'repair_block_reason': item['_blocking_checks'].get('figures', '')} for item in batch], decisions,
+                | {'repair_block_reason': item['_blocking_checks'].get('figures', '') or (
+                    '原页自身存在缺失字形，不能从题意猜补，已保留原式。'
+                    if _unreadable_render(item, decisions.get(item['id'])) else '')} for item in batch], decisions,
                 provider=provider, request=post_chat_completion, attachments=repair_attachments,
                 verification_content=recheck_content, parse_verdicts=repair_verdicts, validate_output=validate_repair,
                 check_evidence=check_repair_evidence, check_cancelled=check_cancelled,
@@ -708,6 +759,9 @@ def verify_docx_source_suspicions(questions, diagnostics, source, evidence, *, c
                     item.update(revised)
                     _, corrected_images = _batch_image_evidence([deepcopy(item)], candidate_image_paths)
                 model_decision = decision['decision']
+                if model_decision == 'equivalent' and _unreadable_render(item, decision):
+                    item['_blocking_checks']['complete_content'] = '原页仍有无法辨认的字形。'
+                    item['blocking_reasons'] = list(item['_blocking_checks'].values())
                 if model_decision == 'equivalent' and item['_blocking_checks']:
                     decision = {**decision, 'decision': 'uncertain',
                                 'checks': {**decision['checks'], **{key: False for key in item['_blocking_checks']}},

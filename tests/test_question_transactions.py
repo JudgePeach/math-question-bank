@@ -306,16 +306,13 @@ def test_delete_only_removes_image_after_commit_and_last_reference(
 def test_post_commit_cleanup_failure_does_not_report_update_failure(
     client, db_session, monkeypatch
 ):
-    import main
-
     question = Question(content="原题", question_type="single_choice")
     db_session.add(question)
     db_session.commit()
     question_id = question.id
 
     monkeypatch.setattr(
-        main,
-        "delete_unreferenced_question_assets",
+        "mathbank.question_write_assets.QuestionWriteAssets.delete_unreferenced_question_assets",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("locked")),
     )
     response = client.put(
@@ -332,16 +329,13 @@ def test_post_commit_cleanup_failure_does_not_report_update_failure(
 def test_post_commit_cleanup_failure_does_not_report_delete_failure(
     client, db_session, monkeypatch
 ):
-    import main
-
     question = Question(content="待删除", question_type="single_choice")
     db_session.add(question)
     db_session.commit()
     question_id = question.id
 
     monkeypatch.setattr(
-        main,
-        "delete_unreferenced_question_assets",
+        "mathbank.question_write_assets.QuestionWriteAssets.delete_unreferenced_question_assets",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("locked")),
     )
     response = client.delete(
@@ -406,8 +400,6 @@ def test_update_succeeds_when_post_commit_export_scheduling_fails(
 def test_committed_question_write_returns_minimal_success_when_response_fails(
     client, db_session, monkeypatch, operation, failure_stage
 ):
-    import main
-
     question_id = None
     if operation == "update":
         question = Question(content="原题", question_type="single_choice")
@@ -421,7 +413,7 @@ def test_committed_question_write_returns_minimal_success_when_response_fails(
     if failure_stage == "refresh":
         monkeypatch.setattr(db_session, "refresh", fail)
     elif failure_stage == "sequence":
-        monkeypatch.setattr(main, "get_seq_mapping", fail)
+        monkeypatch.setattr("mathbank.question_write_api.sequence_mapping", fail)
     else:
         monkeypatch.setattr(Question, "to_dict", fail)
 
@@ -453,7 +445,7 @@ def test_committed_question_write_returns_minimal_success_when_response_fails(
 def test_asset_cleanup_loads_question_references_only_once(
     db_session, monkeypatch, tmp_path
 ):
-    import main
+    from mathbank.question_write_assets import QuestionWriteAssets
 
     upload_dir = tmp_path / "uploads"
     upload_dir.mkdir()
@@ -464,18 +456,17 @@ def test_asset_cleanup_loads_question_references_only_once(
     _write_png(first)
     _write_png(second)
     calls = 0
-    original = main._referenced_question_assets
+    original = QuestionWriteAssets.referenced_question_assets
 
-    def count_reference_load(session):
+    def count_reference_load(assets, session):
         nonlocal calls
         calls += 1
-        return original(session)
+        return original(assets, session)
 
-    monkeypatch.setattr(main, "UPLOAD_DIR", str(upload_dir))
-    monkeypatch.setattr(main, "UPLOAD_DIR_REL", "static/uploads")
-    monkeypatch.setattr(main, "_referenced_question_assets", count_reference_load)
+    assets = QuestionWriteAssets(upload_dir, "static/uploads", upload_dir / "tmp")
+    monkeypatch.setattr(QuestionWriteAssets, "referenced_question_assets", count_reference_load)
 
-    removed = main.delete_unreferenced_question_assets(
+    removed = assets.delete_unreferenced_question_assets(
         db_session,
         [
             "/static/uploads/first.png",

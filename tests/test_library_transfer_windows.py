@@ -49,8 +49,7 @@ def test_native_sharing_backup_images_download_and_restart_receipt(tasks_api, tm
         assert session.connection().exec_driver_sql("PRAGMA integrity_check").scalar() == "ok"
 
     # A clean manager restart reads the persisted result without appending.
-    api.main._LIBRARY_TRANSFER_TASKS.close()
-    api.main._LIBRARY_TRANSFER_TASKS = None
+    api.service.close()
     recovered = api.client.get(f"/api/library-transfer/tasks/{task_id}").json()
     assert recovered["status"] == "completed"
     assert recovered["result"] == completed["result"]

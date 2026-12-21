@@ -2,6 +2,8 @@
 
 import pytest
 
+from mathbank import document_docx_worker
+
 from mathbank.source_metadata import SourceMetadataContractError
 from mathbank.word_hybrid_plan import WordHybridPlanError
 from mathbank.word_hybrid_request import request_word_hybrid
@@ -107,7 +109,7 @@ def test_partial_missing_plain_original_answer_is_present_in_ui_unmatched_excerp
     monkeypatch.setattr(main, 'get_current_curriculum', lambda: CURRICULUM)
     monkeypatch.setattr('requests.sessions.Session.request',
         lambda *_args, **_kwargs: pytest.fail('Network forbidden'))
-    extract_original = main.extract_docx_markdown
+    extract_original = document_docx_worker.extract_docx_markdown
     captured = {}; posts = []
 
     def extract(*args, **kwargs):
@@ -122,8 +124,8 @@ def test_partial_missing_plain_original_answer_is_present_in_ui_unmatched_excerp
             {'id': row['id'], **FIELDS} for row in envelope['metadata_items']
         ]}, 'splits': []})
 
-    monkeypatch.setattr(main, 'extract_docx_markdown', extract)
-    monkeypatch.setattr(main, 'post_chat_completion', post)
+    monkeypatch.setattr(document_docx_worker, 'extract_docx_markdown', extract)
+    monkeypatch.setattr(document_docx_worker, 'post_chat_completion', post)
     task_id = 'independent-partial-ui-' + uuid.uuid4().hex
     main.DOCUMENT_TASKS.create(task_id, document_type='docx', temp_assets=[])
     try:

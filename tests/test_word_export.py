@@ -1111,18 +1111,24 @@ def test_word_export_api_rejects_empty_paper(client):
 
 @pytest.mark.parametrize("single_docx, include_answers", [(False, False), (True, False), (True, True)])
 def test_word_export_api_keeps_answer_images_out_of_questions(
-    client, db_session, tmp_path, monkeypatch, single_docx, include_answers,
+    client, db_session, request, single_docx, include_answers,
 ):
-    import main
     from mathbank.database import Question
+    from mathbank.paths import TEST_UPLOADS_DIR
 
-    Image.new("RGB", (120, 80), "red").save(tmp_path / "answer-only.png")
-    monkeypatch.setattr(main, "UPLOAD_DIR", str(tmp_path))
+    image = io.BytesIO()
+    Image.new("RGB", (120, 80), "red").save(image, format="PNG")
+    upload = client.post("/api/upload", files={"file": ("answer-only.png", image.getvalue(), "image/png")},
+                         headers={"X-Local-Token": LOCAL_TOKEN})
+    assert upload.status_code == 200, upload.text
+    image_url = upload.json()["file_path"]
+    image_file = TEST_UPLOADS_DIR / Path(image_url).name
+    request.addfinalizer(lambda: image_file.unlink(missing_ok=True))
     question = Question(
         content="完成证明。", question_type="detailed_answer",
-        answer_markdown="![](/static/uploads/answer-only.png)",
+        answer_markdown=f"![]({image_url})",
     )
-    question.image_paths = ["/static/uploads/answer-only.png"]
+    question.image_paths = [image_url]
     db_session.add(question)
     db_session.commit()
     response = client.post("/api/paper/export/word", json={
@@ -1158,7 +1164,7 @@ def test_word_export_api_keeps_answer_images_out_of_questions(
 
 def test_pandoc_runtime_status_api_reports_existing_install(client, monkeypatch):
     monkeypatch.setattr(
-        "main.pandoc_status",
+        "mathbank.paper_export_api.pandoc_status",
         lambda: {
             "status": "ready",
             "available": True,
@@ -1168,7 +1174,7 @@ def test_pandoc_runtime_status_api_reports_existing_install(client, monkeypatch)
         },
     )
     monkeypatch.setattr(
-        "main.PANDOC_INSTALL_MANAGER.snapshot",
+        "mathbank.paper_export_api.PANDOC_INSTALL_MANAGER.snapshot",
         lambda: {"status": "idle", "task_id": None},
     )
 
@@ -1186,7 +1192,8 @@ def test_pandoc_runtime_install_api_requires_token_and_returns_task(client, monk
         "progress": 0,
         "message": "queued",
     }
-    monkeypatch.setattr("main.PANDOC_INSTALL_MANAGER.ensure", lambda: state)
+    monkeypatch.setattr("mathbank.paper_export_api.PANDOC_INSTALL_MANAGER.ensure", lambda: state)
+    monkeypatch.setattr("mathbank.paper_export_api.PANDOC_INSTALL_MANAGER.snapshot", lambda: state)
 
     forbidden = client.post("/api/runtime/pandoc/install")
     accepted = client.post(
@@ -1197,6 +1204,8 @@ def test_pandoc_runtime_install_api_requires_token_and_returns_task(client, monk
     assert forbidden.status_code == 403
     assert accepted.status_code == 202
     assert accepted.json()["pandoc"]["task_id"] == "pandoc-task"
+    assert client.get("/api/runtime/pandoc/install/pandoc-task").json()["pandoc"] == state
+    assert client.get("/api/runtime/pandoc/install/unknown").status_code == 404
 
 
 def test_word_export_title_block_matches_exam_layout():

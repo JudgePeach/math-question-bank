@@ -33,25 +33,26 @@ def test_pdf_error_page_shows_source_math_examples_and_escaped_ai_and_local_evid
 const assert = require('node:assert/strict');
 const hostile = '</pre><img src=x onerror="alert(1)"><script>alert(2)</script>';
 const report = {
-  summary: 'AI建议 ' + hostile, cause: 'AI原因 ' + hostile,
+  summary: 'LOCALSUMMARY ' + hostile, cause: 'LOCALCAUSE ' + hostile,
   location: '卷面第2题，题库题目ID83的题干附近 ' + hostile,
   fixes: [String.raw`使用 $\triangle ABC$ 和 $\angle ACB$。`, hostile],
   error_excerpt: String.raw`求 $\badformula{x}$，x<y。` + hostile,
   source_context: '42: 局部源码 ' + hostile, technical_error: '! compiler ' + hostile,
-  ai_used: true, local_summary: 'LOCALSUMMARY ' + hostile,
-  local_cause: 'LOCALCAUSE ' + hostile, local_fixes: ['LOCALFIX ' + hostile],
+  ai_used: true, ai_suggestion: {explanation: 'AICAUSE ' + hostile, checks: ['AICHECK ' + hostile], evidence: [{quote: 'EVIDENCE ' + hostile}]},
   ai_note: 'AI 补充解释；定位以本地编译证据为准。 ' + hostile
 };
 let html = '', opened = 0, closed = 0;
 const tab = {document: {open() {opened++;}, write(value) {html += value;}, close() {closed++;}}};
 setPdfTabErrorState(tab, 'PDF 编译错误 ' + hostile, report, 'fallback');
 assert.equal(opened, 1); assert.equal(closed, 1);
-for (const text of ['AI 补充建议，请核对', '请核对这一处', '编译日志确认的信息',
-  'LOCALSUMMARY', 'LOCALCAUSE', 'LOCALFIX', '局部源码', 'compiler',
+for (const text of ['AI 补充建议（未验证）', '请核对这一处', '建议依据的原文',
+  'LOCALSUMMARY', 'LOCALCAUSE', 'AICHECK', 'EVIDENCE', '局部源码', 'compiler',
   String.raw`$\triangle ABC$`, String.raw`$\angle ACB$`, String.raw`$\badformula{x}$`]) {
   assert.ok(html.includes(text), text);
 }
 assert.ok(html.includes('x&lt;y。'));
+assert.ok(html.indexOf('LOCALCAUSE') < html.indexOf('AICAUSE'));
+assert.ok(html.includes('<summary>AI 补充建议（未验证）</summary>'));
 assert.ok(html.includes('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'));
 assert.ok(!html.includes('<img ')); assert.ok(!html.includes('<script>'));
 assert.ok(!html.includes(hostile));
@@ -111,3 +112,18 @@ showPaperExportDiagnostic({...report, error_excerpt: 'SECONDREPORT'}, '第二次
 assert.equal(host.children.length, 1, 'a retry must update the existing panel');
 assert.ok(panel.innerHTML.includes('SECONDREPORT'));
 '''.replace("DESTINATION", repr(destination)))
+
+
+def test_edit_example_preserves_literal_dollars_and_escapes_both_sides():
+    _node(r'''
+const assert = require('node:assert/strict');
+let html='';
+setPdfTabErrorState({document:{open(){},write(value){html=value;},close(){}}}, 'PDF错误', {
+  summary:'中文进入公式',cause:'请核对公式边界',fixes:['把中文放在公式外。'],
+  repair_example:{before:String.raw`$和\angle BOD$<img>`,after:String.raw`和$\angle BOD$<script>`,note:'请核对原题'},
+}, '');
+assert.ok(html.includes(String.raw`$和\angle BOD$&lt;img&gt;`));
+assert.ok(html.includes(String.raw`和$\angle BOD$&lt;script&gt;`));
+assert.ok(!html.includes('<img>')&&!html.includes('<script>'));
+assert.ok(html.includes('找到这一段')&&html.includes('核对后可改为'));
+''')

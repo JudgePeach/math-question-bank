@@ -134,7 +134,7 @@ def test_workbench_accepts_plan_and_draws_it_through_normal_preview(client, monk
         "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(triangle_plan())}}],
     }
     post = Mock(return_value=response)
-    monkeypatch.setattr(main, "post_chat_completion", post)
+    monkeypatch.setattr("mathbank.tikz_api.post_chat_completion", post)
     headers = {"X-Local-Token": main.LOCAL_TOKEN}
     result = client.post(
         "/api/ai/draw_tikz", data={"instruction": "请画图", "context": STEM}, headers=headers,
@@ -147,10 +147,10 @@ def test_workbench_accepts_plan_and_draws_it_through_normal_preview(client, monk
 
     # Workbench still uses the same render endpoint and exact returned source.
     renderer = Mock(return_value="/static/test_uploads/generated.png")
-    monkeypatch.setattr(main, "compile_tikz_to_png", renderer)
+    monkeypatch.setattr("mathbank.tikz_api.compile_tikz_to_png", renderer)
     rendered = client.post("/api/render_tikz", data={"tikz_code": source}, headers=headers)
     assert rendered.status_code == 200
-    renderer.assert_called_once_with(source)
+    renderer.assert_called_once_with(source, uploads_dir=main.UPLOAD_DIR, upload_url_prefix=main.UPLOAD_DIR_REL)
 
 
 def test_plan_rejected_after_model_truncation(monkeypatch):
@@ -161,8 +161,9 @@ def test_plan_rejected_after_model_truncation(monkeypatch):
         "choices": [{"finish_reason": "length", "message": {"content": json.dumps(triangle_plan())}}],
     }
     transport = Mock(return_value=response)
-    monkeypatch.setattr(main, "post_chat_completion", transport)
-    provider = main.resolve_draw_provider("ZHONGZHAN_CLAUDE/gpt-6.1-sol:high")
+    monkeypatch.setattr("mathbank.tikz_api.post_chat_completion", transport)
+    from mathbank import tikz_api
+    provider = tikz_api.resolve_draw_provider("ZHONGZHAN_CLAUDE/gpt-6.1-sol:high")
     with pytest.raises(ValueError, match="截断"):
-        main.request_tikz_completion(provider, "画图", geometry_context=(STEM, ""))
+        tikz_api.request_tikz_completion(provider, "画图", geometry_context=(STEM, ""))
     assert transport.call_count == 1

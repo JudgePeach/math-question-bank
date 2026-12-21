@@ -10,7 +10,8 @@ from unittest.mock import patch
 import pytest
 from PIL import Image
 
-from main import LOCAL_TOKEN, compile_tikz_to_png
+from main import LOCAL_TOKEN
+from mathbank.tikz_api import compile_tikz_to_png
 from mathbank.asset_security import (
     AssetSecurityError,
     fsync_writable_file,
@@ -223,53 +224,50 @@ def test_tikz_reference_assets_must_be_registered_with_question_images(tmp_path)
     assert content_assets[0]["instruction"] == "题干示意图"
 
 
-def test_single_upload_reencodes_real_images_and_rejects_active_content(client, tmp_path):
+def test_single_upload_reencodes_real_images_and_rejects_active_content(client, request):
     headers = {"X-Local-Token": LOCAL_TOKEN}
-    upload_dir = tmp_path / "uploads"
-    upload_dir.mkdir()
+    from mathbank.paths import TEST_UPLOADS_DIR
+    upload_dir = TEST_UPLOADS_DIR
+    previous_html = set(upload_dir.glob("*.html"))
 
-    with patch("main.UPLOAD_DIR", str(upload_dir)), patch(
-        "main.UPLOAD_DIR_REL", "static/uploads"
-    ):
-        valid = client.post(
-            "/api/upload",
-            files={"file": ("renamed.html", _png_bytes(), "text/html")},
-            headers=headers,
-        )
-        fake = client.post(
-            "/api/upload",
-            files={"file": ("payload.html", b"<script>alert(1)</script>", "text/html")},
-            headers=headers,
-        )
+    valid = client.post(
+        "/api/upload",
+        files={"file": ("renamed.html", _png_bytes(), "text/html")},
+        headers=headers,
+    )
+    fake = client.post(
+        "/api/upload",
+        files={"file": ("payload.html", b"<script>alert(1)</script>", "text/html")},
+        headers=headers,
+    )
 
     assert valid.status_code == 200
     stored_url = valid.json()["file_path"]
     assert stored_url.endswith(".png")
     stored_path = upload_dir / Path(stored_url).name
+    request.addfinalizer(lambda: stored_path.unlink(missing_ok=True))
     with Image.open(stored_path) as stored:
         assert stored.format == "PNG"
     assert fake.status_code == 400
-    assert list(upload_dir.glob("*.html")) == []
+    assert set(upload_dir.glob("*.html")) == previous_html
 
 
-def test_batch_upload_uses_the_same_safe_reencoding(client, tmp_path):
+def test_batch_upload_uses_the_same_safe_reencoding(client, request):
     headers = {"X-Local-Token": LOCAL_TOKEN}
-    upload_dir = tmp_path / "uploads"
-    upload_dir.mkdir()
+    from mathbank.paths import TEST_UPLOADS_DIR
     polyglot = _png_bytes() + b"<script>active-trailer</script>"
 
-    with patch("main.UPLOAD_DIR", str(upload_dir)), patch(
-        "main.UPLOAD_DIR_REL", "static/uploads"
-    ):
-        response = client.post(
-            "/api/upload/batch",
-            files=[("files", ("diagram.html", polyglot, "text/html"))],
-            headers=headers,
-        )
+    response = client.post(
+        "/api/upload/batch",
+        files=[("files", ("diagram.html", polyglot, "text/html"))],
+        headers=headers,
+    )
+
 
     assert response.status_code == 200
     stored_url = response.json()["mapping"]["diagram.html"]
-    stored_path = upload_dir / Path(stored_url).name
+    stored_path = TEST_UPLOADS_DIR / Path(stored_url).name
+    request.addfinalizer(lambda: stored_path.unlink(missing_ok=True))
     assert stored_path.suffix == ".png"
     assert b"active-trailer" not in stored_path.read_bytes()
     with Image.open(stored_path) as stored:
@@ -279,19 +277,19 @@ def test_batch_upload_uses_the_same_safe_reencoding(client, tmp_path):
 def test_single_ocr_and_pdf_uploads_stop_at_stream_limits(client, tmp_path):
     headers = {"X-Local-Token": LOCAL_TOKEN}
 
-    with patch("main.MAX_SINGLE_IMAGE_BYTES", 8):
+    with patch("mathbank.workbench_api.MAX_SINGLE_IMAGE_BYTES", 8):
         image_response = client.post(
             "/api/upload",
             files={"file": ("large.png", b"123456789", "image/png")},
             headers=headers,
         )
-    with patch("main.MAX_OCR_IMAGE_BYTES", 8):
+    with patch("mathbank.ocr_api.MAX_OCR_IMAGE_BYTES", 8):
         ocr_response = client.post(
             "/api/ocr",
             files={"file": ("large.png", b"123456789", "image/png")},
             headers=headers,
         )
-    with patch("main.MAX_PDF_BYTES", 8):
+    with patch("mathbank.document_task_api.MAX_PDF_BYTES", 8):
         pdf_response = client.post(
             "/api/upload/pdf-task",
             files={"file": ("large.pdf", b"%PDF-1234", "application/pdf")},
@@ -375,11 +373,9 @@ def test_xelatex_commands_disable_shell_escape_and_restrict_kpathsea(tmp_path):
 
     with patch("shutil.which", return_value="/usr/bin/xelatex"), patch(
         "subprocess.run", side_effect=fail_tikz
-    ), patch("main.UPLOAD_DIR", str(tmp_path)), patch(
-        "main.UPLOAD_DIR_REL", "static/uploads"
     ):
         with pytest.raises(RuntimeError, match="编译错误"):
-            compile_tikz_to_png("\\begin{tikzpicture}\\end{tikzpicture}")
+            compile_tikz_to_png("\\begin{tikzpicture}\\end{tikzpicture}", uploads_dir=tmp_path, upload_url_prefix="static/uploads")
     tikz_cmd, tikz_kwargs = tikz_calls[0]
     assert "-no-shell-escape" in tikz_cmd
     assert tikz_kwargs["env"]["openin_any"] == "p"
@@ -409,16 +405,12 @@ def test_future_patch_routes_are_also_protected_by_local_token(client):
     assert authenticated.status_code == 404
 
 
-def test_manual_pdf_crop_requires_a_real_uuid_task_and_bounded_coordinates(
-    client, tmp_path
-):
+def test_manual_pdf_crop_requires_a_real_uuid_task_and_bounded_coordinates(client):
     import main
 
     headers = {"X-Local-Token": LOCAL_TOKEN}
     task_id = str(uuid.uuid4())
-    upload_dir = tmp_path / "uploads"
-    temp_dir = upload_dir / "tmp"
-    temp_dir.mkdir(parents=True)
+    temp_dir = Path(main.TMP_UPLOAD_DIR)
     page_image = temp_dir / f"pdf_page_{task_id}_0.png"
     page_image.write_bytes(_png_bytes((100, 100)))
     main.DOCUMENT_TASKS.create(
@@ -426,49 +418,57 @@ def test_manual_pdf_crop_requires_a_real_uuid_task_and_bounded_coordinates(
     )
 
     try:
-        with patch("main.UPLOAD_DIR", str(upload_dir)), patch(
-            "main.TMP_UPLOAD_DIR", str(temp_dir)
-        ), patch("main.UPLOAD_DIR_REL", "static/uploads"):
-            traversal = client.post(
-                "/api/ai/manual-crop-pdf",
-                json={"task_id": "../../outside", "page_index": 0},
-                headers=headers,
-            )
-            invalid_box = client.post(
-                "/api/ai/manual-crop-pdf",
-                json={
-                    "task_id": task_id,
-                    "page_index": 0,
-                    "xmin": 90,
-                    "ymin": 10,
-                    "xmax": 10,
-                    "ymax": 80,
-                },
-                headers=headers,
-            )
-            valid = client.post(
-                "/api/ai/manual-crop-pdf",
-                json={
-                    "task_id": task_id,
-                    "page_index": 0,
-                    "xmin": 10,
-                    "ymin": 10,
-                    "xmax": 80,
-                    "ymax": 80,
-                },
-                headers=headers,
-            )
+        traversal = client.post(
+            "/api/ai/manual-crop-pdf",
+            json={"task_id": "../../outside", "page_index": 0},
+            headers=headers,
+        )
+        invalid_box = client.post(
+            "/api/ai/manual-crop-pdf",
+            json={
+                "task_id": task_id,
+                "page_index": 0,
+                "xmin": 90,
+                "ymin": 10,
+                "xmax": 10,
+                "ymax": 80,
+            },
+            headers=headers,
+        )
+        valid = client.post(
+            "/api/ai/manual-crop-pdf",
+            json={
+                "task_id": task_id,
+                "page_index": 0,
+                "xmin": 10,
+                "ymin": 10,
+                "xmax": 80,
+                "ymax": 80,
+            },
+            headers=headers,
+        )
 
         assert traversal.status_code == 400
         assert invalid_box.status_code == 400
         assert valid.status_code == 200
         crop_name = Path(valid.json()["image_path"]).name
-        assert (temp_dir / crop_name).is_file()
+        with Image.open(temp_dir / crop_name) as crop_image:
+            assert crop_image.size == (70, 70)
         assert valid.json()["image_path"] in main.DOCUMENT_TASKS.snapshot(task_id)[
             "temp_assets"
         ]
+        with patch.object(main.DOCUMENT_TASKS, "add_temp_asset", return_value=False):
+            expired = client.post(
+                "/api/ai/manual-crop-pdf", headers=headers,
+                json={"task_id": task_id, "page_index": 0, "xmin": 0, "ymin": 0, "xmax": 50, "ymax": 50},
+            )
+        assert expired.status_code == 400
+        assert set(temp_dir.glob(f"pdf_crop_{task_id}_*.png")) == {temp_dir / crop_name}
     finally:
-        main.DOCUMENT_TASKS.remove(task_id)
+        state = main.DOCUMENT_TASKS.remove(task_id)
+        for image_url in state["temp_assets"]:
+            (temp_dir / Path(image_url).name).unlink(missing_ok=True)
+        page_image.unlink(missing_ok=True)
 
 
 def test_cancel_endpoint_does_not_delete_assets_when_worker_wins_race(

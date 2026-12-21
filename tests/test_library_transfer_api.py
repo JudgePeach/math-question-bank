@@ -19,7 +19,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from mathbank import database, sync_helper
+from mathbank import database, library_transfer_api, sync_helper
 from mathbank.backup import verify_full_backup
 from mathbank.database import (
     Base, KnowledgePoint, Paper, Question, QuestionCurriculum,
@@ -62,12 +62,12 @@ def transfer_api(tmp_path, monkeypatch):
         monkeypatch.setattr(module, "engine", file_engine)
     for module in (database, sync_helper):
         monkeypatch.setattr(module, "SessionLocal", sessions)
-    monkeypatch.setattr(main, "DATABASE_PATH", database_path)
-    monkeypatch.setattr(main, "DATA_BACKUP_DIR", backups)
-    monkeypatch.setattr(main, "SYSTEM_GENERATED_DIR", generated)
-    monkeypatch.setattr(main, "UPLOAD_DIR", str(uploads))
-    monkeypatch.setattr(main, "UPLOAD_DIR_REL", "static/uploads")
-    monkeypatch.setattr(main, "get_active_version_code", lambda: "A")
+    service = main.LIBRARY_TRANSFER
+    monkeypatch.setattr(service, "database_path", database_path)
+    monkeypatch.setattr(service, "backup_dir", backups)
+    monkeypatch.setattr(service, "state_dir", generated)
+    monkeypatch.setattr(service, "uploads_dir", uploads)
+    monkeypatch.setattr(service, "get_active_version_code", lambda: "A")
     monkeypatch.setattr(sync_helper, "BACKUP_DIR", str(backups))
     monkeypatch.setattr(sync_helper, "JSON_BACKUP_PATH", str(backups / "questions.json"))
     monkeypatch.setattr(sync_helper, "MD_BACKUP_PATH", str(backups / "questions.md"))
@@ -84,10 +84,11 @@ def transfer_api(tmp_path, monkeypatch):
     try:
         yield SimpleNamespace(
             client=client, headers=headers, sessions=sessions, uploads=uploads,
-            backups=backups, generated=generated, main=main,
+            backups=backups, generated=generated, service=service,
         )
     finally:
         client.close()
+        service.close()
         if previous_override is None:
             main.app.dependency_overrides.pop(get_db, None)
         else:
@@ -146,6 +147,7 @@ def _question_count(api):
 
 def _assert_no_backup_or_transfer_residue(api):
     assert not list(api.backups.rglob("*.zip"))
+    assert not list((api.backups / "incremental" / "snapshots").glob("*.json.gz"))
     assert not api.generated.exists() or not list(api.generated.rglob("library.zip"))
     transfer_root = api.generated / "library_transfer"
     assert not transfer_root.exists() or not list(transfer_root.iterdir())
@@ -382,7 +384,8 @@ def test_import_appends_new_ids_repeatedly_preserves_content_and_verifiable_back
         assert result["status"] == "success"
         assert result["imported_count"] == result["image_count"] == 1
         backup_path = Path(result["backup_path"])
-        assert backup_path.parent == api.backups / "snapshots"
+        assert backup_path.parent == api.backups / "incremental" / "snapshots"
+        assert backup_path.name.endswith(".json.gz")
         manifest = verify_full_backup(backup_path)
         assert manifest["database"]["row_counts"]["questions"] == previous_count
         assert manifest["database"]["row_counts"]["library_import_receipts"] == previous_count - 1
@@ -406,7 +409,7 @@ def test_import_appends_new_ids_repeatedly_preserves_content_and_verifiable_back
             assert original.image_paths == [original_reference]
             assert (api.uploads / Path(newest.image_paths[0]).name).read_bytes() == source_bytes
         assert (api.uploads / "figure.png").read_bytes() == source_bytes
-    assert len(list((api.backups / "snapshots").glob("*.zip"))) == 2
+    assert len(list((api.backups / "incremental" / "snapshots").glob("*.json.gz"))) == 2
     assert not list((api.generated / "library_transfer").iterdir())
 
 
@@ -479,11 +482,51 @@ def test_invalid_packages_fail_before_backup_or_destination_writes(transfer_api,
 
 def test_oversized_upload_is_rejected_before_backup(transfer_api, monkeypatch):
     api = transfer_api
-    monkeypatch.setattr(api.main, "MAX_LIBRARY_ARCHIVE_BYTES", 32)
+    monkeypatch.setattr(library_transfer_api, "MAX_LIBRARY_ARCHIVE_BYTES", 32)
     response = _import(api, b"x" * 33)
     assert response.status_code == 413, response.text
     assert _question_count(api) == 0
     _assert_no_backup_or_transfer_residue(api)
+
+
+def test_preimport_point_rolls_back_questions_images_and_receipts(transfer_api, tmp_path):
+    from contextlib import closing
+    import shutil
+    import sqlite3
+    from mathbank.backup import restore_full_backup
+
+    api = transfer_api
+    original_id = _seed(api)
+    archive = _export(api)
+    submitted = _import(api, archive)
+    assert submitted.status_code == 200, submitted.text
+    snapshot = Path(submitted.json()["backup_path"])
+    assert snapshot.name.endswith(".json.gz")
+    assert _question_count(api) == 2
+
+    rollback = tmp_path / "rollback"
+    rollback.mkdir()
+    target_db = rollback / "bank.db"
+    target_uploads = rollback / "uploads"
+    metadata = rollback / "custom_metadata.json"
+    with closing(sqlite3.connect(api.service.database_path)) as source, closing(sqlite3.connect(target_db)) as clone:
+        source.backup(clone)
+    shutil.copytree(api.uploads, target_uploads)
+    shutil.copy2(api.backups / "custom_metadata.json", metadata)
+    before_rollback = restore_full_backup(
+        snapshot, database_path=target_db, uploads_dir=target_uploads, metadata_path=metadata,
+        safety_backup_dir=rollback / "safety", runtime_lock_path=rollback / "runtime.lock",
+        content_sources_dir=rollback / "notices",
+    )
+    assert verify_full_backup(before_rollback)["database"]["row_counts"]["questions"] == 2
+    with closing(sqlite3.connect(target_db)) as restored:
+        assert restored.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert restored.execute("SELECT id FROM questions").fetchall() == [(original_id,)]
+        assert restored.execute("SELECT COUNT(*) FROM library_import_receipts").fetchone() == (0,)
+    assert sorted(path.name for path in target_uploads.iterdir()) == ["figure.png"]
+    assert (target_uploads / "figure.png").read_bytes() == _png_bytes()
+    assert metadata.read_text(encoding="utf-8") == '{"version_code":"A"}'
+    assert _question_count(api) == 2
 
 
 def test_backup_failure_prevents_import_and_image_installation(transfer_api, monkeypatch):
@@ -495,7 +538,7 @@ def test_backup_failure_prevents_import_and_image_installation(transfer_api, mon
     def unavailable_backup(**kwargs):
         raise OSError("simulated disk failure")
 
-    monkeypatch.setattr(api.main, "create_full_backup", unavailable_backup)
+    monkeypatch.setattr(library_transfer_api, "create_incremental_backup", unavailable_backup)
     response = _import(api, archive)
     assert response.status_code == 500, response.text
     assert "备份失败" in response.json()["detail"]

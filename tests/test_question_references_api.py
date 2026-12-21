@@ -171,12 +171,15 @@ def test_book_namespace_protected_literals_and_list_paper_payloads(client, db_se
 
 
 def test_export_resolves_only_a_copy_and_uses_library_number(client, db_session):
-    from main import _prepare_paper_export_questions
+    from main import get_active_version_code
+    from mathbank.paper_export_api import prepare_paper_export_questions
     create(client, "题号前置")
     target = create(client, "导出目标", "引用导出回归 | 例 4.1")
     source = create(client, "导出来源", "引用导出回归 | 例 4.2", "采用例4.1。")
     snapshot = copy.deepcopy(source)
-    result = _prepare_paper_export_questions([{"id": source["id"], "score": 8}], db_session)
+    result = prepare_paper_export_questions(
+        [{"id": source["id"], "score": 8}], db_session, get_active_version_code=get_active_version_code,
+    )
     assert "题库" in result[0]["question"]["answer_markdown"]
     assert str(target["seq_num"]) in result[0]["question"]["answer_markdown"]
     assert source == snapshot
@@ -187,11 +190,14 @@ def test_word_export_contains_resolved_number_in_editable_text(client, db_sessio
     import io
     import zipfile
     from lxml import etree
-    from main import _prepare_paper_export_questions
+    from main import get_active_version_code
+    from mathbank.paper_export_api import prepare_paper_export_questions
     from mathbank.word_export_helper import build_word_document
     create(client, "Word 导出目标", "Word 引用教材 | 例 5.1")
     source = create(client, "Word 导出来源", "Word 引用教材 | 例 5.2", "参考例5.1的方法。")
-    items = _prepare_paper_export_questions([{"id": source["id"]}], db_session)
+    items = prepare_paper_export_questions(
+        [{"id": source["id"]}], db_session, get_active_version_code=get_active_version_code,
+    )
     data, diagnostics = build_word_document("引用导出验证", "", "exam_19", items, include_answers=True)
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         root = etree.fromstring(archive.read("word/document.xml"))

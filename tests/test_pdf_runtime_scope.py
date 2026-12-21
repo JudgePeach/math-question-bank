@@ -47,7 +47,7 @@ def test_unclosed_question_uses_verified_runtime_range_without_inventing_a_line(
     assert result["excerpt_location_confidence"] == "compiler_context"
     assert result["command"] == result["package"] == ""
     assert result["error_excerpt"].startswith("Runaway argument?")
-    assert "未提供准确行号" in result["location"] and "范围" in result["location"]
+    assert "未提供准确行号" in result["location_note"] and "范围" in result["location_note"]
     assert r"\frac{1}{2$" in result["source_context"]
     assert "PREVIOUSQUESTION" not in result["source_context"]
     assert "UNREADNEXTQUESTION" not in result["source_context"]

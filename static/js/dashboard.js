@@ -81,9 +81,9 @@
                 <div class="ui-state ui-state-empty">
                     <span class="ui-state-icon" aria-hidden="true"><i class="fa-solid fa-clipboard-list"></i></span>
                     <strong class="ui-state-title">还没有保存的试卷</strong>
-                    <span class="ui-state-description">可以从右侧快速开始导入试卷、录入题目或创建试卷草稿。</span>
-                    <button type="button" class="ui-state-action dashboard-state-action" onclick="selectWorkspace('import', '导入中心')">
-                        <i class="fa-solid fa-plus" aria-hidden="true"></i><span>导入试卷</span>
+                    <span class="ui-state-description">在组卷工作区选题并保存后，可以从这里接着编辑。</span>
+                    <button type="button" class="ui-state-action dashboard-state-action" onclick="selectWorkspace('paper', '智能组卷')">
+                        <i class="fa-solid fa-plus" aria-hidden="true"></i><span>创建试卷</span>
                     </button>
                 </div>`;
             return;
@@ -102,7 +102,7 @@
                             <strong>${title}</strong>
                             <span>已保存 ${count} 题 · ${date}</span>
                         </div>
-                        ${canResume ? `<button type="button" class="dashboard-task-resume" onclick="resumeSavedPaper(${paperId})">继续编辑</button>` : ''}
+                        ${canResume ? `<button type="button" class="dashboard-task-resume" aria-label="继续编辑：${title}" onclick="resumeSavedPaper(${paperId})">继续编辑 <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>` : ''}
                     </div>
                 </article>`;
         }).join('');
@@ -190,13 +190,9 @@
             const monthlyAdds = monthAdditionCount(stats.daily_adds);
             renderWeek(stats.daily_adds);
             setText('dashboardQuestionTotal', formatCount(stats.total_count));
-            setText('dashboardQuestionTotalMeta', `当前本地题库 · ${formatCount(stats.normal_count)} 道常规题`);
             setText('dashboardReviewCount', formatCount(stats.easy_error_count));
-            setText('dashboardReviewMeta', '按题目属性统计');
             setText('dashboardPaperCount', formatCount(papers.length));
-            setText('dashboardPaperMeta', papers.length ? '可从试卷记录继续编辑' : '还没有保存的试卷');
             setText('dashboardMonthAdditions', formatCount(monthlyAdds));
-            setText('dashboardMonthMeta', monthlyAdds ? '本月新增题目' : '本月暂无新增题目');
             renderTaskList(papers);
             renderActivity(papers, stats);
         } catch (error) {

@@ -1,3 +1,4 @@
+from pathlib import Path
 from .image_layout import split_image_anchors, image_key, normalize_image_layouts, SIZE_CM, DETACHED_FIGURE_SIZE_CM, TABLE_IMAGE_MAX_HEIGHT_CM, COMPACT_CHOICE_IMAGE_SIZE_CM
 from .geometry_symbols import normalize_school_math_symbols
 from .markdown_tables import find_markdown_tables, replace_markdown_tables_for_latex
@@ -9,6 +10,7 @@ from .content_sources import (
     content_sources_notice,
 )
 from .export_preflight import assert_tex_image_files
+from .vector_figures import latex_figures
 from .fillin import normalize_fillin_cjk_boundaries, normalize_fillin_math_wrappers
 from .paper_layout import PAPER_TYPOGRAPHY_BP, SOLUTION_LINE_BP, item_solution_space_cm, solution_space_line_count
 from .content_locks import _reference_literal_ranges
@@ -31,7 +33,7 @@ from mathbank.paths import TEMPLATES_DIR
 from mathbank.question_types import (
     EXAM_19_STARTS, PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type, paper_type_order,
 )
-from mathbank.latex_diagnostics import build_local_latex_diagnostic, extract_missing_glyphs
+from mathbank.latex_diagnostics import build_local_latex_diagnostic, extract_missing_glyphs, first_latex_error_offset
 from mathbank.asset_security import AssetSecurityError, resolve_upload_asset
 from mathbank.processing_timeouts import LATEX_EXPORT_TIMEOUT_SECONDS
 
@@ -902,6 +904,30 @@ def _paper_font_size(role: str) -> str:
     return rf"\fontsize{{{size:g}bp}}{{{leading:g}bp}}\selectfont"
 
 
+def _finish_latex_question(lines, question, number, *, include_answers, answers_only=False):
+    """Keep diagnostics and answer assets identical for both teacher layouts."""
+    question_id = question.get("id")
+    if include_answers:
+        lines.append("% MathBank-Field: answer_markdown")
+        if question_id is not None:
+            lines.append(rf"\typeout{{MathBank-Question-Start: {question_id} {number} answer_markdown}}")
+        if answers_only:
+            lines.append(rf"\par\smallskip\noindent\textbf{{{number}.}}\enspace")
+        else:
+            lines.append(r"\begin{solution}")
+        text = (question.get("answer_markdown") or "").strip()
+        assets = question.get("answer_tikz_assets")
+        if text:
+            lines.append(clean_content_for_latex(
+                text, tikz_sources=_inline_tikz_sources(text, assets if isinstance(assets, list) else [], ""),
+            ))
+        else:
+            lines.append("暂无答案与解析。")
+        lines.append(r"\par" if answers_only else r"\end{solution}")
+    if question_id is not None:
+        lines.append(rf"\typeout{{MathBank-Question-Finish: {question_id}}}")
+    lines.extend(["% MathBank-Question-End", ""])
+
 
 def build_latex_document(
     title: str,
@@ -913,6 +939,7 @@ def build_latex_document(
     show_notice: bool = True,
     question_types: list | None = None,
     section_order: list | None = None,
+    answer_mode: str = "with_questions",
 ) -> str:
     """
     Generate LaTeX source code based on exam-zh document class matching 试卷类模板.tex.
@@ -920,6 +947,7 @@ def build_latex_document(
     """
     paper_title = title.strip() or "2025 年普通高等学校招生全国统一考试(模拟卷)"
     sub_title = subtitle.strip()
+    answers_only = include_answers and answer_mode == "answers_only"
     
     total_q_count = len(questions_data)
     total_score_sum = sum(q.get("score", 5) for q in questions_data)
@@ -939,10 +967,12 @@ def build_latex_document(
     lines.append(r'\AtBeginDocument{\Umathcode"FF08=4 0 "0028\relax\Umathcode"FF09=5 0 "0029\relax'
                  r'\Udelcode"FF08=0 "0028\relax\Udelcode"FF09=0 "0029\relax}')
     fraction_sources = []
+    text_keys = ("answer_markdown",) if answers_only else ("content", "answer_markdown", "tikz_code")
+    asset_keys = ("answer_tikz_assets",) if answers_only else ("content_tikz_assets", "answer_tikz_assets")
     for item in questions_data:
         question = item.get("question", {})
-        fraction_sources.extend(str(question.get(key) or "") for key in ("content", "answer_markdown", "tikz_code"))
-        for key in ("content_tikz_assets", "answer_tikz_assets"):
+        fraction_sources.extend(str(question.get(key) or "") for key in text_keys)
+        for key in asset_keys:
             fraction_sources.extend(str(asset.get("tikz_code") or "") for asset in (question.get(key) or []) if isinstance(asset, dict))
     if any(re.search(r"\\sfrac(?![A-Za-z])", source) for source in fraction_sources):
         lines.append(r"\usepackage{xfrac}")
@@ -971,8 +1001,10 @@ def build_latex_document(
     # Editable question and answer drawings use the workbench's libraries.
     # Keep them available when exporting their source instead of the preview PNG.
     if any(
-        q.get("content_tikz_assets") or q.get("tikz_code")
-        or r"\begin{tikzpicture}" in str(q.get("content") or "")
+        (not answers_only and (
+            q.get("content_tikz_assets") or q.get("tikz_code")
+            or r"\begin{tikzpicture}" in str(q.get("content") or "")
+        ))
         or (include_answers and (
             q.get("answer_tikz_assets")
             or r"\begin{tikzpicture}" in str(q.get("answer_markdown") or "")
@@ -1062,7 +1094,7 @@ def build_latex_document(
         lines.append(r"  paren/show-answer=false,")
         lines.append(r"  fillin/show-answer=false,")
     lines.append(r"  font      = times,")
-    lines.append(r"  math-font = xits,")
+    lines.append(r"  math-font = stix,")
     lines.append(r"  fillin/width=1.5cm,")
     lines.append(r"  fillin/no-answer-type=none")
     lines.append(r"}")
@@ -1088,7 +1120,7 @@ def build_latex_document(
     lines.append(_paper_font_size("body"))
     lines.append("")
     
-    is_exam_style = (paper_type == "exam" or paper_type == "exam_19")
+    is_exam_style = not answers_only and paper_type in ("exam", "exam_19")
     if is_exam_style:
         if show_secret:
             lines.append(r"\secret")
@@ -1148,7 +1180,7 @@ def build_latex_document(
                 rf"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {{{question_number}}} \ExplSyntaxOff"
             )
 
-        if paper_type == "quiz":
+        if paper_type == "quiz" or answers_only:
             if q_type == "single_choice":
                 section_header = "单选题"
             elif q_type == "multi_choice":
@@ -1172,6 +1204,14 @@ def build_latex_document(
         
         for item in items:
             q = item.get("question", {})
+            question_id = q.get("id")
+            if question_id is not None:
+                lines.append(f"% MathBank-Question-ID: {question_id}")
+            lines.append(f"% MathBank-Question-Number: {question_number}")
+            if answers_only:
+                _finish_latex_question(lines, q, question_number, include_answers=True, answers_only=True)
+                question_number += 1
+                continue
             raw_content = q.get("content", "")
             q_score = item.get("score", 5)
             content_tikz_assets = q.get("content_tikz_assets", [])
@@ -1279,10 +1319,6 @@ def build_latex_document(
             if fig_elements:
                 fig_body = "\n\\vspace{2pt}\n".join(fig_elements)
 
-            question_id = q.get("id")
-            if question_id is not None:
-                lines.append(f"% MathBank-Question-ID: {question_id}")
-            lines.append(f"% MathBank-Question-Number: {question_number}")
             lines.append("% MathBank-Field: content")
             if question_id is not None:
                 lines.append(rf"\typeout{{MathBank-Question-Start: {question_id} {question_number} content}}")
@@ -1402,26 +1438,8 @@ def build_latex_document(
             if not measure_question_body:
                 lines.append(f"\\end{{{env_name}}}")
 
-            if include_answers:
-                ans_text = q.get("answer_markdown", "").strip()
-                if ans_text:
-                    lines.append("% MathBank-Field: answer_markdown")
-                    if question_id is not None:
-                        lines.append(rf"\typeout{{MathBank-Question-Start: {question_id} {question_number} answer_markdown}}")
-                    lines.append(r"\begin{solution}")
-                    answer_assets = q.get("answer_tikz_assets", [])
-                    if not isinstance(answer_assets, list):
-                        answer_assets = []
-                    lines.append(clean_content_for_latex(
-                        ans_text,
-                        tikz_sources=_inline_tikz_sources(ans_text, answer_assets, ""),
-                    ))
-                    lines.append(r"\end{solution}")
-            if question_id is not None:
-                lines.append(rf"\typeout{{MathBank-Question-Finish: {question_id}}}")
-            lines.append("% MathBank-Question-End")
+            _finish_latex_question(lines, q, question_number, include_answers=include_answers)
             question_number += 1
-            lines.append("")
 
     lines.append(r"\end{document}")
     return _with_content_source_tex_notice("\n".join(lines))
@@ -1489,10 +1507,10 @@ def _latex_failure_message(processes: list, temp_dir: str) -> str:
     for index, line in enumerate(log_lines):
         if "Missing character:" in line:
             glyph_blocks.append("\n".join(log_lines[max(0, index - 1):index + 7]))
-    first_error = log_txt.find("\n!")
+    first_error = first_latex_error_offset(log_txt)
     if len(log_txt) <= 8000:
         diagnostic = log_txt
-    elif first_error >= 0:
+    elif first_error is not None:
         diagnostic = f"{log_txt[max(0, first_error - 1000):first_error + 3000]}\n...\n{log_txt[-4000:]}"
     else:
         diagnostic = f"{log_txt[:2000]}\n...\n{log_txt[-6000:]}"
@@ -1575,6 +1593,9 @@ def compile_tex_to_pdf(tex_content: str, image_paths: list = None) -> tuple:
     print(f"[PDF_CACHE_MISS] Compiling TeX via xelatex. Key: {cache_key[:10]}...", flush=True)
     with tempfile.TemporaryDirectory() as temp_dir:
         tex_path = os.path.join(temp_dir, "paper.tex")
+        (tex_content,), vectors = latex_figures([tex_content], image_paths)
+        for name, data in vectors.items():
+            Path(temp_dir, name).write_bytes(data)
         # Copy images into temp_dir
         for img_p in image_paths:
             try:
@@ -2003,6 +2024,8 @@ def create_tex_zip_package(title: str, tex_content: str, ans_tex_content: str, i
     Creates an in-memory ZIP package containing paper.tex, answer.tex, answer_sheet.tex (if present), and referenced images.
     """
     image_paths = assert_tex_image_files([tex_content, ans_tex_content, answer_sheet_tex], image_paths)
+    (tex_content, ans_tex_content, answer_sheet_tex), vectors = latex_figures(
+        [tex_content, ans_tex_content, answer_sheet_tex], image_paths)
     source_files = content_source_export_files()
     notice = source_files[CONTENT_SOURCES_NOTICE_NAME].decode("utf-8")
     zip_buffer = BytesIO()
@@ -2021,6 +2044,8 @@ def create_tex_zip_package(title: str, tex_content: str, ans_tex_content: str, i
         for img_p in image_paths:
             fname = os.path.basename(img_p)
             zf.write(img_p, arcname=f"images/{fname}")
+        for name, data in vectors.items():
+            zf.writestr(f"images/{name}", data)
 
     return zip_buffer.getvalue()
 

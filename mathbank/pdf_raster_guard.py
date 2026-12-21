@@ -313,8 +313,68 @@ def _page_evidence(path: str, mtime_ns: int, file_size: int):
             "components": len(components), "large_components": len(large), "analysis_size": size,
             "source_size": source_size, "letter_height": letter_height,
             "ink_mask": mask.tobytes(),
+            "short_marks": tuple(c["bbox"] for c in components
+                                 if c["pixels"] >= 7 and 3 <= c["bbox"][3]-c["bbox"][1] <= letter_height*2
+                                 and c["bbox"][2]-c["bbox"][0] <= letter_height*3.5),
             "significant_runs": tuple(run_records.values()),
             "line_components": tuple(run_records[id(component)] for component in line_components)}
+
+
+def propose_line_crop(image_path, bbox):
+    """Suggest a tighter crop when a scan includes prose or cuts off a label.
+
+    A single slot may contain several related diagrams. Preserve every line
+    drawing already substantially covered, including its detached letters.
+    This is only a proposal for visual review, never an automatic replacement.
+    """
+    original = _box(bbox)
+    if original is None:
+        return None
+    try:
+        path = Path(image_path)
+        stat = path.stat()
+        evidence = _page_evidence(str(path.resolve()), stat.st_mtime_ns, stat.st_size)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
+    w, h = evidence["analysis_size"]
+
+    def normalized(box):
+        return (1000 * box[0] / w, 1000 * box[1] / h, 1000 * box[2] / w, 1000 * box[3] / h)
+
+    cores = [line["bbox"] for line in evidence["line_components"]
+             if _intersection(normalized(line["bbox"]), original) >= .65 * _area(normalized(line["bbox"]))]
+    if not 1 <= len(cores) <= 4:
+        return None
+    rows = [row for row in evidence["text_rows"] if not any(_contains(normalized(c), row) for c in cores)]
+    bounds = cores[0]
+    for box in cores[1:]:
+        bounds = _union(bounds, box)
+    radius = min(24, max(8, evidence["letter_height"] * 1.6))
+    marks = 0
+    for mark in evidence["short_marks"]:
+        if min(_gap(core, mark) for core in cores) > radius or _contains(bounds, mark):
+            continue
+        if any(_intersection(normalized(mark), row) for row in rows):
+            continue
+        bounds = _union(bounds, mark)
+        marks += 1
+        if marks > 32:
+            return None
+    pad = max(3, min(7, round(evidence["letter_height"] * .32)))
+    frame = normalized((max(0, bounds[0] - pad), max(0, bounds[1] - pad),
+                        min(w, bounds[2] + pad), min(h, bounds[3] + pad)))
+    prose = any(_intersection(original, row) for row in rows)
+    if not prose and _contains(original, normalized(bounds)):
+        return None
+    if (any(_intersection(frame, row) for row in rows)
+            or any(_intersection(original, other) and not _contains(frame, other)
+                   for other in evidence["significant_components"])
+            or _area(frame) > 1.60 * _area(original) or _area(frame) < .25 * _area(original)
+            or max(original[0]-frame[0], original[1]-frame[1],
+                   frame[2]-original[2], frame[3]-original[3]) > 55):
+        return None
+    return {"bbox": [round(n, 4) for n in frame], "line_groups": len(cores),
+            "prose_overlap": prose, "detached_marks": marks}
 
 
 def _frame_ink(evidence: dict, bbox) -> int:
@@ -591,3 +651,59 @@ def guard_raster_figure_bbox(image_path: str, bbox, *, improve_local_frame=False
         elif method == "bounded_padding":
             result["notes"].append("已按扫描线图与短标注做有限补边。")
     return result
+
+
+def propose_isolated_diagram(image_path, bbox):
+    """A proposal only. Require a line drawing isolated across the whole page.
+
+    A PDF path group may include the grey answer panel, multiple equations
+    and the graph. Use the rendered ink instead of extending to the group.
+    """
+    original = _box(bbox)
+    if original is None:
+        return None
+    try:
+        path = Path(image_path)
+        stat = path.stat()
+        data = _page_evidence(str(path.resolve()), stat.st_mtime_ns, stat.st_size)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
+    w, h = data["analysis_size"]
+
+    def normalized(box):
+        return tuple(round(1000*v/s, 4) for v, s in zip(box, (w, h, w, h)))
+
+    lines = [line["bbox"] for line in data["line_components"]
+             if _intersection(normalized(line["bbox"]), original) > 0]
+    if len(lines) != 1:
+        return None
+    core = lines[0]
+    drawn = normalized(core)
+    if (_intersection(drawn, original) < .72*_area(drawn)
+            or _area(drawn) < .35*_area(original)):
+        return None
+    mask = Image.frombytes("L", (w, h), data["ink_mask"])
+    rows = mask.getprojection()[1]
+    top, bottom = core[1], core[3]
+    while top and rows[top-1]:
+        top -= 1
+    while bottom < h and rows[bottom]:
+        bottom += 1
+    pad = max(2, min(5, round(data["letter_height"]*.22)))
+    gap = 2*pad
+    if (top < gap or bottom+gap >= h or any(rows[top-gap:top]) or any(rows[bottom:bottom+gap])):
+        return None
+    left, _, right, _ = mask.crop((0, top, w, bottom)).getbbox()
+    if (left < pad or right+pad >= w or any(d > 1.5*data["letter_height"] for d in
+            (core[0]-left, core[1]-top, right-core[2], bottom-core[3]))):
+        return None
+    frame = normalized((left-pad, top-pad, right+pad, bottom+pad))
+    if (any(_intersection(frame, row) and not _contains(drawn, row) for row in data["text_rows"])
+            or max(abs(a-b) for a, b in zip(frame, original)) > 65
+            or any(_intersection(frame, other) and not _contains(frame, other)
+                   for other in data["significant_components"])):
+        return None
+    if _contains(original, normalized((left, top, right, bottom))) and not any(
+            _intersection(original, row) and not _contains(drawn, row) for row in data["text_rows"]):
+        return None
+    return {"bbox": list(frame), "line_groups": 1, "isolated_band": True}

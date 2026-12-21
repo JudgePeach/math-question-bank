@@ -1,11 +1,19 @@
 """Validation and source-answer handling for paper splitting responses."""
 
+import copy
+import os
 from copy import deepcopy
 from typing import Any, Callable
 
+from mathbank.ai_http import post_chat_completion
 from mathbank.ai_json import parse_ai_json
+from mathbank.ai_knowledge_points import bind_ai_knowledge_catalog, load_ai_knowledge_catalog
+from mathbank.ai_providers import apply_model_thinking_policy, resolve_text_provider, supports_pdf_split_stream
+from mathbank.import_classification import normalize_import_classifications
+from mathbank.import_formula_review import restore_math_escapes
+from mathbank.math_markdown import normalize_question_math_markdown
+from mathbank.prompts import build_pdf_parse_system_prompt
 from mathbank.ai_stream import reserve_stream_attempts, receive_completion
-from mathbank.ai_providers import supports_pdf_split_stream
 from mathbank.document_requests import DOCUMENT_AI_TIMEOUT_SECONDS
 from mathbank.pdf_vision_request import PDFVisionResponseError, collected_usage, request_pdf_vision
 
@@ -201,6 +209,8 @@ def parse_paper_completion(
             continue
         if question.get("answer_markdown") is None:
             question["answer_markdown"] = ""
+        for field in ("content", "answer_markdown"):
+            question[field] = restore_math_escapes(question[field])
         if not isinstance(question.get("referenced_images"), list):
             question["referenced_images"] = []
         else:
@@ -253,3 +263,115 @@ def finalize_source_answers(questions: list[dict[str, Any]], source: str) -> Non
             # The question's source fragment may exclude an answer section at
             # the end of the paper. Keep that evidence available for review.
             review["source_excerpt"] = source
+
+
+def validate_import_knowledge(questions: list[dict], curriculum: dict, *, diagnostics=None) -> None:
+    """Preserve imported source bodies while flagging uncertain placement."""
+    normalize_import_classifications(questions, curriculum, diagnostics)
+
+
+def parse_paper_text_internal(
+    latex_content: str,
+    generate_answers_bool: bool,
+    *,
+    get_current_curriculum: Callable[[], dict],
+    diagnostics: dict | None = None,
+    preserve_source_answers: bool = False,
+    pdf_retry: bool = False,
+    pdf_max_attempts: int = 2,
+    check_cancelled=lambda: None,
+    report_attempt=lambda _event: None,
+    connection_retry: bool = True,
+    model_config: str = "",
+) -> list:
+    """内部通用函数：调用选定的 LLM 接口，将 LaTeX 试卷内容解析拆分为结构化 JSON 卡片"""
+    check_cancelled()
+    parse_model = model_config or os.getenv("PREFER_PARSE_MODEL") or os.getenv("DEEPSEEK_PARSE_MODEL", "deepseek-flash")
+    provider = resolve_text_provider(parse_model)
+    api_key = provider.api_key
+    api_base = provider.api_base
+    model_name = provider.model_name
+    provider_name = provider.provider_label
+
+    if not api_key:
+        raise ValueError(f"未配置对应的 API Key ({provider.credential_label})，无法智能拆解试卷！请在工作台右上角设置面板进行配置。")
+
+    curriculum = copy.deepcopy(get_current_curriculum())
+    knowledge_catalog = copy.deepcopy(load_ai_knowledge_catalog())
+    system_instructions = build_pdf_parse_system_prompt(
+        curriculum, generate_answers_bool, knowledge_catalog
+    )
+
+    max_output_tokens = 65536
+
+    data = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": system_instructions},
+            {"role": "user", "content": latex_content}
+        ],
+        "response_format": {
+            "type": "json_object"
+        },
+        "temperature": 0.2,
+        "max_tokens": max_output_tokens
+    }
+
+    data = apply_model_thinking_policy(
+        data,
+        provider=provider,
+        task="parse",
+    )
+
+    if pdf_retry:
+        parsed_questions = request_pdf_paper_completion(
+            provider, data, post=post_chat_completion,
+            raw_markdown="" if preserve_source_answers else latex_content,
+            diagnostics=diagnostics, max_attempts=pdf_max_attempts,
+            check_cancelled=check_cancelled, report_attempt=report_attempt,
+        )
+    else:
+        check_cancelled()
+        transport_kwargs = ({"retry_connection": False, "allow_redirects": False}
+                            if not connection_retry else {})
+        response = post_chat_completion(
+            provider,
+            data,
+            timeout=PAPER_SPLIT_TIMEOUT_SECONDS,
+            provider_name=provider_name,
+            **transport_kwargs,
+        )
+        check_cancelled()
+        parsed_questions = parse_paper_completion(
+            response.json(),
+            raw_markdown="" if preserve_source_answers else latex_content,
+            diagnostics=diagnostics,
+        )
+    for question in parsed_questions:
+        bind_ai_knowledge_catalog(question, knowledge_catalog)
+    if preserve_source_answers:
+        validate_import_knowledge(parsed_questions, curriculum, diagnostics=diagnostics)
+        # Compare the original response before answer filtering or formula edits.
+        return parsed_questions
+
+    validate_import_knowledge(parsed_questions, curriculum, diagnostics=diagnostics)
+
+    # 强制进行静默净化：若未勾选自动生成答案，则对于没有带有 [EXTRACTED_ORIGINAL] 的解析和解答，将其强行抹平为空。
+    for q in parsed_questions:
+        ans = q.get("answer_markdown", "")
+        if not ans:
+            q["answer_markdown"] = ""
+        elif not generate_answers_bool:
+            if "[EXTRACTED_ORIGINAL]" in ans:
+                q["answer_markdown"] = ans.replace("[EXTRACTED_ORIGINAL]", "").strip()
+            else:
+                q["answer_markdown"] = ""
+        else:
+            q["answer_markdown"] = ans.replace("[EXTRACTED_ORIGINAL]", "").strip()
+
+        for field in ("content", "answer_markdown"):
+            value = q.get(field, "")
+            if isinstance(value, str) and value:
+                q[field] = normalize_question_math_markdown(value)
+
+    return parsed_questions

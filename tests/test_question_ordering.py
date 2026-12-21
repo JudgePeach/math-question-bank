@@ -71,6 +71,16 @@ def test_later_insert_after_many_high_id_deletions_still_appends(ordered_db):
     assert [x.id for x in db.query(Question).order_by(*sequence_order())][-1]==q.id
 
 
+def test_targeted_ranks_preserve_session_autoflush_policy(ordered_db):
+    db = ordered_db
+    db.add(Question(id=1, content="pending"))
+    with db.no_autoflush:
+        assert sequence_mapping(db, [1, 3]) == {3: 1}
+    assert sequence_mapping(db, [1, 3]) == {1: 1, 3: 2}
+    db.rollback()
+    assert sequence_mapping(db, [1, 3]) == {3: 1}
+
+
 def test_api_lists_detail_and_sequence_lookup_use_same_custom_order(client, db_session):
     db_session.add_all([Question(id=4, content="alpha", display_order=1),
                         Question(id=9, content="beta", display_order=3),
@@ -81,9 +91,25 @@ def test_api_lists_detail_and_sequence_lookup_use_same_custom_order(client, db_s
     assert client.get('/api/questions/16').json()['seq_num']==2
     found=client.get('/api/questions',params={'q':'#2','page':1}).json()['items']
     assert [x['id']for x in found]==[16]
+    match = client.get('/api/questions/by-sequence', params={'seq_num': 2})
+    assert match.json() == client.get('/api/questions/16').json()
+    assert client.get('/api/questions/by-sequence', params={'seq_num': 16}).status_code == 404
     from mathbank.library_transfer import preview_library_questions
     preview=preview_library_questions(db_session,question_ids=[9,16],active_version='A')
     assert [(x['id'],x['seq_num'])for x in preview['items']]==[(9,3),(16,2)]
+
+
+def test_question_read_and_write_routes_keep_method_precedence(client):
+    for path, first_method in (
+        ("/api/questions", "GET"),
+        ("/api/questions/check-duplicates", "POST"),
+        ("/api/questions/by-sequence", "GET"),
+        ("/api/questions/1", "GET"),
+        ("/api/questions/1/associated", "GET"),
+    ):
+        response = client.options(path)
+        assert response.status_code == 405, path
+        assert response.headers["Allow"] == first_method, path
 
 
 def test_sync_export_keeps_display_order_within_batches(ordered_db, tmp_path, monkeypatch):

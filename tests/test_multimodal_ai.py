@@ -9,14 +9,9 @@ import pytest
 import requests
 from PIL import Image
 
-from main import (
-    LOCAL_TOKEN,
-    correct_tikz_endpoint,
-    draw_tikz_via_high_model,
-    extract_tikz_source,
-    ocr_pdf_page_image,
-    ocr_via_provider,
-)
+from main import LOCAL_TOKEN
+from mathbank.ocr_api import ocr_pdf_page_image, ocr_via_provider
+from mathbank.tikz_api import create_tikz_router, draw_tikz_via_high_model, extract_tikz_source
 from mathbank.ai_providers import resolve_ocr_provider
 from mathbank.prompts import COMMON_OCR_PROMPT, ILLUSTRATION_BOX_PROMPT, FILLIN_STYLE_RULE, FRACTION_STYLE_RULE
 
@@ -141,7 +136,7 @@ def test_single_ocr_structured_request_reuses_provider_json_and_thinking_policy(
     raw = json.dumps({"markdown": "$x=2$ [插图待补: 图1]", "figures": []}, ensure_ascii=False)
     response = MagicMock(status_code=200)
     response.json.return_value = {"choices": [{"finish_reason": "stop", "message": {"content": raw}}]}
-    with patch("main.post_chat_completion", return_value=response) as post:
+    with patch("mathbank.ocr_api.post_chat_completion", return_value=response) as post:
         assert ocr_via_provider(str(image_path), provider, single_question_layout=True) == raw
     payload = post.call_args.args[1]
     assert payload["response_format"] == {"type": "json_object"}
@@ -160,7 +155,7 @@ def test_single_ocr_does_not_accept_truncated_structured_response(tmp_path):
     response.json.return_value = {"choices": [{"finish_reason": "length", "message": {
         "content": '{"markdown":"some text","figures":[]}',
     }}]}
-    with patch("main.post_chat_completion", return_value=response) as post:
+    with patch("mathbank.ocr_api.post_chat_completion", return_value=response) as post:
         with pytest.raises(ValueError, match="截断"):
             ocr_via_provider(str(image_path), provider, single_question_layout=True)
     post.assert_called_once()
@@ -169,8 +164,8 @@ def test_single_ocr_does_not_accept_truncated_structured_response(tmp_path):
 def test_pdf_ocr_does_not_fallback_after_ambiguous_read_timeout():
     provider = MagicMock(provider_label="configured")
 
-    with patch.dict(os.environ, {"OCR_PREFER_ENGINE": "siliconflow"}), patch("main.resolve_ocr_provider", return_value=provider) as resolve, patch(
-        "main.ocr_via_provider",
+    with patch.dict(os.environ, {"OCR_PREFER_ENGINE": "siliconflow"}), patch("mathbank.ocr_api.resolve_ocr_provider", return_value=provider) as resolve, patch(
+        "mathbank.ocr_api.ocr_via_provider",
         side_effect=requests.exceptions.ReadTimeout("unknown provider state"),
     ) as mock_ocr:
         with pytest.raises(requests.exceptions.ReadTimeout):
@@ -300,7 +295,7 @@ def _accept_ocr_figure_review(_provider, payload, **_kwargs):
 
 def test_workbench_draw_route_accepts_text_without_reference(client):
     generated = "\\begin{tikzpicture}\\draw (0,0)--(1,1);\\end{tikzpicture}"
-    with patch("main.draw_tikz_via_high_model", return_value=generated) as mock_draw:
+    with patch("mathbank.tikz_api.draw_tikz_via_high_model", return_value=generated) as mock_draw:
         response = client.post(
             "/api/ai/draw_tikz",
             data={"instruction": "画一条线段", "context": "题干", "existing_tikz": ""},
@@ -327,7 +322,7 @@ def test_workbench_draw_route_persists_one_normalized_reference_after_success(cl
 
     persisted_path = None
     try:
-        with patch("main.draw_tikz_via_high_model", side_effect=draw):
+        with patch("mathbank.tikz_api.draw_tikz_via_high_model", side_effect=draw):
             response = client.post(
                 "/api/ai/draw_tikz",
                 data={"instruction": "按原图重绘"},
@@ -366,7 +361,7 @@ def test_workbench_draw_route_reuses_stored_ocr_reference_image(client):
         return generated
 
     try:
-        with patch("main.draw_tikz_via_high_model", side_effect=draw):
+        with patch("mathbank.tikz_api.draw_tikz_via_high_model", side_effect=draw):
             response = client.post(
                 "/api/ai/draw_tikz",
                 data={
@@ -400,7 +395,7 @@ def test_workbench_draw_route_rejects_empty_input(client):
 def test_failed_workbench_draw_does_not_leave_reference_file(client):
     upload_root = Path("static/test_uploads").resolve()
     before = set(upload_root.glob("tikz_reference_*"))
-    with patch("main.draw_tikz_via_high_model", side_effect=RuntimeError("failed")):
+    with patch("mathbank.tikz_api.draw_tikz_via_high_model", side_effect=RuntimeError("failed")):
         response = client.post(
             "/api/ai/draw_tikz",
             data={"instruction": "按图重绘"},
@@ -438,12 +433,12 @@ def test_question_ocr_draws_individual_crop_at_exact_source_slot(client):
 
     try:
         Image.new("RGB", (12, 8), "white").save(rendered_path)
-        with patch("main.resolve_ocr_provider", return_value=provider), patch(
-            "main.ocr_via_provider",
+        with patch("mathbank.ocr_api.resolve_ocr_provider", return_value=provider), patch(
+            "mathbank.ocr_api.ocr_via_provider",
             return_value=json.dumps({"markdown": "题干[插图待补: 图1]后文 $x=1$", "figures": [{"slot": "图1",
                 "bbox": {"left": 100, "top": 100, "right": 800, "bottom": 800}}]}, ensure_ascii=False),
-        ) as ocr, patch("main.post_chat_completion", side_effect=_accept_ocr_figure_review), patch("main.draw_tikz_via_high_model", side_effect=draw), patch(
-            "main.compile_tikz_to_png", return_value=rendered_url
+        ) as ocr, patch("mathbank.ocr_api.post_chat_completion", side_effect=_accept_ocr_figure_review), patch("mathbank.ocr_api.draw_tikz_via_high_model", side_effect=draw), patch(
+            "mathbank.tikz_api.compile_tikz_to_png", return_value=rendered_url
         ):
             response = client.post(
                 "/api/ocr",
@@ -489,11 +484,11 @@ def test_question_ocr_automatically_crops_figure_when_draw_is_disabled(client):
     persisted_crop = None
 
     try:
-        with patch("main.resolve_ocr_provider", return_value=provider), patch(
-            "main.ocr_via_provider",
+        with patch("mathbank.ocr_api.resolve_ocr_provider", return_value=provider), patch(
+            "mathbank.ocr_api.ocr_via_provider",
             return_value=json.dumps({"markdown": "已知三角形 ABC\n[插图待补: 图1]", "figures": [{"slot": "图1",
                 "bbox": {"left": 100, "top": 100, "right": 800, "bottom": 800}}]}, ensure_ascii=False),
-        ), patch("main.post_chat_completion", side_effect=_accept_ocr_figure_review), patch("main.draw_tikz_via_high_model") as draw, patch("main.compile_tikz_to_png") as compile_tikz:
+        ), patch("mathbank.ocr_api.post_chat_completion", side_effect=_accept_ocr_figure_review), patch("mathbank.ocr_api.draw_tikz_via_high_model") as draw, patch("mathbank.tikz_api.compile_tikz_to_png") as compile_tikz:
             response = client.post(
                 "/api/ocr",
                 data={"engine": "siliconflow", "skip_tikz": "true"},
@@ -536,7 +531,7 @@ def test_pdf_ocr_uses_claude_provider_when_selected():
     }
 
     with patch.dict(os.environ, provider_env):
-        with patch("main.ocr_via_provider", return_value="整页识别结果") as mock_ocr:
+        with patch("mathbank.ocr_api.ocr_via_provider", return_value="整页识别结果") as mock_ocr:
             result = ocr_pdf_page_image("/tmp/page.png")
 
     assert result == "整页识别结果"
@@ -567,20 +562,19 @@ def test_tikz_correction_uses_resolved_bailian_provider(tmp_path):
     }
 
     with patch.dict(os.environ, provider_env):
-        with patch("main.UPLOAD_DIR", str(upload_dir)), patch(
-            "main.UPLOAD_DIR_REL", "static/uploads"
+        router = create_tikz_router(uploads_dir=upload_dir, upload_url_prefix="static/uploads", local_token=LOCAL_TOKEN)
+        correct_tikz_endpoint = next(route.endpoint for route in router.routes if route.name == "correct_tikz_endpoint")
+        with patch(
+            "mathbank.tikz_api.compile_tikz_to_png", side_effect=RuntimeError("compile failed")
         ):
             with patch(
-                "main.compile_tikz_to_png", side_effect=RuntimeError("compile failed")
-            ):
-                with patch(
-                    "mathbank.ai_http.robust_request_post", return_value=response
-                ) as mock_post:
-                    result = correct_tikz_endpoint(
-                        tikz_code="\\begin{tikzpicture}bad\\end{tikzpicture}",
-                        original_image_path="/static/uploads/original.png",
-                        user_prompt="修正线条",
-                    )
+                "mathbank.ai_http.robust_request_post", return_value=response
+            ) as mock_post:
+                result = correct_tikz_endpoint(
+                    tikz_code="\\begin{tikzpicture}bad\\end{tikzpicture}",
+                    original_image_path="/static/uploads/original.png",
+                    user_prompt="修正线条",
+                )
 
     assert result["status"] == "success"
     args, kwargs = mock_post.call_args
@@ -612,7 +606,7 @@ def test_deepseek_flash_ocr_sends_standard_image_block_and_disables_thinking(tmp
 
 def test_deepseek_text_only_model_is_rejected_before_ocr_upload():
     provider = resolve_ocr_provider('deepseek', {'DEEPSEEK_OCR_MODEL':'deepseek-v4-pro'})
-    with patch('main.post_chat_completion') as post:
+    with patch('mathbank.ocr_api.post_chat_completion') as post:
         with pytest.raises(ValueError, match='不支持图像输入'):
             ocr_via_provider('/not-read.png', provider)
         post.assert_not_called()
@@ -622,7 +616,7 @@ def test_deepseek_text_only_model_is_rejected_before_ocr_upload():
 def test_single_question_ocr_supports_deepseek_choice(client, engine):
     persisted = None
     try:
-        with patch.dict(os.environ, {'DEEPSEEK_API_KEY':'test-ds-key', 'OCR_PREFER_ENGINE':'deepseek', 'DEEPSEEK_OCR_MODEL':'deepseek-flash'}), patch('main.ocr_via_provider', return_value='$x=2$') as ocr:
+        with patch.dict(os.environ, {'DEEPSEEK_API_KEY':'test-ds-key', 'OCR_PREFER_ENGINE':'deepseek', 'DEEPSEEK_OCR_MODEL':'deepseek-flash'}), patch('mathbank.ocr_api.ocr_via_provider', return_value='$x=2$') as ocr:
             response = client.post('/api/ocr', data={'engine':engine, 'skip_tikz':'true'},
                 files={'file':('formula.png', _png_bytes(), 'image/png')}, headers={'X-Local-Token':LOCAL_TOKEN})
         assert response.status_code == 200, response.text
@@ -635,7 +629,7 @@ def test_single_question_ocr_supports_deepseek_choice(client, engine):
 
 
 def test_pdf_ocr_uses_deepseek_when_selected():
-    with patch.dict(os.environ, {'OCR_PREFER_ENGINE':'deepseek', 'DEEPSEEK_API_KEY':'test-ds-key', 'DEEPSEEK_OCR_MODEL':'deepseek-flash'}), patch('main.ocr_via_provider', return_value='整页识别结果') as ocr:
+    with patch.dict(os.environ, {'OCR_PREFER_ENGINE':'deepseek', 'DEEPSEEK_API_KEY':'test-ds-key', 'DEEPSEEK_OCR_MODEL':'deepseek-flash'}), patch('mathbank.ocr_api.ocr_via_provider', return_value='整页识别结果') as ocr:
         assert ocr_pdf_page_image('/tmp/page.png') == '整页识别结果'
         assert ocr.call_args.args[1].provider_code == 'deepseek'
 
@@ -654,7 +648,7 @@ def test_single_ocr_calls_selected_vision_provider_again_before_returning_actual
                 "bbox": {"left": 100, "top": 100, "right": 800, "bottom": 800}}]})}}]}
         return response
     try:
-        with patch("main.resolve_ocr_provider", return_value=provider), patch("main.post_chat_completion", side_effect=post), patch("main.draw_tikz_via_high_model") as draw:
+        with patch("mathbank.ocr_api.resolve_ocr_provider", return_value=provider), patch("mathbank.ocr_api.post_chat_completion", side_effect=post), patch("mathbank.ocr_api.draw_tikz_via_high_model") as draw:
             response = client.post("/api/ocr", data={"engine": "deepseek", "skip_tikz": "true"},
                 files={"file": ("question.png", _png_bytes(), "image/png")}, headers={"X-Local-Token": LOCAL_TOKEN})
         assert response.status_code == 200, response.text
@@ -676,9 +670,9 @@ def test_single_ocr_does_not_materialize_crops_when_vision_review_cannot_finish(
     provider = resolve_ocr_provider("deepseek", {"DEEPSEEK_API_KEY": "test-key"})
     persisted = None
     try:
-        with patch("main.resolve_ocr_provider", return_value=provider), patch("main.ocr_via_provider", return_value=json.dumps({
+        with patch("mathbank.ocr_api.resolve_ocr_provider", return_value=provider), patch("mathbank.ocr_api.ocr_via_provider", return_value=json.dumps({
             "markdown": "题干[插图待补: 图1]后文", "figures": [{"slot": "图1",
-                "bbox": {"left": 100, "top": 100, "right": 800, "bottom": 800}}]})), patch("main.post_chat_completion", side_effect=requests.ReadTimeout("private")) as review, patch("main.draw_tikz_via_high_model") as draw:
+                "bbox": {"left": 100, "top": 100, "right": 800, "bottom": 800}}]})), patch("mathbank.ocr_api.post_chat_completion", side_effect=requests.ReadTimeout("private")) as review, patch("mathbank.ocr_api.draw_tikz_via_high_model") as draw:
             response = client.post("/api/ocr", data={"engine": "deepseek", "skip_tikz": "false"},
                 files={"file": ("question.png", _png_bytes(), "image/png")}, headers={"X-Local-Token": LOCAL_TOKEN})
         assert response.status_code == 200, response.text

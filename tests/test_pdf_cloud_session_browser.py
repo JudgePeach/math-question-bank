@@ -104,3 +104,23 @@ def test_pdf_review_is_editable_while_verification_runs_and_late_result_preserve
             && parsedQuestionsData[0].answer_markdown === '原答案 $4$。'
             && document.getElementById('documentImportRecoveryPanel').hidden;
     })()""")
+
+
+def test_pdf_final_audit_identifies_drafts_without_claiming_visual_verification(browser):
+    browser.command('open', browser.evaluate('location.href'))
+    browser.command('wait', '--fn', "typeof window.renderSourceIntegrityReport==='function'")
+    text = browser.evaluate(r"""(() => {
+        selectWorkspace('import', '导入中心');
+        replaceParsedQuestions([{content:'求 $x$。', answer_markdown:'$2$', question_type:'detailed_answer',
+            difficulty:'normal', image_paths:[]}]);
+        renderSourceIntegrityReport({
+            pdf_card_audit:{cards:1,located_stems:1,answers:1,located_answers:1,unreferenced_figures:0},
+            pdf_hybrid:{paired_draft_numbers:[3]},
+            pdf_source_field_protection:{choice_tails_restored:[{source_number:3,options:['B','D']}]}
+        });
+        const panel=document.querySelector('#parsedSourceIntegrityReport');
+        panel.open=true;
+        return [panel.querySelector('summary').textContent, panel.querySelector('p').textContent];
+    })()""")
+    assert '第 3 题仅保留转录稿' in text[0]
+    assert '题干 1/1' in text[1] and '定位不代表' in text[1] and 'B、D' in text[1]

@@ -1,4 +1,4 @@
-"""Safe, deterministic preprocessing for single-file TeX exam imports."""
+"""Safe preprocessing for standalone and flattened TeX exam sources."""
 
 from __future__ import annotations
 
@@ -261,6 +261,9 @@ def _expand_one_arg_macro(source: str, macro: MacroDefinition) -> tuple[str, int
     output: list[str] = []
     cursor = 0
     expanded = 0
+    # Bound before building a potentially very large replacement.
+    length = len(source)
+    copies = macro.replacement.count("#1")
     while True:
         match = pattern.search(source, cursor)
         if not match:
@@ -275,6 +278,9 @@ def _expand_one_arg_macro(source: str, macro: MacroDefinition) -> tuple[str, int
             cursor = match.end()
             continue
         output.append(source[cursor:match.start()])
+        length += len(macro.replacement) + copies * (len(group[0]) - 2) - (group[1] - match.start())
+        if length > MAX_TEX_BYTES:
+            raise ValueError("宏展开后源码超过文本容量上限。")
         output.append(macro.replacement.replace("#1", group[0]))
         cursor = group[1]
         expanded += 1
@@ -291,9 +297,18 @@ def expand_safe_macros(body: str, definitions: list[MacroDefinition]) -> tuple[s
         round_count = 0
         for macro in safe:
             if macro.arg_count == 0:
+                length = len(source)
+
+                def replace_constant(match):
+                    nonlocal length
+                    length += len(macro.replacement) - len(match[0])
+                    if length > MAX_TEX_BYTES:
+                        raise ValueError("宏展开后源码超过文本容量上限。")
+                    return macro.replacement
+
                 source, count = re.subn(
                     r"\\" + re.escape(macro.name) + r"(?![A-Za-z@])",
-                    lambda _match, replacement=macro.replacement: replacement,
+                    replace_constant,
                     source,
                 )
             else:
@@ -302,6 +317,8 @@ def expand_safe_macros(body: str, definitions: list[MacroDefinition]) -> tuple[s
         total += round_count
         if not round_count:
             break
+    if len(source.encode("utf-8")) > MAX_TEX_BYTES:
+        raise ValueError("宏展开后源码超过文本容量上限。")
     return source, total, sorted(set(unsupported))
 
 
@@ -401,7 +418,7 @@ def prepare_tex_source(source: str) -> dict:
     if unsupported_macros:
         warnings.append("以下自定义宏未能安全自动展开：" + "、".join(unsupported_macros[:12]))
     if external_inputs:
-        warnings.append("单文件模式无法读取外部子文件：" + "、".join(external_inputs[:8]))
+        warnings.append("请在批量导入中选择完整 LaTeX 工程文件夹或 ZIP，单文件模式无法读取外部子文件：" + "、".join(external_inputs[:8]))
     if graphics:
         warnings.append("检测到配图引用，请在配图区上传同名图片：" + "、".join(graphics[:8]))
     if tikz_count:

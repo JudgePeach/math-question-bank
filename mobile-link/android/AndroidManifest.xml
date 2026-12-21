@@ -1,0 +1,28 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.mathbank.link" android:versionCode="8" android:versionName="0.2.6">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <!-- Android's connectedDevice service type requires a network permission.
+       No system network, VPN, wake lock or battery exemption is configured. -->
+  <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <uses-permission android:name="android.permission.CAMERA"/>
+  <uses-feature android:name="android.hardware.camera" android:required="false"/>
+  <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
+  <application android:allowBackup="false" android:fullBackupContent="false" android:usesCleartextTraffic="false"
+      android:icon="@drawable/logo" android:label="MathBank Link" android:supportsRtl="true" android:theme="@style/App">
+    <activity android:name="local.mathbank.link.MainActivity" android:exported="true" android:enableOnBackInvokedCallback="true"
+        android:windowSoftInputMode="adjustResize" android:resizeableActivity="true"
+        android:configChanges="screenSize|smallestScreenSize|screenLayout|density|orientation|keyboardHidden|uiMode">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+    <activity android:name="local.mathbank.link.ScanActivity" android:exported="false" android:screenOrientation="portrait"/>
+    <service android:name="local.mathbank.link.ConnectionService" android:exported="false"
+        android:foregroundServiceType="connectedDevice" android:stopWithTask="true"/>
+  </application>
+</manifest>

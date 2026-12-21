@@ -90,6 +90,6 @@ def test_native_pdf_reasoning_prose_math_and_text_macros_have_glyphs(tmp_path):
         assert text.count("∵") == 4 and text.count("∴") == 6
         fonts = [span["font"] for page in document for block in page.get_text("dict")["blocks"]
                  for line in block.get("lines", []) for span in line["spans"] if any(sign in span["text"] for sign in "∵∴")]
-        assert fonts and all("XITS" in font for font in fonts)
+        assert fonts and all("STIXTwoMath" in font for font in fonts)
         for index, page in enumerate(document):
             page.get_pixmap(matrix=fitz.Matrix(1.5, 1.5)).save(tmp_path / f"page-{index + 1}.png")

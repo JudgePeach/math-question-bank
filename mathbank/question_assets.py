@@ -136,9 +136,10 @@ def _brace_end(value, start):
     return len(value)
 
 
-def _mask_literals(value, *, tex_comments=True):
+def _mask_literals(value, *, tex_comments=True, image_matches=None):
     chars, cursor = list(value), 0
-    image_ranges = [(item.start(), item.end()) for item in _IMAGE.finditer(value)]
+    matches = _IMAGE.finditer(value) if image_matches is None else image_matches
+    image_ranges = [item.span() for item in matches]
     while match := _LITERAL_START.search(value, cursor):
         token, end = match.group(), match.end()
         image_end = next((stop for start, stop in image_ranges
@@ -206,8 +207,11 @@ def _mask_literals(value, *, tex_comments=True):
 
 
 def _markdown_masked_image_source(value: str, masked: str) -> str:
+    ranges = markdown_literal_ranges(value, include_links=False)
+    if not ranges:
+        return masked
     chars = list(masked)
-    for start, end in markdown_literal_ranges(value, include_links=False):
+    for start, end in ranges:
         for index in range(start, end):
             if chars[index] not in "\r\n":
                 chars[index] = " "
@@ -236,10 +240,21 @@ def image_reference_spans(text: str, *, local_only=True, tex_comments=True, mark
     signs. Existing question lifecycle callers retain the local/TeX defaults.
     """
     value = str(text or "")
-    masked = _mask_literals(value, tex_comments=tex_comments)
+    # Every local destination accepted by _LOCAL has this exact prefix.
+    if local_only and "static/" not in value:
+        return
+    matches = list(_IMAGE.finditer(value))
+    if not matches:
+        return
+    masked = _mask_literals(value, tex_comments=tex_comments, image_matches=matches)
     if markdown_mode:
         masked = _markdown_masked_image_source(value, masked)
-    for match in _IMAGE.finditer(value):
+    yield from _image_reference_spans(value, masked, matches, local_only=local_only,
+                                      markdown_mode=markdown_mode)
+
+
+def _image_reference_spans(value, masked, matches, *, local_only, markdown_mode):
+    for match in matches:
         # A percent sign in image alt/title text is part of that image, not a
         # TeX comment. Only the opening syntax determines literal ownership.
         if masked[match.start():match.start() + 2] != value[match.start():match.start() + 2]:
@@ -271,10 +286,14 @@ def image_search_spans(text: str):
     """
     value = str(text or "")
     html_tags = list(_HTML_IMAGE_TAG.finditer(value))
-    spans = {(start, end) for start, end, _ in image_reference_spans(
-        value, local_only=False, tex_comments=False, markdown_mode=True,
+    matches = list(_IMAGE.finditer(value))
+    if not html_tags and not matches:
+        return
+    masked = _markdown_masked_image_source(
+        value, _mask_literals(value, tex_comments=False, image_matches=matches))
+    spans = {(start, end) for start, end, _ in _image_reference_spans(
+        value, masked, matches, local_only=False, markdown_mode=True,
     ) if not any(tag.start() <= start < end <= tag.end() for tag in html_tags)}
-    masked = _markdown_masked_image_source(value, _mask_literals(value, tex_comments=False))
     for tag in html_tags:
         if masked[tag.start():tag.start() + 4] != value[tag.start():tag.start() + 4] or _escaped(value, tag.start()):
             continue
@@ -296,11 +315,16 @@ def without_review_only_assets(references, content: str, answer_markdown: str, r
     Lifecycle callers still retain these files. A shared image remains eligible
     for the field that actually uses it, and literal examples do not own images.
     """
+    if not references or not review:
+        return list(references)
+
     def key(path):
         return str(path or "").strip().lstrip("/")
 
-    ordinary = {key(path) for path in embedded_question_assets(content, answer_markdown)}
-    review_only = {key(path) for path in embedded_question_assets(review)} - ordinary
+    review_paths = {key(path) for path in embedded_question_assets(review)}
+    if not review_paths:
+        return list(references)
+    review_only = review_paths - {key(path) for path in embedded_question_assets(content, answer_markdown)}
     return [path for path in references if key(path) not in review_only]
 
 

@@ -5,3 +5,13 @@
 # Keep their hashes meaningful instead of changing expectations on Windows.
 *.py text eol=lf
 *.js text eol=lf
+
+# Offline attribution inventories compare exact bytes across platforms.
+LICENSE text eol=lf
+static/lib/**/*.css text eol=lf
+static/lib/**/*.txt text eol=lf
+templates/exam-zh/*.txt text eol=lf
+templates/exam-zh/*.sty text eol=lf
+templates/exam-zh/*.cls text eol=lf
+mobile-link/licenses/**/*.txt text eol=lf
+mobile-link/web/phone/licenses.json text eol=lf

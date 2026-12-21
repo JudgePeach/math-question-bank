@@ -400,7 +400,10 @@ const pdfScenarios = {
     assert.ok(repairAudit.querySelector('div').textContent.includes('修正稿：$x-2$'));
     assert.equal(repairAudit.querySelector('script'),null);
     assert.equal(card(1).querySelector('.card-source-review-reasons').textContent,'原页右下角模糊，无法判断指数。');
-    assert.equal(card(2).querySelector('.card-source-review-reasons').textContent,'未找到可用的原始页面。\n公式位置不能对应。');
+    assert.equal(card(2).querySelector('.card-source-review-reasons').textContent,'未找到可用的原始页面。');
+    const initial=card(2).querySelector('.card-source-review-history');
+    assert.equal(initial.open,false);
+    assert.equal(initial.querySelector('p').textContent,'公式位置不能对应。');
     assert.equal(card(3).querySelector('.card-source-review-reasons').textContent,'修复后的公式和原页一致。');
     assert.ok(card(3).querySelector('.card-source-review-repair').textContent.includes('自动修复后已核验'));
     assert.equal(card(3).querySelector('.card-source-review-panel').open,false);
@@ -1684,7 +1687,8 @@ def test_visual_review_states_and_repair_evidence_are_specific_and_revocable(bro
         good.source_review.verification={decision:'equivalent',document_type:'docx',evidence:'修复后与原文一致。'};
         good.source_review.repair={status:'confirmed',attempts:2};
         replaceParsedQuestions([bad,unsure,unchecked,good]);renderParsedQuestionsList(parsedQuestionsData);
-        updateImportSourceView('result');
+        document.getElementById('importPlaceholder').classList.add('hidden');
+        document.getElementById('parsedQuestionsWrapper').classList.remove('hidden');
         renderSourceIntegrityReport({source_review_count:3,pdf_review_items:[{question_index:0,source_number:1,reasons:['旧的泛化警告']}],
             docx_source_verification:{status:'partial',calls:3,checked:3,confirmed:1,pending:3,skipped:1,
                 skipped_reasons:[{question_index:2,reason:'缺少原页，未发送模型。'}]}});
@@ -1702,7 +1706,9 @@ def test_visual_review_states_and_repair_evidence_are_specific_and_revocable(bro
         assert browser.evaluate("document.querySelector('#parsed-card-3 .card-source-review-repair').textContent") == '自动修复后已核验（尝试 2 轮）。'
         for width, height in [(1600, 1100), (375, 812)]:
             browser.command('set', 'viewport', str(width), str(height))
+            browser.settle()
             browser.command('scrollintoview', '#parsed-card-0 .card-source-review-status')
+            browser.settle()
             if not browser.evaluate("document.querySelector('#parsed-card-0 .card-source-review-panel').open"):
                 browser.command('click', '#parsed-card-0 .card-source-review-status')
             browser.settle()

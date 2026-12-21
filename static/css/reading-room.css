@@ -1,0 +1,281 @@
+@font-face {
+    font-family: Gelasio;
+    src: url('../lib/fonts/gelasio-digits.woff2') format('woff2');
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    unicode-range: U+002C-002E, U+0030-0039;
+}
+
+html.theme-folio {
+    --folio-accent: #314e43;
+    --folio-selected: #e7ede3;
+    --folio-on-accent: #fffdf5;
+    --brand-50-rgb: 241, 246, 239;
+    --brand-100-rgb: 225, 235, 225;
+    --brand-200-rgb: 189, 211, 193;
+    --brand-500-rgb: 79, 116, 89;
+    --brand-600-rgb: 61, 96, 73;
+    --brand-700-rgb: 49, 78, 67;
+    --brand-900-rgb: 32, 54, 50;
+    --brand-rgb: 61, 96, 73;
+    --folio-canvas: #eeeae1;
+    --folio-paper: #fffdf7;
+    --folio-faint: #f4f0e6;
+    --folio-rule: #d5d0c4;
+    --folio-ink: #202e2c;
+    --folio-muted: #52605a;
+    --folio-mark: #80551e;
+    --folio-serif: "Songti SC", "STSong", "Noto Serif CJK SC", SimSun, Georgia, serif;
+}
+html.dark.theme-folio {
+    --folio-accent: #aac9ae;
+    --folio-selected: #314438;
+    --folio-on-accent: #192a22;
+    --folio-canvas: #151c1d;
+    --folio-paper: #202927;
+    --folio-faint: #283531;
+    --folio-rule: #44504a;
+    --folio-ink: #f2efe4;
+    --folio-muted: #b7c3ba;
+    --folio-mark: #e7bc79;
+}
+:where(html.theme-folio) .app-content-shell > .app-topbar { border-bottom-color: var(--folio-rule); box-shadow: none; }
+@media (min-width: 769px) {
+    :where(html.theme-folio) #appNavigation { background: #203632; color: #eef2e8; border-right: 1px solid #344540; backdrop-filter: none; }
+    :where(html.theme-folio) #appNavigation .app-nav-brand { border-color: #51645d; }
+    :where(html.theme-folio) #appNavigation .app-nav-brand-copy strong { color: #fffdf4; }
+    :where(html.theme-folio) #appNavigation :is(.app-nav-brand-copy small,.app-nav-section-label) { color: #bfd0c2; }
+    :where(html.theme-folio) #appNavigation .app-nav-item, :where(html.theme-folio) #appNavigation .app-nav-item > i, :where(html.theme-folio) #appNavRailToggle { color: #dbe6da; }
+    :where(html.theme-folio) #appNavigation .app-nav-item:hover, :where(html.theme-folio) #appNavRailToggle:hover { background: #304941; color: #fff; }
+    :where(html.theme-folio) #appNavigation .app-nav-item[aria-current=page] { color: #fffdf4; background: #385248; border-color: #55705f; box-shadow: inset 3px 0 #dec293; }
+    :where(html.theme-folio) #appNavigation .app-nav-item[aria-current=page] > i { color: #efd0a4; }
+    :where(html.theme-folio) #appNavigation .app-nav-badge { color: #fff8e9; background: #405e52; }
+    :where(html.theme-folio) #appNavigation :is(button,input):focus-visible { outline: 2px solid #f1c58a; outline-offset: 2px; }
+    :where(html.theme-folio) #appNavigation .rail-options fieldset { color: var(--desk-ink); }
+}
+:where(html.theme-folio) .dashboard-workspace, html.dark.theme-folio .dashboard-workspace, :where(html.theme-folio) #bankWorkspaceSection { background: var(--folio-canvas); }
+:where(html.theme-folio) .dashboard-header .dashboard-heading h1 { font-family: var(--folio-serif); font-weight: 650; }
+:where(html.theme-folio) .dashboard-week-track i { background: #a4b6a6; }
+:where(html.theme-folio) .dashboard-week-day:last-child i { background: #e9c998; }
+:where(html.theme-folio) .dashboard-shell :is(.dashboard-stat-grid,.dashboard-task-panel,.dashboard-quick-panel,.dashboard-activity-panel) { background: var(--folio-paper); border-color: var(--folio-rule); }
+:where(html.theme-folio) .dashboard-shell .dashboard-stat-card, :where(html.theme-folio) .dashboard-shell .dashboard-task-card { border-color: var(--folio-rule); }
+:where(html.theme-folio) .dashboard-shell .dashboard-panel-heading h2 { font-family: var(--folio-serif); font-size: 1.18rem; color: var(--folio-ink); }
+:where(html.theme-folio) .dashboard-main-grid .dashboard-quick-actions button { background: var(--folio-faint); border-color: var(--folio-rule); }
+:where(html.theme-folio) .dashboard-shell .dashboard-activity-icon { background: var(--folio-faint); }
+:where(html.theme-folio) .bank-room-title { margin: 0; font: 650 clamp(21px,1.8vw,28px)/1.2 var(--folio-serif); color: var(--folio-ink); white-space: nowrap; }
+:where(html.theme-folio) #bankWorkspaceSection > .bank-controls .bank-management-header {
+    background: var(--folio-paper); border-color: var(--folio-rule); border-radius: 8px;
+    gap: clamp(6px,1vw,16px); padding-inline: clamp(12px,1.2vw,20px);
+}
+:where(html.theme-folio) #bankWorkspaceSection :is(#sidebarSection,#previewSection) { background: var(--folio-paper); border-color: var(--folio-rule); border-radius: 8px; }
+:where(html.theme-folio) #bankWorkspaceSection :is(.bank-list-toolbar,.bank-preview-toolbar) { background: var(--folio-faint); color: var(--folio-ink); border-bottom: 1px solid var(--folio-rule); box-shadow: none; }
+:where(html.theme-folio) #bankWorkspaceSection .bank-list-toolbar strong { color: var(--folio-muted); font-size: .81rem; }
+:where(html.theme-folio) #bankWorkspaceSection .bank-question-list { padding: 0 0 .4rem; background: var(--folio-paper); }
+:where(html.theme-folio) #questionsList > .question-card.bank-question-card {
+    margin: 0; padding: 13px 16px !important; gap: 4px; border: 0; border-bottom: 1px solid var(--folio-rule);
+    border-radius: 0; box-shadow: none; background: var(--folio-paper); color: var(--folio-ink); transform: none;
+    -webkit-backdrop-filter: none; backdrop-filter: none; transition: none;
+}
+:where(html.theme-folio) #questionsList > .bank-question-card:hover .bank-open-question { text-decoration: underline; }
+:where(html.theme-folio) #questionsList > .bank-question-card.active { background: var(--folio-faint); box-shadow: inset 3px 0 var(--folio-mark); }
+:where(html.theme-folio) #questionsList > .bank-question-card.active::before { display: none; }
+:where(html.theme-folio) #questionsList .bank-question-card-header { align-items: center; gap: .55rem; flex-wrap: wrap; }
+:where(html.theme-folio) #questionsList .bank-question-badges { display: contents; }
+:where(html.theme-folio) #questionsList .bank-open-question { order: -1; }
+:where(html.theme-folio) #questionsList .bank-question-tags { margin-inline-start: auto; }
+:where(html.theme-folio) #questionsList .bank-question-type { padding: 0; margin: 0; background: transparent; color: var(--folio-muted); font-weight: 500; }
+:where(html.theme-folio) #questionsList .bank-open-question { display: inline-flex; align-items: center; gap: 2px; background: transparent; color: var(--folio-mark); min-width: 2.3rem; padding: 0 .25rem; font: 650 1.17rem/1.2 Outfit,sans-serif; }
+:where(html.theme-folio) #questionsList .bank-open-question > span { color: var(--folio-muted); font-size: .79em; }
+:where(html.theme-folio) #questionsList .bank-question-excerpt { color: var(--folio-ink); font-weight: 520; font-size: 15px !important; line-height: 1.62; }
+:where(html.theme-folio) #questionsList .bank-question-meta { border: 0; padding-top: 3px; color: var(--folio-muted); }
+:where(html.theme-folio) #questionsList .bank-question-meta :is(span,time) { color: var(--folio-muted); font-family: inherit; }
+:where(html.theme-folio) #previewSection .bank-preview-content { background: var(--folio-paper); flex: 1; }
+:where(html.theme-folio) #previewSection .paper-card { background: transparent; color: var(--folio-ink); }
+:where(html.theme-folio) #previewSection .bank-document-body { padding: 12px clamp(16px,2vw,32px) 18px !important; }
+:where(html.theme-folio) #previewSection #paperBadges { padding: 0 0 8px !important; border-bottom: 1px solid var(--folio-rule); align-items: baseline; gap: .25rem .7rem; background: transparent; }
+:where(html.theme-folio) #previewSection #paperBadges .bank-seq-badge { white-space: nowrap; font-variant-numeric: tabular-nums; }
+:where(html.theme-folio) #previewSection #paperBadges + div { margin-top: 10px !important; }
+:where(html.theme-folio) #previewSection #paperBadges > span { background: transparent; color: var(--folio-muted); border: 0; padding: 0; font-size: .77rem; }
+:where(html.theme-folio) #previewSection #paperContent { font: 400 1rem/1.7 var(--folio-serif); color: var(--folio-ink); }
+:where(html.theme-folio) #previewSection #paperContent .katex { font-size: 1.08em; }
+:where(html.theme-folio) #previewSection #paperContent > .mb-preview-paragraph-break { margin-block: 0; }
+:where(html.theme-folio) #previewSection .reading-section-title { color: var(--folio-mark); font: 650 1.12rem/1.4 var(--folio-serif); }
+:where(html.theme-folio) #previewSection #paperAnalysisWrapper { border-top: 1px solid var(--folio-rule); padding-top: 1.25rem; }
+:where(html.theme-folio) #previewSection #paperAnalysisContent { background: var(--folio-faint); border: 0; border-inline-start: 2px solid var(--folio-mark); border-radius: 0; padding: .9rem 1rem; line-height: 1.75; color: var(--folio-ink); }
+:where(html.theme-folio) #previewSection :is(#copyContentBtn,#copyAnalysisBtn) { color: var(--folio-muted); border: 0; box-shadow: none; background: transparent; }
+:where(html.theme-folio) #previewSection .paper-card > :last-child { background: var(--folio-paper); border-color: var(--folio-rule); padding-inline: clamp(17px,3vw,54px); }
+:where(html.theme-folio) #previewSection #paperFooterSource { color: var(--folio-muted); }
+:where(html.theme-folio) .lesson-title h2 { font-family: var(--folio-serif); }
+:where(html.theme-folio) .lesson-studio {
+    --desk-paper: var(--folio-paper);
+    --desk-ink: var(--folio-ink);
+    --desk-ground: var(--folio-faint);
+    --desk-rule: var(--folio-rule);
+    --desk-muted: var(--folio-muted);
+    --desk-focus: var(--folio-accent);
+}
+:where(html.theme-folio) :is(#studioStem, #studioAnswer) { font-family: var(--folio-serif); }
+@media (min-width: 961px) {
+    :where(html.theme-folio) #bankWorkspaceSection.bank-browser { --bank-list-track: 38fr; --bank-detail-track: 62fr; padding: 15px clamp(13px,1.55vw,24px); }
+}
+@media (max-width: 1100px) {
+    :where(html.theme-folio) .bank-room-title { position: absolute; height: 1px; width: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 960px) {
+    :where(html.theme-folio) #previewSection .bank-document-body { padding: 12px 16px 16px !important; }
+    :where(html.theme-folio) #previewSection .bank-preview-toolbar { position: static; }
+    :where(html.theme-folio) #questionsList .bank-open-question { min-height: 44px; }
+}
+@media (forced-colors: active) {
+    :where(html.theme-folio) #questionsList > .bank-question-card.active { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+
+:where(html.theme-folio) .dashboard-shell > .dashboard-header {
+    background: var(--folio-paper); color: var(--folio-ink); border: 1px solid var(--folio-rule);
+    border-top: 3px solid var(--folio-ink); border-bottom: 0;
+    border-radius: 4px 4px 0 0; padding: clamp(20px,2.3vw,36px);
+}
+:where(html.theme-folio) .dashboard-header .dashboard-heading h1 { color: var(--folio-ink); font-size: clamp(27px,3.3vw,48px); }
+:where(html.theme-folio) .dashboard-header .dashboard-open-bank { color: #fffaf0; background: #314e43; border-radius: 5px; }
+:where(html.theme-folio) .dashboard-header .dashboard-open-bank:hover { background: #223c33; }
+:where(html.theme-folio) .dashboard-shell .dashboard-week { padding: 14px 18px; background: #223b33; border-radius: 5px; }
+:where(html.theme-folio) .dashboard-shell .dashboard-stat-grid { border-top: 1px solid var(--folio-rule); }
+:where(html.theme-folio) .dashboard-shell .dashboard-stat-card strong {
+    font-family: Gelasio, "Times New Roman", Outfit, serif;
+    font-weight: 500;
+}
+:where(html.theme-folio) .dashboard-shell .dashboard-task-card-heading strong { font: 600 1.05rem/1.5 var(--folio-serif); }
+:where(html.theme-folio) .dashboard-shell .dashboard-task-resume, :where(html.theme-folio) .dashboard-shell .dashboard-link-action, :where(html.theme-folio) .dashboard-shell .dashboard-quick-actions button i { color: var(--folio-mark); }
+:where(html.theme-folio) .dashboard-shell .dashboard-task-card-heading :is(span,small), :where(html.theme-folio) .dashboard-shell .dashboard-activity-item small { color: var(--folio-muted); }
+:where(html.theme-folio) #previewSection .bank-document-body { background: var(--folio-paper); }
+:where(html.theme-folio) #previewSection .bank-preview-toolbar > span, :where(html.theme-folio) #previewSection .bank-preview-toolbar > span i { color: var(--folio-muted); }
+#bankWorkspaceSection .bank-preview-toolbar .bank-detail-actions button,
+:where(html.theme-folio) #bankWorkspaceSection .bank-management-actions button { box-shadow: none; border-radius: 6px; }
+#bankWorkspaceSection .bank-preview-toolbar .glass-btn-primary,
+:where(html.theme-folio) #bankWorkspaceSection .bank-management-actions .glass-btn-primary {
+    background: rgb(var(--brand-700-rgb)); color: #fff; border: 1px solid transparent;
+}
+:where(html.theme-folio) #bankWorkspaceSection .bank-question-time { font-variant-numeric: tabular-nums; }
+@media (min-width: 961px) {
+    :where(html.theme-folio) #bankWorkspaceSection .bank-list-toolbar, :where(html.theme-folio) #bankWorkspaceSection .bank-preview-toolbar { min-height: 48px; }
+    :where(html.theme-folio) .dashboard-shell .dashboard-main-grid {
+        grid-template-columns: minmax(0,1.45fr) minmax(260px,.85fr);
+        grid-template-areas: "papers tools" "activity tools"; gap: 14px 22px;
+    }
+    :where(html.theme-folio) .dashboard-main-grid > .dashboard-task-panel { grid-area: papers; }
+    :where(html.theme-folio) .dashboard-main-grid > .dashboard-side-column { display: contents; }
+    :where(html.theme-folio) .dashboard-side-column > .dashboard-quick-panel { grid-area: tools; }
+    :where(html.theme-folio) .dashboard-side-column > .dashboard-activity-panel { grid-area: activity; }
+    :where(html.theme-folio) .dashboard-shell .dashboard-activity-list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px 18px; }
+    :where(html.theme-folio) .dashboard-shell .dashboard-activity-item { border: 0; }
+}
+@media (min-width: 1400px) {
+    :where(html.theme-folio) .dashboard-shell .dashboard-main-grid {
+        grid-template-areas: "papers tools activity"; grid-template-columns: minmax(0,1.45fr) minmax(190px,.8fr) minmax(210px,1fr);
+        gap: 16px;
+    }
+    :where(html.theme-folio) .dashboard-shell .dashboard-activity-list { grid-template-columns: 1fr; }
+}
+html.dark.theme-folio #previewSection #paperContent, html.dark.theme-folio #studioStem, html.dark.theme-folio #studioAnswer { background-color: transparent !important; }
+html.dark.theme-folio #previewSection #paperAnalysisContent { background-color: var(--folio-faint) !important; }
+html.dark.theme-folio #questionsList .bank-question-card:not(.active) { background: var(--folio-paper) !important; }
+html.dark.theme-folio #questionsList .bank-question-card.active { background: var(--folio-faint) !important; border-left: 0 !important; box-shadow: inset 3px 0 var(--folio-mark) !important; }
+html.dark.theme-folio #previewSection .bank-preview-toolbar { background: var(--folio-faint) !important; }
+html.dark.theme-folio #previewSection .paper-card > :last-child { background-color: var(--folio-paper) !important; }
+html.dark.theme-folio #questionsList .bank-question-type, html.dark.theme-folio #previewSection #paperBadges > span { background: transparent !important; color: var(--folio-muted) !important; }
+@media (max-width: 768px) {
+    :where(html.theme-folio) .dashboard-shell .dashboard-week { padding: 10px 14px; }
+    :where(html.theme-folio) .dashboard-shell > .dashboard-header { gap: 15px; }
+}
+
+html.theme-folio :is(#importWorkspaceSection, #paperWorkspaceSection, #recordsWorkspaceSection, #qaWorkspaceSection) {
+    --workspace-canvas: var(--folio-canvas);
+    --workspace-surface: var(--folio-paper);
+    --workspace-surface-muted: var(--folio-faint);
+    --workspace-border: var(--folio-rule);
+    background: var(--folio-canvas);
+}
+html.theme-folio :is(#paperFilterSection, #paperQuestionStream, .paper-preview-actions, #importWorkspaceSection, #recordsWorkspaceSection, #qaWorkspaceSection) {
+    --apple-bg-elevated: var(--folio-paper);
+    --apple-glass-bg: var(--folio-paper);
+    --apple-glass-border: var(--folio-rule);
+    --text-primary: var(--folio-ink);
+    --text-secondary: var(--folio-muted);
+}
+html.theme-folio :is(.import-workspace-shell, .paper-config-panel, .paper-question-panel, .paper-preview-column, .records-list-panel, .saved-paper-card, .qa-question, .qa-empty-state) {
+    color: var(--folio-ink); background: var(--folio-paper); border-color: var(--folio-rule); border-radius: 8px; box-shadow: none;
+}
+html.theme-folio :is(.import-workspace-steps, .paper-panel-heading, .paper-command-bar, .records-filters.workspace-command-bar, .import-primary-actions) {
+    background: var(--folio-faint); border-color: var(--folio-rule); box-shadow: none; color: var(--folio-ink);
+}
+html.theme-folio :is(.import-workspace-steps strong, .paper-panel-heading strong, .saved-paper-card-heading h4, .qa-heading h2, #importPlaceholder .ui-state-title) {
+    font-family: var(--folio-serif); font-weight: 650; color: var(--folio-ink);
+}
+html.theme-folio :is(.import-workspace-steps small, .paper-panel-heading small, .saved-paper-card-meta, .saved-paper-card-note, .paper-resource-meta, .paper-resource-source) { color: var(--folio-muted); }
+html.theme-folio :is(.import-source-pane, .paper-command-bar, .paper-configuration-panel, .records-filters, #paperAdvancedFilters) :is(input:not([type]), input[type=text], input[type=search], input[type=number], select, textarea) {
+    background-color: var(--folio-paper) !important; color: var(--folio-ink); border-color: var(--folio-rule);
+}
+html.theme-folio :is(.import-source-pane, #paperFilterSection, .records-filters, .qa-workspace) :is(input,select,textarea,button,summary):focus-visible {
+    outline: 2px solid var(--folio-accent); outline-offset: 2px;
+}
+html.theme-folio .import-workspace-content { background: var(--folio-canvas); }
+html.theme-folio #importInputPane.import-source-pane, html.theme-folio #importReviewPane.import-result-pane {
+    background: var(--folio-paper) !important; border-color: var(--folio-rule); border-radius: 8px; box-shadow: none;
+}
+html.theme-folio .import-workspace-steps li { border-radius: 5px; border-color: var(--folio-rule) !important; background: var(--folio-paper) !important; color: var(--folio-muted); }
+html.theme-folio .import-workspace-steps li > span { background: var(--folio-faint); color: var(--folio-muted); }
+html.theme-folio .import-workspace-steps li.is-current { background: var(--folio-selected) !important; border-color: var(--folio-accent) !important; }
+html.theme-folio .import-workspace-steps li.is-current > span { background: var(--folio-accent); color: var(--folio-on-accent); }
+html.theme-folio #importInputPane .import-config-card {
+    background: var(--folio-faint) !important; border-color: var(--folio-rule) !important; border-radius: 6px !important; box-shadow: none;
+}
+html.theme-folio #importWorkspaceSection :is(#texDropzone,#imagesDropzone) {
+    background: var(--folio-paper) !important; border-color: var(--folio-rule); border-radius: 6px; box-shadow: none;
+}
+html.theme-folio #importWorkspaceSection :is(#texDropzone,#imagesDropzone):is(:hover,.border-brand-500) { background: var(--folio-selected) !important; border-color: var(--folio-accent); }
+html.theme-folio #pdfPageRangeContainer label:has(input[name=pdfStrategy]) { background: var(--folio-paper) !important; border-color: var(--folio-rule); border-radius: 6px; box-shadow: none; }
+html.theme-folio #pdfPageRangeContainer label:has(input[name=pdfStrategy]:checked) { background: var(--folio-selected) !important; border-color: var(--folio-accent); }
+html.theme-folio #importPlaceholder, html.theme-folio #importLoadingState { background: var(--folio-paper) !important; border-color: var(--folio-rule) !important; border-radius: 6px; }
+html.theme-folio #importReviewPane .ui-state-icon { background: var(--folio-faint) !important; border: 1px solid var(--folio-rule); color: var(--folio-mark); border-radius: 50%; box-shadow: none; }
+html.theme-folio #importReviewPane .ui-state-description { color: var(--folio-muted); }
+html.theme-folio #importReviewPane .import-review-tools, html.theme-folio #importReviewPane .import-question-card {
+    background: var(--folio-paper) !important; border-color: var(--folio-rule); border-radius: 6px; box-shadow: none; backdrop-filter: none;
+}
+html.theme-folio #importWorkspaceSection :is(#importFileSummary,#texFileName,#imagesCountName) { color: var(--folio-ink); }
+html.theme-folio #importWorkspaceSection :is(#texFileIcon,#imagesFileIcon) { color: var(--folio-mark); }
+html.theme-folio #importInputPane .import-config-card > label:not(.flex), html.theme-folio #importPlaceholder .ui-state-title { color: var(--folio-ink) !important; }
+html.theme-folio #importWorkspaceSection #resetAllImportBtn:not(:hover) { background: var(--folio-paper) !important; color: var(--folio-muted); border-color: var(--folio-rule); }
+
+html.theme-folio #paperQuestionStream { background: var(--folio-paper); }
+html.theme-folio #paperQuestionStreamTop { border-color: var(--folio-rule); }
+html.theme-folio .paper-stream-tabs { background: var(--folio-faint) !important; border-radius: 6px; }
+html.theme-folio .paper-stream-tabs button[aria-pressed=true], html.theme-folio .qa-categories button[aria-pressed=true] {
+    background: var(--folio-selected) !important; color: var(--folio-accent); box-shadow: inset 0 -2px var(--folio-accent);
+}
+html.theme-folio #paperQuestionStream .paper-resource-card[data-in-cart] {
+    background: var(--folio-paper) !important; border-color: var(--folio-rule); border-radius: 6px; box-shadow: none;
+}
+html.theme-folio #paperQuestionStream .paper-resource-card[data-in-cart=true] {
+    background: var(--folio-selected) !important; border-color: var(--folio-accent); box-shadow: inset 3px 0 var(--folio-accent);
+}
+html.theme-folio #paperQuestionStream .question-full-render-box { font-family: var(--folio-serif); font-size: 1rem; line-height: 1.7; color: var(--folio-ink); }
+html.theme-folio #paperQuestionStream .paper-answer-render-box { background: var(--folio-faint); border-color: var(--folio-rule); border-inline-start: 2px solid var(--folio-mark); }
+html.theme-folio #paperFilterSection :is(.paper-configuration-panel,#paperAdvancedFilters) { background: var(--folio-paper); color: var(--folio-ink); border-color: var(--folio-rule); }
+html.theme-folio #paperCanvasSection { background: var(--folio-canvas); }
+html.theme-folio #paperWorkspaceSection .paper-preview-controls { background: var(--folio-paper) !important; border-color: var(--folio-rule); border-radius: 7px; box-shadow: none; }
+html.theme-folio .paper-preview-actions :is(.glass-btn, select, input) { background-color: var(--folio-faint); border-color: var(--folio-rule); color: var(--folio-ink); }
+html.theme-folio .records-list-container { background: var(--folio-canvas); }
+html.theme-folio .saved-paper-card:hover { border-color: var(--folio-accent); box-shadow: none; }
+html.theme-folio .qa-question[open] { border-inline-start: 3px solid var(--folio-mark); }
+html.theme-folio :is(.qa-search-box, .qa-reset, .qa-categories button, .records-secondary-action) { background: var(--folio-paper); border-color: var(--folio-rule); color: var(--folio-muted); }
+html.theme-folio :is(#statsModal, #settingsModal) > .glass-modal { background: var(--folio-paper); color: var(--folio-ink); border-color: var(--folio-rule); }
+html.theme-folio :is(#statsModalTitle, #settingsModalTitle) { font-family: var(--folio-serif); color: var(--folio-ink); }
+html.theme-folio #paperWorkspaceSection.paper-studio { background: var(--folio-canvas); }
+html.theme-folio #paperFilterSection .paper-command-bar button { background: var(--folio-paper) !important; border-color: var(--folio-rule); color: var(--folio-ink) !important; }
+html.theme-folio #paperFilterSection .paper-command-bar button[aria-expanded=true] {
+    background: var(--folio-selected) !important; border-color: var(--folio-accent); color: var(--folio-accent) !important;
+}
+html.theme-folio #paperQuestionStream .paper-score-pill input { color: var(--folio-ink); background: var(--folio-paper); border-color: var(--folio-rule); }
+html.theme-folio .paper-preview-heading #studioFromPaper { color: var(--folio-accent); background: var(--folio-paper); border-color: var(--folio-rule); }
+html.theme-folio #appContentShell > .app-topbar { background: var(--folio-paper); }

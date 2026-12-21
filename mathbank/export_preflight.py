@@ -58,6 +58,11 @@ def _file_digest(path: Path) -> tuple[int, str]:
 
 
 def tex_image_references(source: str):
+    for question_id, reference, _ in tex_image_spans(source):
+        yield question_id, reference
+
+
+def tex_image_spans(source: str):
     """Yield actual graphics commands, including those inside executable TikZ.
 
     Keep source offsets so question markers stay associated with the generated
@@ -96,7 +101,7 @@ def tex_image_references(source: str):
             preceding -= 1
         if (match.start() - preceding - 1) % 2:
             continue
-        yield question_id, match.group(1).strip()
+        yield question_id, match.group(1).strip(), match.span(1)
 
 
 def _display_reference(reference: str) -> str:
@@ -169,8 +174,8 @@ def read_export_preflight(report_id: str, *, directory: Path | None = None) -> d
 
 
 def preflight_paper_export(questions_data: list, sources: dict[str, str], *, target: str,
-                           uploads_dir, upload_url_prefix="static/uploads", directory=None):
-    """Persist a report and return (report, actual export files), or block.
+                           uploads_dir, upload_url_prefix="static/uploads", directory=None, persist=True):
+    """Return (report, actual export files), or block, with optional persistence.
 
     A missing preview PNG replaced by an editable TikZ source is intentionally
     absent from the final graphics commands and does not block vector export.
@@ -268,10 +273,19 @@ def preflight_paper_export(questions_data: list, sources: dict[str, str], *, tar
                          "status": "blocked", "reason": str(exc)}
                 report["errors"].append(entry)
                 report["resources"].append(dict(entry))
+    if paths and not report["errors"]:
+        from .vector_figures import latex_figures
+        rendered, figures = latex_figures(list(sources.values()), paths)
+        if figures:
+            report["vector_resources"] = {name: {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                                          for name, data in figures.items()}
+            report["vector_source_sha256"] = {name: hashlib.sha256(text.encode()).hexdigest()
+                                               for name, text in zip(sources, rendered) if text}
     report["status"] = "blocked" if report["errors"] else "passed"
     report["counts"] = {"questions": len(questions), "resources": len(report["resources"]),
                         "errors": len(report["errors"])}
-    _write_report(report, directory)
+    if persist:
+        _write_report(report, directory)
     if report["errors"]:
         raise ExportPreflightError(report)
     return report, paths

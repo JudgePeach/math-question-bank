@@ -8,10 +8,10 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from mathbank.database import FIGURE_SIZE_VALUES, Paper, PaperQuestion, Question, get_db
-from mathbank.paper_layout import normalize_solution_space_cm, paper_question_overrides
+from mathbank.database import Paper, PaperQuestion, Question, get_db
+from mathbank.paper_layout import ANSWER_MODES, normalize_solution_space_cm, paper_answer_mode, paper_question_overrides
 from mathbank.question_ordering import sequence_mapping
-from mathbank.question_references import export_reference_text, reference_payloads
+from mathbank.question_references import reference_payloads
 from mathbank.question_types import normalize_section_order
 
 
@@ -99,6 +99,7 @@ def create_paper_router(
             meta["show_secret"] = payload.get("show_secret", True)
             meta["show_notice"] = payload.get("show_notice", True)
             meta["section_order"] = normalize_section_order(payload.get("section_order", meta.get("section_order")))
+            meta["answer_mode"] = paper_answer_mode(payload.get("answer_mode", meta.get("answer_mode")))
             meta.pop("question_overrides", None)
             if question_overrides:
                 meta["question_overrides"] = question_overrides
@@ -186,6 +187,8 @@ def create_paper_router(
             if not isinstance(stored_overrides, dict):
                 stored_overrides = {}
             result = paper.to_dict()
+            mode = stored_meta.get("answer_mode")
+            result["answer_mode"] = mode if mode in ANSWER_MODES else "with_questions"
             if "solution_space_default" in stored_meta:
                 result["solution_space_default"] = normalize_solution_space_cm(
                     stored_meta["solution_space_default"], default=0 if paper.paper_type == "exam_19" else 7,
@@ -249,69 +252,3 @@ def create_paper_router(
             return JSONResponse(content={"status": "error", "message": str(e)}, status_code=500)
 
     return router
-
-class PaperExportValidationError(ValueError):
-    """Raised when a paper export request cannot describe a complete paper."""
-
-
-def prepare_paper_export_questions(questions_input, db: Session, get_active_version_code: Callable[[], str]) -> list[dict]:
-    """Validate an export cart and hydrate every referenced question in order."""
-    if not isinstance(questions_input, list) or not questions_input:
-        raise PaperExportValidationError("卷面为空，试卷中至少需要包含一道题目。")
-    if len(questions_input) > 200:
-        raise PaperExportValidationError("单份试卷不能超过 200 道题。")
-
-    normalized_items = []
-    seen_question_ids = set()
-    for item in questions_input:
-        if not isinstance(item, dict):
-            raise PaperExportValidationError("试卷题目数据格式不正确。")
-        raw_question_id = item.get("id")
-        if isinstance(raw_question_id, bool):
-            raise PaperExportValidationError("试卷中包含无效的题目 ID。")
-        if isinstance(raw_question_id, int):
-            question_id = raw_question_id
-        elif isinstance(raw_question_id, str) and raw_question_id.strip().isdigit():
-            question_id = int(raw_question_id.strip())
-        else:
-            raise PaperExportValidationError("试卷中包含无效的题目 ID。")
-        if question_id <= 0:
-            raise PaperExportValidationError("试卷中包含无效的题目 ID。")
-        if question_id in seen_question_ids:
-            raise PaperExportValidationError("同一道题不能在一份试卷中重复出现。")
-        seen_question_ids.add(question_id)
-        normalized_items.append((item, question_id))
-
-    questions_db = db.query(Question).filter(
-        Question.id.in_(seen_question_ids)
-    ).all()
-    question_map = {question.id: question.to_dict(get_active_version_code()) for question in questions_db}
-    refs_by_id = reference_payloads(db, questions_db)
-    if seen_question_ids - set(question_map):
-        raise PaperExportValidationError("试卷中包含已删除或不存在的题目。")
-
-    questions_data = []
-    for item, question_id in normalized_items:
-        question_data = dict(question_map[question_id])
-        question_data["question_references"] = refs_by_id.get(question_id, [])
-        question_data = export_reference_text(question_data)
-        if item.get("figure_align"):
-            question_data["figure_align"] = item.get("figure_align")
-        if isinstance(item.get("figure_align_custom"), bool):
-            question_data["figure_align_custom"] = item.get("figure_align_custom")
-        if (
-            isinstance(item.get("figure_size"), str)
-            and item.get("figure_size") in FIGURE_SIZE_VALUES
-        ):
-            question_data["figure_size"] = item.get("figure_size")
-        try:
-            score = int(item.get("score", 5))
-        except (TypeError, ValueError) as exc:
-            raise PaperExportValidationError("试卷中包含无效的题目分值。") from exc
-        export_item = {"question": question_data, "score": score}
-        try:
-            export_item.update(paper_question_overrides(item))
-        except ValueError as exc:
-            raise PaperExportValidationError(str(exc)) from exc
-        questions_data.append(export_item)
-    return questions_data

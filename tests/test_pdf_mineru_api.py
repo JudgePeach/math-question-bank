@@ -82,12 +82,13 @@ def test_mineru_honors_cancel_before_creating_a_batch():
 
 def test_settings_can_configure_mineru_without_exposing_the_saved_token(monkeypatch, tmp_path):
     import main
+    from mathbank import settings_api
 
     env = dict(main.os.environ)
     env.pop("MINERU_API_TOKEN", None)
     env.pop("MINERU_PDF_FIGURES", None)
     monkeypatch.setattr(main.os, "environ", env)
-    monkeypatch.setattr(main, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(settings_api, "ENV_FILE", tmp_path / ".env")
 
     with TestClient(main.app) as client:
         client.headers.update({"X-Local-Token": main.LOCAL_TOKEN})
@@ -118,8 +119,9 @@ def test_upload_seals_per_file_mineru_and_split_options(monkeypatch):
     calls = []
     monkeypatch.setenv("MINERU_API_TOKEN", "test-mineru")
     monkeypatch.setenv("SILICONFLOW_API_KEY", "test-siliconflow")
-    monkeypatch.setattr(main, "_queue_document_upload",
-                        lambda *args: calls.append(args) or {"status": "success", "task_id": "test"})
+    from mathbank.document_task_api import DocumentTaskService
+    monkeypatch.setattr(DocumentTaskService, "queue_upload",
+                        lambda self, *args: calls.append(args) or {"status": "success", "task_id": "test"})
     original = pdf("Real document")
     with TestClient(main.app) as client:
         client.headers.update({"X-Local-Token": main.LOCAL_TOKEN})
@@ -131,7 +133,8 @@ def test_upload_seals_per_file_mineru_and_split_options(monkeypatch):
                                })
         assert response.status_code == 200, response.text
     [(raw, filename, kind, req, options, func, args)] = calls
-    chosen = {key: options[key] for key in main.PDF_OPTIONAL_SETTINGS}
+    from mathbank.document_task_api import PDF_OPTIONAL_SETTINGS
+    chosen = {key: options[key] for key in PDF_OPTIONAL_SETTINGS}
     assert raw == original and kind == "pdf"
     assert chosen == {
         "pdf_mineru_figures": "mineru", "pdf_ocr_engine": "mineru", "whole_page_ocr_dpi": 300,
@@ -154,7 +157,7 @@ def test_mineru_ocr_upload_sends_bound_transcript_to_selected_api(monkeypatch):
     monkeypatch.setenv("MINERU_API_TOKEN", "test-mineru")
     monkeypatch.setenv("SILICONFLOW_API_KEY", "test-siliconflow")
     monkeypatch.setenv("PREFER_PARSE_MODEL", "deepseek-flash")
-    monkeypatch.setattr(main, "inspect_and_extract_pdf", lambda *a, **k: {
+    monkeypatch.setattr("mathbank.document_pdf_worker.inspect_and_extract_pdf", lambda *a, **k: {
         "pdf_type": "scanned", "pages": [{"page_index": 0, "needs_ocr": True, "markdown": ""}]})
     monkeypatch.setattr(main, "schedule_database_export", lambda *a, **k: None)
     monkeypatch.setattr(pdf_page_vision, "request_pdf_page", lambda *a, **k: pytest.fail("Unexpected fallback OCR"))
@@ -183,7 +186,8 @@ def test_mineru_ocr_upload_sends_bound_transcript_to_selected_api(monkeypatch):
         return Completion()
 
     monkeypatch.setattr(mineru_api, "request_mineru_pdf_figures", obtain)
-    monkeypatch.setattr(main, "post_chat_completion", split)
+    monkeypatch.setattr("mathbank.paper_parse.post_chat_completion", split)
+    monkeypatch.setattr("mathbank.document_pdf_worker.post_chat_completion", split)
     with TestClient(main.app) as client:
         client.headers.update({"X-Local-Token": main.LOCAL_TOKEN})
         sent = client.post("/api/upload/pdf-task", files={"file": ("paper.pdf", original, "application/pdf")},

@@ -1,0 +1,16 @@
+/build/
+/out/
+*.aar
+*.apk
+*.jks
+*.keystore
+*.avd
+*.hprof
+*.prof
+*.test
+*.key
+*.pem
+*.state
+*.local
+/local.properties
+/web/phone/math/

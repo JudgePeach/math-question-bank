@@ -136,7 +136,7 @@ def test_native_pdf_import_visually_checks_only_real_formula_spelling_difference
     monkeypatch.setattr(pdf_inspector_helper, 'pdf_inspector', SimpleNamespace(
         extract_pages_markdown=lambda *a, **k: SimpleNamespace(pages=[SimpleNamespace(
             page=0, markdown=source, needs_ocr=False)])))
-    monkeypatch.setattr(main, 'inspect_and_extract_pdf', pdf_inspector_helper.inspect_and_extract_pdf)
+    monkeypatch.setattr('mathbank.document_pdf_worker.inspect_and_extract_pdf', pdf_inspector_helper.inspect_and_extract_pdf)
     split_inputs = []
 
     def split(text, *args, **kwargs):

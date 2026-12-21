@@ -57,7 +57,8 @@ assert main.PDF_OCR_CAPACITY.auxiliary_limit==4
 ocr_provider=resolve_ocr_provider("siliconflow",{
     "SILICONFLOW_API_KEY":"fake-offline-only",
     "SILICONFLOW_OCR_MODEL":"Qwen/Qwen3.8-27B"})
-main.resolve_ocr_provider=lambda *_a,**_kw:ocr_provider
+from mathbank import ocr_api
+ocr_api.resolve_ocr_provider=lambda *_a,**_kw:ocr_provider
 pdf_page_vision.resolve_ocr_provider=lambda *_a,**_kw:ocr_provider
 pdf_native_regions.plan_pdf_regions=lambda *_a,**_kw:None
 bodies={n:f"第{n}道完整原题$x_{{{n}}}={n}$，请计算。" for n in range(1,20)}
@@ -76,7 +77,7 @@ with fitz.open() as pdf:
         page=pdf.new_page(width=300,height=400)
         page.insert_text((30,40),f"isolated physical page {number+1}")
     raw=pdf.tobytes()
-main.inspect_and_extract_pdf=lambda *_a,**_kw:{"pdf_type":"scanned","pages":[
+document_pdf_worker.inspect_and_extract_pdf=lambda *_a,**_kw:{"pdf_type":"scanned","pages":[
     {"page_index":index,"needs_ocr":True,"markdown":""} for index in range(PAGES)]}
 
 lock=threading.Lock();release=threading.Event();full=threading.Event()
@@ -131,8 +132,9 @@ def offline_http(config,payload,**kwargs):
         return PageReply(value)
     finally:
         with lock:active-=1
-main.post_chat_completion=offline_http
-pdf_page_vision.post_chat_completion=offline_http
+from mathbank import paper_parse
+paper_parse.post_chat_completion = document_pdf_worker.post_chat_completion = offline_http
+ocr_api.post_chat_completion = pdf_page_vision.post_chat_completion = offline_http
 main.parse_paper_text_internal=lambda *_a,**_kw:(_ for _ in()).throw(AssertionError("No body regeneration"))
 
 with TestClient(main.app) as client:

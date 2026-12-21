@@ -104,6 +104,150 @@ def search_browser(tmp_path_factory):
             assert owned_pids and not remaining and not sidecars and not listening, cleanup
 
 
+def test_sidebar_scroll_ends_at_last_question_even_with_many_tags(search_browser):
+    browser = search_browser
+    browser.command("reload")
+    browser.command("set", "viewport", "1600", "1100")
+    browser.evaluate("document.documentElement.classList.add('theme-folio'); true")
+    browser.command("click", "#appNavBank")
+    browser.evaluate(r"""
+    (async () => {
+        const drafts = [];
+        for (let index = 0; index < 23; index++) {
+            const tags = index === 3 ? ['三角函数', '定义域', ...Array.from({length: 70}, (_, n) =>
+                `三角函数专题练习补充标签 ${n + 1}`)].join(',') : '';
+            const record = {content: `列表滚动回归第 ${index + 1} 题。求 $\\tan(3x-\\pi/3)$ 的定义域。`,
+                question_type: 'detailed_answer', difficulty: 'medium', tags};
+            const form = new FormData();
+            Object.entries(record).forEach(([key, value]) => form.set(key, value));
+            const response = await fetch('/api/questions', {method: 'POST', body: form});
+            if (!response.ok) throw Error(await response.text());
+            drafts.push({...record, id: `scroll-draft-${String(index).padStart(2, '0')}`});
+        }
+        setLocalStorageDrafts(drafts);
+        return true;
+    })()
+    """)
+    browser.command("fill", "#searchInput", "列表滚动回归")
+    browser.command("press", "Enter")
+    browser.command("wait", "--fn", "document.querySelectorAll('#questionsList > [data-id]').length === 20 && !questionsList.hasAttribute('aria-busy') && !questionDetailLoading")
+
+    geometry_script = r"""
+    (() => {
+        const lastCard = questionsList.lastElementChild;
+        const listBox = questionsList.getBoundingClientRect();
+        const cardBox = lastCard.getBoundingClientRect();
+        return {gap: listBox.top + questionsList.clientHeight - cardBox.bottom,
+                horizontalOverflow: questionsList.scrollWidth - questionsList.clientWidth,
+                lastCard: lastCard.querySelector('.card-formula-render').textContent};
+    })()
+    """
+    for width, height, drafts in ((1600, 1100, False), (390, 740, False), (1600, 1100, True)):
+        browser.command("set", "viewport", str(width), str(height))
+        browser.evaluate(f"document.documentElement.classList.toggle('theme-folio', {str(width > 960).lower()}); true")
+        if drafts:
+            browser.command("click", "#sidebarTab-drafts")
+            browser.command("wait", "--fn", "questionsList.querySelectorAll('[data-draft-id]').length === 20")
+        browser.command("hover", "#questionsList")
+        browser.command("scroll", "down", "10000", "--selector", "#questionsList")
+        browser.command("wait", "--fn", "questionsList.scrollTop >= questionsList.scrollHeight - questionsList.clientHeight - 1")
+        geometry = browser.evaluate(geometry_script)
+        assert "列表滚动回归第 4 题" in geometry["lastCard"]
+        assert 0 <= geometry["gap"] <= 12, geometry
+        assert geometry["horizontalOverflow"] == 0, geometry
+        if width > 960:
+            browser.command("hover", '#questionsList > :last-child [data-tooltip-variant="question-tags"]')
+            browser.command("wait", "--fn", "document.querySelector('.global-tooltip.is-visible')?.textContent.endsWith('三角函数专题练习补充标签 70')")
+            assert browser.evaluate(geometry_script) == geometry
+            assert browser.evaluate(r"""
+                (() => {
+                    const tip = document.querySelector('.global-tooltip.is-visible');
+                    const box = tip.getBoundingClientRect();
+                    return tip.parentElement === document.body && box.top >= 0 && box.bottom <= innerHeight &&
+                        box.left >= 0 && box.right <= innerWidth;
+                })()
+            """)
+
+    browser.command("click", "#sidebarTab-bank")
+    browser.command("wait", "--fn", "questionsList.querySelectorAll('[data-id]').length === 20 && !questionsList.hasAttribute('aria-busy')")
+    browser.command("find", "role", "button", "click", "--name", "下一页")
+    browser.command("wait", "--fn", "questionsList.querySelectorAll('[data-id]').length === 3 && !questionsList.hasAttribute('aria-busy')")
+    assert browser.evaluate("questionsList.scrollTop === 0 && sidebarPagination.querySelector('button:last-child').disabled")
+    browser.evaluate("setLocalStorageDrafts([]); true")
+
+
+def test_search_image_paste_does_not_reach_question_editor(search_browser):
+    browser = search_browser
+    browser.command("reload")
+    browser.command("click", "#appNavBank")
+    browser.command("fill", "#searchInput", "截图粘贴回归")
+    browser.command("focus", "#searchInput")
+    assert browser.evaluate(r"""
+        (async () => {
+            const canvas = document.createElement('canvas');
+            const screenshot = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            const clipboard = new DataTransfer();
+            clipboard.items.add(new File([screenshot], 'clipboard.png', {type: 'image/png'}));
+            window.pasteTestImage = target => target.dispatchEvent(new ClipboardEvent('paste', {
+                clipboardData: clipboard, bubbles: true, cancelable: true
+            }));
+            const search = document.getElementById('searchInput');
+            if (document.activeElement !== search) throw new Error('Search is not focused');
+            const fetchBeforePaste = window.fetch;
+            window.pasteTestUploads = 0;
+            window.fetch = function (url, ...args) {
+                if (url === '/api/upload') window.pasteTestUploads++;
+                return fetchBeforePaste.call(this, url, ...args);
+            };
+            const imageOnlyAllowed = window.pasteTestImage(search);
+            clipboard.setData('text/plain', '可粘贴的关键词');
+            return {
+                imageOnlyAllowed,
+                mixedPasteAllowed: window.pasteTestImage(search),
+                uploads: window.pasteTestUploads,
+                search: search.value
+            };
+        })()
+    """) == {"imageOnlyAllowed": True, "mixedPasteAllowed": True, "uploads": 0, "search": "截图粘贴回归"}
+
+    browser.command("click", ".bank-create-btn")
+    browser.command("wait", "--fn", "document.activeElement.id === 'editorTitle'")
+    assert browser.evaluate(r"""
+        (() => {
+            const runOcr = window.runContentOcr;
+            let received = null;
+            try {
+                window.runContentOcr = file => { received = file.name; };
+                return !window.pasteTestImage(document.activeElement) && received === 'clipboard.png';
+            } finally {
+                window.runContentOcr = runOcr;
+            }
+        })()
+    """)
+    classification = '[data-editor-panel-target="classification"]'
+    browser.command("click", classification)
+    browser.command("focus", classification)
+    assert browser.evaluate("window.pasteTestImage(document.activeElement) && window.pasteTestUploads === 0")
+    browser.command("click", '[data-editor-panel-target="content"]')
+    browser.command("click", "#contentTabBtn-manual")
+    assert browser.evaluate("editContent.value === '' && uploadedImages.length === 0 && !isEditorModified()")
+
+    browser.command("fill", "#editContent", "求：1+1")
+    assert browser.evaluate(r"""
+        (() => {
+            const stem = document.getElementById('editContent');
+            stem.setSelectionRange(2, 2);
+            return document.activeElement === stem && !window.pasteTestImage(stem)
+                && window.pasteTestUploads === 1;
+        })()
+    """)
+    browser.command("wait", "--fn", "document.querySelector('#contentPreview img')?.naturalWidth > 0")
+    stem = browser.evaluate("editContent.value")
+    assert stem.startswith("求：\n\n![插图](") and stem.endswith("\n\n1+1")
+    assert browser.evaluate("uploadedImages.length === 1 && isEditorModified()")
+    browser.command("reload")
+
+
 def test_real_sidebar_search_debounce_ime_actions_and_unsaved_editor(search_browser, tmp_path):
     browser = search_browser
     seeded = browser.evaluate(r"""

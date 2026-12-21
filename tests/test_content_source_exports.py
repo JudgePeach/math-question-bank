@@ -1,11 +1,9 @@
 """Content credits accompany artifacts once without changing question records."""
 
-import ast
 from copy import deepcopy
 from io import BytesIO
 import json
 from pathlib import Path
-import re
 from types import SimpleNamespace
 import zipfile
 
@@ -16,7 +14,6 @@ from sqlalchemy.orm import Session
 
 from mathbank import content_sources, paper_helper as paper, sync_helper as sync, word_export_helper as word
 from mathbank.database import Base, Question
-from mathbank.paths import PROJECT_ROOT
 
 
 QUESTION = {"id": 77, "question_type": "single_choice", "source": "教师自编",
@@ -181,23 +178,21 @@ def test_compiler_adds_metadata_and_cache_tracks_the_notice(monkeypatch):
 
 
 def test_existing_bundle_api_uses_catalog_aware_packager_without_duplicate_files(tmp_path, monkeypatch):
-    from mathbank import export_preflight
+    from mathbank import export_preflight, paper_export_api
+
     monkeypatch.setattr(export_preflight, "EXPORT_PREFLIGHTS_DIR", tmp_path / "reports")
-    module = ast.parse((PROJECT_ROOT / "main.py").read_text())
-    node = next(n for n in module.body if isinstance(n, ast.FunctionDef) and n.name == "export_paper_bundle")
-    node.decorator_list = []
-    from starlette.responses import Response, JSONResponse
-    namespace = {"Session": object, "Depends": lambda _: None, "get_db": lambda: None,
-                 "_prepare_paper_export_questions": lambda data, db: [{"question": deepcopy(QUESTION), "score": 5}],
-                 "build_latex_document": paper.build_latex_document, "build_answer_sheet_latex": lambda *args: "sheet",
-                 "preflight_paper_export": export_preflight.preflight_paper_export,
-                 "ExportPreflightError": export_preflight.ExportPreflightError,
-                 "UPLOAD_DIR": "unused", "UPLOAD_DIR_REL": "unused",
-                 "compile_tex_to_pdf": lambda *args: (b"pdf-result", ""), "METADATA_CACHE": {},
-                 "create_full_bundle_zip_package": paper.create_full_bundle_zip_package,
-                 "Response": Response, "JSONResponse": JSONResponse, "PaperExportValidationError": ValueError, "re": re}
-    exec(compile(ast.Module(body=[node], type_ignores=[]), "main.py", "exec"), namespace)
-    result = namespace["export_paper_bundle"]({"title": "验证", "paper_type": "exam_19", "questions": [{"id": 77}]}, db=None)
+    router = paper_export_api.create_paper_export_router(
+        get_active_version_code=lambda: "rja",
+        get_question_types=list,
+        uploads_dir=tmp_path,
+        upload_url_prefix="static/uploads",
+    )
+    monkeypatch.setattr(paper_export_api, "prepare_paper_export_questions",
+                        lambda *_args, **_kwargs: [{"question": deepcopy(QUESTION), "score": 5}])
+    monkeypatch.setattr(paper_export_api, "build_answer_sheet_latex", lambda *_: "sheet")
+    monkeypatch.setattr(paper_export_api, "compile_tex_to_pdf", lambda *_: (b"pdf-result", ""))
+    export = next(route.endpoint for route in router.routes if route.name == "export_paper_bundle")
+    result = export({"title": "验证", "paper_type": "exam_19", "questions": [{"id": 77}]}, db=None)
     assert result.status_code == 200
     with zipfile.ZipFile(BytesIO(result.body)) as archive:
         source_files_in(archive)

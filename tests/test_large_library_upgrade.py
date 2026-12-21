@@ -25,6 +25,29 @@ NEW_RUNTIME_MODULES = (
     "mathbank/question_reads.py",
     "mathbank/background_export.py",
     "mathbank/question_queries.py",
+    "mathbank/paper_export_api.py",
+    "mathbank/paper_api.py",
+    "mathbank/paper_selection_api.py",
+    "mathbank/question_read_api.py",
+    "mathbank/settings_api.py",
+    "mathbank/document_task_api.py",
+    "mathbank/document_crop_api.py",
+    "mathbank/document_questions.py",
+    "mathbank/document_pdf_worker.py",
+    "mathbank/document_docx_worker.py",
+    "mathbank/document_text_api.py",
+    "mathbank/question_duplicate_api.py",
+    "mathbank/question_write_api.py",
+    "mathbank/question_write_assets.py",
+    "mathbank/library_transfer_api.py",
+    "mathbank/curriculum_api.py",
+    "mathbank/ocr_api.py",
+    "mathbank/tikz_api.py",
+    "mathbank/ai_question_api.py",
+    "mathbank/workbench_api.py",
+    "mathbank/document_project_runtime.py",
+    "mathbank/server_control.py",
+    "mathbank/library_maintenance.py",
 )
 
 
@@ -58,7 +81,7 @@ def portable_source_trees(tmp_path_factory):
 
 
 @pytest.mark.parametrize("platform", ["macos", "windows-x64"])
-def test_actual_portable_copy_includes_both_new_runtime_modules(portable_source_trees, platform):
+def test_actual_portable_copy_includes_new_runtime_modules(portable_source_trees, platform):
     tree = portable_source_trees[platform]
     for relative in NEW_RUNTIME_MODULES:
         assert (tree / relative).is_file()
@@ -73,10 +96,49 @@ def test_actual_portable_copy_includes_both_new_runtime_modules(portable_source_
         from mathbank.question_reads import find_association_candidates, question_summary_load_options
         from mathbank.background_export import DatabaseExportQueue
         from mathbank.question_queries import QuestionReadSnapshot, page_questions
+        from mathbank.paper_export_api import create_paper_export_router
+        from mathbank.paper_api import create_paper_router
+        from mathbank.paper_selection_api import create_paper_selection_router
+        from mathbank.question_read_api import create_question_read_routers
+        from mathbank.settings_api import create_settings_router
+        from mathbank.document_task_api import DocumentTaskService, create_document_task_routers
+        from mathbank.document_crop_api import create_document_crop_router
+        from mathbank.document_pdf_worker import run_pdf_parsing_task
+        from mathbank.document_docx_worker import run_docx_parsing_task
+        from mathbank.document_text_api import create_document_text_router
+        from mathbank.question_duplicate_api import create_question_duplicate_router
+        from mathbank.question_write_api import create_question_write_routers
+        from mathbank.question_write_assets import QuestionWriteAssets
+        from mathbank.library_transfer_api import LibraryTransferService, create_library_transfer_router
+        from mathbank.curriculum_api import create_curriculum_routers
+        from mathbank.ocr_api import create_ocr_router
+        from mathbank.tikz_api import create_tikz_router
+        from mathbank.ai_question_api import create_classification_router, solve_router
+        from mathbank.workbench_api import create_workbench_router
+        from mathbank.document_project_runtime import DocumentProjectRuntime
+        from mathbank.server_control import LocalServerControl
+        from mathbank.library_maintenance import start_startup_cleanup
         from mathbank.paths import DATABASE_FILE
         assert callable(find_association_candidates)
         assert callable(question_summary_load_options)
         assert callable(QuestionReadSnapshot) and callable(page_questions)
+        assert callable(create_paper_export_router)
+        assert callable(create_paper_router)
+        assert callable(create_paper_selection_router)
+        assert callable(create_question_read_routers)
+        assert callable(create_settings_router)
+        assert callable(DocumentTaskService) and callable(create_document_task_routers)
+        assert callable(create_document_crop_router)
+        assert callable(run_pdf_parsing_task) and callable(run_docx_parsing_task)
+        assert callable(create_document_text_router)
+        assert callable(create_question_duplicate_router)
+        assert callable(create_question_write_routers) and callable(QuestionWriteAssets)
+        assert callable(LibraryTransferService) and callable(create_library_transfer_router)
+        assert callable(create_curriculum_routers) and callable(create_ocr_router)
+        assert callable(create_tikz_router) and callable(create_classification_router)
+        assert solve_router.routes
+        assert callable(create_workbench_router) and callable(DocumentProjectRuntime)
+        assert callable(LocalServerControl) and callable(start_startup_cleanup)
         assert not DATABASE_FILE.exists()
     """)
 
@@ -207,9 +269,9 @@ def test_overwrite_upgrade_starts_with_old_data_and_keeps_user_assets(
         assert not main.IS_TESTING, 'Exercise the production lifespan and actual metadata path'
         finished = threading.Event()
         cleanup = main.start_startup_cleanup
-        def observed_cleanup():
+        def observed_cleanup(automatic_backups):
             try:
-                cleanup()
+                cleanup(automatic_backups)
             finally:
                 finished.set()
         main.start_startup_cleanup = observed_cleanup

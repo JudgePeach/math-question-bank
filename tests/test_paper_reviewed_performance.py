@@ -100,22 +100,6 @@ done.length=0;run(40);assert.equal(done.length,15);assert.equal(container.scroll
 ''')
 
 
-def test_preflight_history_is_bounded_and_accepts_only_local_report_ids():
-    helpers = section("const PAPER_PREFLIGHT_HISTORY_KEY =", 'function renderPaperExportPreflightHistory(')
-    node(r'''
-const assert=require('node:assert/strict');
-const values=new Map();global.localStorage={getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)};
-function renderPaperExportPreflightHistory(){}
-''' + helpers + r'''
-assert.equal(rememberPaperExportPreflight(null,{preflight:{id:'javascript:alert(1)'}}),'');
-for(let n=1;n<=8;n++)rememberPaperExportPreflight(null,{preflight:{id:String(n).padStart(32,'0'),status:'blocked'}});
-assert.equal(readPaperPreflightHistory().length,5);
-assert.equal(readPaperPreflightHistory()[0].id,'8'.padStart(32,'0'));
-assert.equal(rememberPaperExportPreflight({headers:{get:()=> '9'.padStart(32,'0')}}),'9'.padStart(32,'0'));
-assert.equal(readPaperPreflightHistory().length,5);
-''')
-
-
 def test_detached_figure_reservations_use_fixed_a4_body_width():
     geometry = next(line for line in SOURCE.splitlines() if 'const A4_PAGE =' in line)
     helpers = section('function normalizeFigureSize(', 'function figureImageStyle(')

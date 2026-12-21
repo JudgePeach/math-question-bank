@@ -33,7 +33,7 @@ _NATIVE_DIAGNOSTIC_KEYS = (
     "warnings", "review_required", "asset_paths", "heading_image_ownership",
     "native_missing_glyphs",
     "mtef_ignored_spacing_codes",
-    "drawing_review_details", "numbering_review_details",
+    "drawing_review_details", "numbering_review_details", "picture_choices", "picture_choice_heading",
 )
 
 
@@ -55,7 +55,7 @@ def _diagnostic_hash(diagnostics) -> str:
     if not isinstance(diagnostics, Mapping):
         raise ValueError("diagnostics_not_mapping")
     return _sha(_json({key: diagnostics.get(key, 0) if key == "native_missing_glyphs"
-                      else diagnostics.get(key, []) if key in {"asset_paths", "heading_image_ownership", "mtef_ignored_spacing_codes",
+                      else diagnostics.get(key, []) if key in {"picture_choices", "picture_choice_heading", "asset_paths", "heading_image_ownership", "mtef_ignored_spacing_codes",
                                                                "drawing_review_details", "numbering_review_details"}
                       else diagnostics[key] for key in _NATIVE_DIAGNOSTIC_KEYS}))
 

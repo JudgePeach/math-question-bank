@@ -67,6 +67,8 @@ def test_mixed_queue_keeps_results_separate_and_requires_manual_import(browser):
     browser.command("wait", "--fn", "document.querySelectorAll('#documentQueueList li').length === 4")
     assert browser.evaluate(declared_step) == "解析配置"
     assert browser.evaluate("queueTestCalls.length === 0")
+    # One slot keeps this case focused on the original serial pause contract.
+    browser.command("select", "#documentQueueConcurrency", "1")
     browser.command("fill", '#documentQueueList li:nth-child(3) input', "3")
     browser.command("select", '#documentQueueList li:nth-child(3) select', "native_preferred")
     browser.evaluate("MathBankDocumentQueue.start(); true")

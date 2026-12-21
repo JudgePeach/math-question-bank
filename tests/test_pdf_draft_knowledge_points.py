@@ -86,6 +86,7 @@ def test_source_bound_answer_evidence_uses_the_existing_post_and_preserves_saved
         return Response(value)
     result = run(post, draft=draft)
     assert len(calls) == 1
+    assert calls[0]["max_tokens"] == 256 + 384  # One metadata row with knowledge-point evidence.
     point = result["questions"][0]["knowledge_points"][0]
     assert point["evidence_source"] == "answer_markdown" and point["evidence"] == "使用函数的定义"
     assert result["questions"][0]["knowledge_point_warnings"] == []

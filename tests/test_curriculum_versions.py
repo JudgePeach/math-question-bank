@@ -409,7 +409,7 @@ def test_failed_first_switch_rolls_back_new_mirrors_main_fields_cache_and_metada
     if failure == "commit":
         monkeypatch.setattr(db_session, "commit", lambda: (_ for _ in ()).throw(RuntimeError("injected commit failure")))
     else:
-        monkeypatch.setattr(main, "write_private_text_atomic", lambda *args: (_ for _ in ()).throw(OSError("injected write failure")))
+        monkeypatch.setattr("mathbank.curriculum_api.write_private_text_atomic", lambda *args: (_ for _ in ()).throw(OSError("injected write failure")))
     response = client.post("/api/config/metadata", json=build_default_metadata("N"), headers={"X-Local-Token": main.LOCAL_TOKEN})
     assert response.status_code == 500
     assert main.METADATA_CACHE == original_cache
@@ -426,7 +426,7 @@ def test_concurrent_switches_serialize_file_cache_and_mirrors(db_session, metada
     question.curriculum_mappings.append(QuestionCurriculum(version_code="A", compulsory="A原册", chapter="A原章", knowledge="A原节"))
     db_session.add(question)
     db_session.commit()
-    original_save = main._save_metadata_config
+    original_save = main.CURRICULUM_SETTINGS._save_metadata_config
     guard = threading.Lock()
     active, peak = 0, 0
     def tracked_save(*args):
@@ -440,13 +440,13 @@ def test_concurrent_switches_serialize_file_cache_and_mirrors(db_session, metada
         finally:
             with guard:
                 active -= 1
-    monkeypatch.setattr(main, "_save_metadata_config", tracked_save)
+    monkeypatch.setattr(main.CURRICULUM_SETTINGS, "_save_metadata_config", tracked_save)
     barrier = threading.Barrier(2)
     session_factory = sessionmaker(bind=db_session.get_bind())
     def switch(version):
         with session_factory() as session:
             barrier.wait()
-            return main.save_metadata_config(
+            return main.CURRICULUM_SETTINGS.save_metadata_config(
                 {"question_types": [], "difficulties": [], "curriculum_version": version, "curriculum": ROUTING_TREE},
                 main.BackgroundTasks(), session,
             )
@@ -486,12 +486,12 @@ def test_old_version_question_write_and_switch_cannot_cross_versions(client, db_
             assert release.wait(5)
         monkeypatch.setattr(main, "require_expected_curriculum_version", pause)
     else:
-        original = main._save_metadata_config
+        original = main.CURRICULUM_SETTINGS._save_metadata_config
         def pause(*args):
             entered.set()
             assert release.wait(5)
             return original(*args)
-        monkeypatch.setattr(main, "_save_metadata_config", pause)
+        monkeypatch.setattr(main.CURRICULUM_SETTINGS, "_save_metadata_config", pause)
     def write():
         return getattr(client, method)("/api/questions" if method == "post" else f"/api/questions/{question_id}", data=form, headers=headers)
     def switch():
@@ -527,14 +527,18 @@ def test_old_version_question_write_and_switch_cannot_cross_versions(client, db_
 
 
 @pytest.mark.parametrize("pause_stage", ("inspect", "backup"))
-def test_zip_import_preparation_can_overlap_switch_but_backup_and_commit_bind_one_version(client, db_session, metadata_scope, monkeypatch, tmp_path, pause_stage):
+def test_zip_import_preparation_can_overlap_switch_but_backup_and_commit_bind_one_version(client, db_session, metadata_scope, monkeypatch, tmp_path, pause_stage, request):
+    from mathbank import library_transfer_api
+
     main = metadata_scope
     entered, release, switch_started = threading.Event(), threading.Event(), threading.Event()
     captures = []
-    monkeypatch.setattr(main, "SYSTEM_GENERATED_DIR", tmp_path / "runtime")
-    monkeypatch.setattr(main, "DATA_BACKUP_DIR", tmp_path / "backups")
-    monkeypatch.setattr(main, "DATABASE_PATH", str(tmp_path / "isolated.db"))
-    monkeypatch.setattr(main, "UPLOAD_DIR", str(tmp_path / "uploads"))
+    service = main.LIBRARY_TRANSFER
+    monkeypatch.setattr(service, "state_dir", tmp_path / "runtime")
+    monkeypatch.setattr(service, "backup_dir", tmp_path / "backups")
+    monkeypatch.setattr(service, "database_path", tmp_path / "isolated.db")
+    monkeypatch.setattr(service, "uploads_dir", tmp_path / "uploads")
+    request.addfinalizer(service.close)
     prepared_package = SimpleNamespace(summary={"image_count": 0}, archive_sha256=None)
     @contextmanager
     def prepare(_archive, *, workspace_dir=None):
@@ -548,7 +552,7 @@ def test_zip_import_preparation_can_overlap_switch_but_backup_and_commit_bind_on
         if pause_stage == "backup":
             entered.set()
             assert release.wait(5)
-        return tmp_path / "isolated-backup.zip"
+        return {"snapshot": str(tmp_path / "isolated-recovery-point.json")}
     def importer(db, _archive, *, uploads_dir, active_version, prepared):
         assert prepared is prepared_package
         captures.append(("import", active_version))
@@ -558,10 +562,10 @@ def test_zip_import_preparation_can_overlap_switch_but_backup_and_commit_bind_on
         db.add(question)
         db.commit()
         return {"imported_count": 1, "image_count": 0}
-    monkeypatch.setattr(main, "prepare_library_import", prepare)
-    monkeypatch.setattr(main, "create_full_backup", backup)
-    monkeypatch.setattr(main, "backup_asset_warnings", lambda _archive: [])
-    monkeypatch.setattr(main, "import_library_zip", importer)
+    monkeypatch.setattr(library_transfer_api, "prepare_library_import", prepare)
+    monkeypatch.setattr(library_transfer_api, "create_incremental_backup", backup)
+    monkeypatch.setattr(library_transfer_api, "backup_asset_warnings", lambda _archive: [])
+    monkeypatch.setattr(library_transfer_api, "import_library_zip", importer)
     headers = {"X-Local-Token": main.LOCAL_TOKEN}
     def transfer():
         return client.post("/api/library-transfer/import", files={"file": ("share.zip", b"isolated test package", "application/zip")}, headers=headers)

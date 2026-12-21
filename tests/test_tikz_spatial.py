@@ -165,7 +165,7 @@ def test_spatial_protocol_used_in_workbench_and_existing_tikz_uses_original_path
         "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(box_plan())}}],
     }
     post = Mock(return_value=provider_reply)
-    monkeypatch.setattr(main, "post_chat_completion", post)
+    monkeypatch.setattr("mathbank.tikz_api.post_chat_completion", post)
     headers = {"X-Local-Token": main.LOCAL_TOKEN}
     generated = client.post("/api/ai/draw_tikz", data={"context": STEM, "instruction": "画图"}, headers=headers)
     assert generated.status_code == 200
@@ -208,3 +208,149 @@ def test_explicit_marker_request_does_not_get_confused_with_unmarked_reference()
     with pytest.raises(TikzGeometryError, match="未画出要求的 A 点直角标记"):
         render_geometry_reply(json.dumps(plan), context=STEM, instruction=request, has_reference=True)
     render_geometry_reply(json.dumps(plan), context=STEM, instruction="不要" + request, has_reference=True)
+
+
+def _named_positions(code):
+    return {name: (float(x), float(y)) for name, x, y in re.findall(
+        r"\\coordinate \((\w+)\) at \(([-.\d]+),([-.\d]+)\);", code)}
+
+
+def _hidden_named_edges(code):
+    return {frozenset((a, b)) for a, b in re.findall(r"\\draw\[dashed\] \((\w+)\) -- \((\w+)\);", code)}
+
+
+def test_separate_near_overlapping_prism_edges_without_changing_hidden_faces():
+    plan = box_plan()
+    plan["points"] = plan["points"][:8]
+    plan["points"][2][-3:] = [3, math.sqrt(3), 0]
+    plan["points"][3][-3:] = [1, math.sqrt(3), 0]
+    plan["points"][1][-3:] = [2, 0, 0]
+    for point in plan["points"][4:]:
+        point[-1] = 4
+    plan["solid"] = ["prism", ["A", "B", "C", "D"], ["A1", "B1", "C1", "D1"], "直四棱柱"]
+    plan["draw"] = []
+    plan["checks"] = [["distance", "A", "B", 2, "AB=2"]]
+    code = render_geometry_reply(json.dumps(plan), context="直四棱柱，AB=2。")
+    points = _named_positions(code)
+    assert abs(points["B"][0] - points["D"][0]) >= .15  # cm in the generated figure
+    assert _hidden_named_edges(code) == {frozenset(edge) for edge in [("A", "D"), ("C", "D"), ("D1", "D")]}
+
+
+def test_reference_left_right_order_can_mirror_the_paper_without_changing_hidden_edges():
+    plan = box_plan()
+    original = render_geometry_reply(json.dumps(plan), context=STEM)
+    plan["reference_left_to_right"] = [["B", "A"]]
+    mirrored = render_geometry_reply(json.dumps(plan), context=STEM)
+    points = _named_positions(mirrored)
+    assert points["B"][0] < points["A"][0]
+    assert _named_positions(original)["A"][0] < _named_positions(original)["B"][0]
+    assert _hidden_named_edges(mirrored) == _hidden_named_edges(original)
+
+
+def test_conflicting_reference_hints_leave_a_drawable_geometry_and_review_note():
+    plan = box_plan()
+    original = render_geometry_reply(json.dumps(plan), context=STEM)
+    plan["reference_left_to_right"] = [["B", "A"], ["A", "B"]]
+    code = render_geometry_reply(json.dumps(plan), context=STEM)
+    assert "请核对视向" in code
+    assert _hidden_named_edges(code) == _hidden_named_edges(original)
+
+
+def test_reference_hints_can_choose_a_different_side_of_the_solid():
+    plan = box_plan()
+    plan["reference_edge_visibility"] = [
+        ["B", "C", "dashed"], ["C", "D", "dashed"], ["C", "C1", "dashed"],
+        ["A", "D", "solid"], ["A", "B", "solid"], ["D", "D1", "solid"],
+        ["A", "A1", "solid"], ["B", "B1", "solid"], ["A1", "D1", "solid"],
+    ]
+    code = render_geometry_reply(json.dumps(plan), context=STEM)
+    assert _hidden_named_edges(code) == {frozenset(edge) for edge in [("B", "C"), ("C", "D"), ("C", "C1")]}
+
+
+def test_tetrahedron_checks_named_length_ratio_and_dihedral_angle_directly():
+    plan = {
+        "mathbank_geometry": 2,
+        "view": "auto",
+        "solid": ["pyramid", ["B", "C", "D"], "A", "三棱锥"],
+        "points": [
+            ["B", "left", "xyz", -1, 0, 0], ["D", "right", "xyz", 1, 0, 0],
+            ["C", "below", "xyz", .5, math.sqrt(3)/2, 0],
+            ["A", "above", "xyz", 0, 0, 1],
+            ["E", "above right", "divide", "A", "D", 1/3],
+        ],
+        "draw": [],
+        "checks": [
+            ["length_ratio", "D", "E", "E", "A", 2, "DE=2EA"],
+            ["dihedral", "E", "B", "C", "D", 45, "二面角 E-BC-D 为 45°"],
+        ],
+    }
+    context = "三棱锥 A-BCD，DE=2EA，二面角 E-BC-D 为 45°。"
+    assert r"\begin{tikzpicture}" in render_geometry_reply(json.dumps(plan), context=context)
+    plan["points"][-1][-1] = .5
+    with pytest.raises(TikzGeometryError, match="DE=2EA"):
+        render_geometry_reply(json.dumps(plan), context=context)
+    plan["points"][-1][-1] = 1/3
+    plan["points"][-2][-1] = 1.25
+    with pytest.raises(TikzGeometryError, match="二面角 E-BC-D"):
+        render_geometry_reply(json.dumps(plan), context=context)
+
+
+def test_reference_axes_change_projection_without_changing_tetrahedron_visibility():
+    plan = {
+        "mathbank_geometry": 2, "view": "front_right",
+        "solid": ["pyramid", ["B", "C", "D"], "A", "三棱锥"],
+        "points": [
+            ["B", "left", "xyz", -1, 0, 0], ["D", "right", "xyz", 1, 0, 0],
+            ["C", "below", "xyz", .5, -math.sqrt(3)/2, 0],
+            ["O", "above left", "midpoint", "B", "D"],
+            ["A", "above", "translate", "O", 0, 0, 1],
+        ],
+        "draw": [["segment", "A", "O", "dashed"]],
+        "checks": [["equal_length", "A", "B", "A", "D", "AB=AD"]],
+        "reference_right_angles": [],
+        "reference_left_to_right": [["B", "D"]],
+        "reference_edge_visibility": [["B", "D", "dashed"], ["A", "C", "solid"]],
+    }
+    context = "三棱锥 A-BCD 中，AB=AD。"
+    old = render_geometry_reply(json.dumps(plan), context=context, has_reference=True)
+    plan["reference_alignment"] = [["B", "D", "horizontal"], ["A", "O", "vertical"]]
+    updated = render_geometry_reply(json.dumps(plan), context=context, has_reference=True)
+    points = _named_positions(updated)
+    assert _named_positions(old)["B"][1] != _named_positions(old)["D"][1]
+    assert points["B"][1] == points["O"][1] == points["D"][1]
+    assert points["A"][0] == points["O"][0]
+    assert _hidden_named_edges(old) == _hidden_named_edges(updated)
+    assert "请核对视向" not in updated
+
+    # No reference image means the original view logic still applies.
+    text_only = render_geometry_reply(json.dumps(plan), context=context)
+    assert _named_positions(text_only) == _named_positions(old)
+
+    # An oblique parallel projection of the same tetrahedron puts C nearer
+    # the midpoint of BD while retaining both specified paper directions.
+    plan["reference_points"] = [
+        ["A", 500, 100], ["B", 100, 500], ["C", 580, 624],
+        ["D", 900, 500], ["O", 500, 500],
+    ]
+    fitted = render_geometry_reply(json.dumps(plan), context=context, has_reference=True)
+    fitted_points = _named_positions(fitted)
+    b, c, d = (fitted_points[name] for name in ("B", "C", "D"))
+    assert (c[0]-b[0])/(d[0]-b[0]) == pytest.approx(.6)
+    assert b[1] == d[1] == fitted_points["O"][1]
+    assert fitted_points["A"][0] == fitted_points["O"][0]
+    assert _hidden_named_edges(fitted) == _hidden_named_edges(updated)
+
+    # Coplanar samples cannot specify a view of the solid.
+    plan["reference_points"] = plan["reference_points"][1:]
+    assert render_geometry_reply(json.dumps(plan), context=context, has_reference=True) == updated
+
+    # Contradictory anchors cannot flatten a valid projection.
+    plan["reference_points"] = [
+        ["A", 500, 500], ["B", 100, 500], ["C", 580, 500],
+        ["D", 900, 500], ["O", 500, 500],
+    ]
+    assert render_geometry_reply(json.dumps(plan), context=context, has_reference=True) == updated
+
+    plan["reference_points"][0][2] = 1200
+    with pytest.raises(TikzGeometryError, match="参考图投影点.*超出"):
+        render_geometry_reply(json.dumps(plan), context=context, has_reference=True)

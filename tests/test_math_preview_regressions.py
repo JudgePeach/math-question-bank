@@ -48,6 +48,59 @@ function parsedFormulas(html) {
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_imported_html_subscripts_survive_without_attributes():
+    run_preview_script(r'''
+const text = String.raw`比较 \(\overrightarrow{OA}\)<sub>i</sub> 和 \(\overrightarrow{A_iO}\)。
+点A<SUB onclick="ignored()">1</SUB>与B<sub>\(2\)</sub>，保留 <b>文字</b>。
+<code>A<sub>3</sub></code>，以及 \(a_4 < b_4\)。
+样本空间 \(\{A<sub>1</sub>B<sub>2</sub>\}\)，数列 \(2<sup>n-1</sup>a<sub>n</sub>\)。`;
+const html = preprocessFormulaForKaTeX(text);
+assert(html.includes(String.raw`\(\overrightarrow{OA}\)<sub><span class="mb-script-variable">i</span></sub>`));
+assert(html.includes('A<sub>1</sub>'));
+assert(html.includes(String.raw`B<sub>\(2\)</sub>`));
+assert(html.includes('A&lt;sub&gt;3&lt;/sub&gt;'));
+assert(!html.includes('onclick') && !html.includes('<b>'));
+assert.deepEqual(parsedFormulas(html), [
+    String.raw`\overrightarrow{OA}`, String.raw`\overrightarrow{A_iO}`, '2',
+    String.raw`a_4 \lt  b_4`, String.raw`\{A_{1}B_{2}\}`, '2^{n-1}a_{n}',
+]);
+''')
+
+
+def test_html_subscript_variables_use_math_font_without_changing_labels():
+    run_preview_script(r'''
+const source = String.raw`a<sub>2n＋1</sub>，x<sub>i - j</sub>，A<sub>α</sub>，
+B<sub>12</sub>，x<sub>max</sub>，V<sub>棱柱</sub>，以及 \(a_{\mathrm{i}}\)。`;
+const html = preprocessFormulaForKaTeX(source);
+const variable = letter => '<span class="mb-script-variable">' + letter + '</span>';
+assert(html.includes('<sub>2' + variable('n') + '＋1</sub>'));
+assert(html.includes('<sub>' + variable('i') + ' - ' + variable('j') + '</sub>'));
+assert(html.includes('<sub>' + variable('α') + '</sub>'));
+for (const label of ['12', 'max', '棱柱']) assert(html.includes('<sub>' + label + '</sub>'));
+assert.deepEqual(parsedFormulas(html), [String.raw`a_{\mathrm{i}}`]);
+''')
+
+
+def test_legacy_html_superscripts_render_in_prose_and_inside_math():
+    run_preview_script(r'''
+const text = String.raw`平方 x<SUP onclick="ignored()">2</SUP>，指数 a<sup>n-1</sup>。
+当 x<0 时 \(f(x)=x\)<sup>\(3\)</sup>\(-1\)，而 \(z<sup>2</sup>+1\)。
+\begin{choices}
+\item \(f(x)=x\)<sup>\(3\)</sup>\(-1\)
+\item \(g(x)=x^2\)
+\end{choices}
+<code>x<sup>2</sup></code>。`;
+const html = preprocessFormulaForKaTeX(text);
+assert.equal((html.match(/<sup>/g) || []).length, 4);
+assert(html.includes('x<sup>2</sup>'));
+assert(html.includes('<sup><span class="mb-script-variable">n</span>-1</sup>'));
+assert(html.includes(String.raw`<sup>\(3\)</sup>`));
+assert(html.includes('x&lt;sup&gt;2&lt;/sup&gt;'));
+assert(!html.includes('onclick'));
+assert(parsedFormulas(html).includes('z^{2}+1'));
+''')
+
+
 def test_currency_dollars_do_not_capture_prose_or_choices():
     run_preview_script(r'''
 const stem = "The price is $90.00. Jack rings up $90.00 and adds 6% tax. Jill rings up $90.00, subtracts 20% of the price. What is Jack's total minus Jill's total?\n$\n\n";
@@ -351,6 +404,26 @@ for (const [environment, body] of environments) {
 ''')
 
 
+def test_exam_zh_paren_converts_only_in_preview_prose():
+    run_preview_script(r'''
+const stem = String.raw`<b>题干</b> A<sub>1</sub>，已知 $x^2+1$，公式字面量 $\verb|\paren|$。\paren
+\begin{choices}
+\item $2$
+\item $3$
+\end{choices}`;
+const html = preprocessFormulaForKaTeX(stem);
+const brackets = html.match(/<span\b[^>]*class="exam-zh-paren-preview"[^>]*>[^<]*<\/span>/g) || [];
+assert.equal(brackets.length, 1, html);
+assert(brackets[0].includes('aria-label="选择题作答括号"'), brackets[0]);
+assert(brackets[0].endsWith('（&nbsp;&nbsp;）</span>'), brackets[0]);
+assert.equal((html.match(/\\paren\b/g) || []).length, 1, html);
+assert(html.includes('题干 A<sub>1</sub>') && !html.includes('<b>'), html);
+assert.equal((html.match(/\bchoices-label\b/g) || []).length, 2, html);
+assert.deepEqual(parsedFormulas(html), ['x^2+1', String.raw`\verb|\paren|`, '2', '3']);
+assert.equal(transformExamZhParenForPreview(String.raw`题干 \parent`), String.raw`题干 \parent`);
+''')
+
+
 def test_nested_math_existing_delimiters_typography_and_image_layouts_remain_intact():
     run_preview_script(r'''
 const nested = String.raw`\begin{cases} x & x>0 \\ \begin{cases} y & y>0 \\ 0 & y=0 \end{cases} & x<0 \end{cases}`;
@@ -367,7 +440,6 @@ const escaped = String.raw`价格 \$5，公式 $x+\text{\$5}$，以及 $y_1$。`
 assert.equal(preprocessFormulaForKaTeX(escaped), escaped);
 assert.deepEqual(parsedFormulas(preprocessFormulaForKaTeX(escaped)), [String.raw`x+\text{\$5}`, 'y_1']);
 assert.equal(parsedFormulas(preprocessFormulaForKaTeX('$a$$b$$c$')).length, 3);
-assert(preprocessFormulaForKaTeX(String.raw`题干 \paren`).includes('exam-zh-paren-preview'));
 const image = preprocessFormulaForKaTeX('图 ![](/static/uploads/figure.png)', {
     '/static/uploads/figure.png': {align: 'right', size: 'large'},
 });

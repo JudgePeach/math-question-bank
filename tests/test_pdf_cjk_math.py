@@ -27,6 +27,7 @@ def test_export_assigns_cjk_math_font_without_rewriting_text(paper_type):
     tex = build_latex_document("标点验证", "", paper_type, items, include_answers=True,
                                show_secret=False, show_notice=False)
     assert items == original
+    assert "math-font = stix," in tex
     assert tex.index(r"\PassOptionsToPackage{CJKmath=true}{xeCJK}") < tex.index(r"\documentclass")
     assert r"$x，y。z；a：b！c？d、e$" in tex
     assert r"$x_{，}+y^{；}+\frac{a，b}{c：d}$" in tex
@@ -62,7 +63,7 @@ def test_native_pdf_preserves_punctuation_glyphs_styles_and_math_fonts(tmp_path,
             assert all("Fandol" in s["font"] for s in glyph_spans), glyph_spans
         comma_spans = [s for s in spans if "，" in s["text"]]
         assert min(s["size"] for s in comma_spans) < max(s["size"] for s in comma_spans) * .85
-        assert any("XITS" in s["font"] and "𝑥" in s["text"] for s in spans), spans
+        assert any("STIXTwoMath" in s["font"] and "𝑥" in s["text"] for s in spans), spans
         assert "正文，。；：！？、（中文）。" in text
         assert "（中文，条件）" in text
         assert "后继续" in text and "中文" in text

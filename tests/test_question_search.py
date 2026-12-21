@@ -59,6 +59,16 @@ def test_visible_text_formulas_and_literal_code_keep_their_original_text(source)
         assert masked == source
 
 
+def test_keyword_shortcut_requires_a_proven_visible_match():
+    image = r'![](/static/uploads/needle.png) <IMG SRC="needle.png">'
+    assert searchable_question_text("needle " + image, "needle") == "needle " + image
+    assert "needle" not in searchable_question_text(image, "needle")
+    assert "needle" not in searchable_question_text(
+        r"\INCLUDEGRAPHICS{needle.png}" + " ![](other.png)", "needle",
+    )
+    assert "needle" in searchable_question_text(image + " needle", "needle")
+
+
 @pytest.fixture
 def search_db(tmp_path):
     from sqlalchemy import create_engine
@@ -135,11 +145,11 @@ def test_wildcards_are_literal_and_udf_only_runs_for_raw_candidates(search_db):
     connection = search_db.connection().connection.driver_connection
     calls = []
 
-    def counted(value):
+    def counted(value, keyword):
         calls.append(value)
-        return searchable_question_text(value)
+        return searchable_question_text(value, keyword)
 
-    connection.create_function(SQLITE_SEARCH_FUNCTION, 1, counted, deterministic=True)
+    connection.create_function(SQLITE_SEARCH_FUNCTION, 2, counted, deterministic=True)
     assert ids(search_db, "完全无命中") == set()
     assert calls == []
     assert ids(search_db, "body2348") == set()

@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw
 import pymupdf
 import pytest
 
-from test_paper_print_browser import _print_chromium_page_to_pdf
+from test_pdf_export_browser import _print_chromium_page_to_pdf
 from test_preview_browser import browser, pytestmark  # noqa: F401
 
 
@@ -28,7 +28,8 @@ def _add_questions(browser, rows, *, paper_type="quiz", section_order=()):
             cart.push({id: data.question.id, score: 5, solution_space: 0});
         }
         PaperStore.meta = {...PaperStore.meta, title: '数学专题练习', subtitle: '',
-            paper_type: paperType, section_order: sectionOrder, show_notice: false, show_secret: false};
+            paper_type: paperType, section_order: sectionOrder, show_notice: false, show_secret: false,
+            answer_mode: 'with_questions'};
         PaperStore.cart = cart;
         PaperStore.questionsMap = {};
         await renderPaperWorkspace();
@@ -43,6 +44,14 @@ def _click_print(browser, button=ANSWERS):
     browser.command("scrollintoview", button)
     browser.settle()
     browser.command("click", button)
+
+
+def _select_answers_only(browser):
+    assert browser.evaluate("""document.getElementById('paperMetaDetails').hidden
+        && !document.querySelector('#a4PaperPreviewSheet #paperAnswerMode')""")
+    browser.command("click", "#togglePaperMetaBtn")
+    browser.command("select", "#paperMetaDetails #paperAnswerMode", "answers_only")
+    assert browser.evaluate("JSON.parse(localStorage.getItem('mathbank_paper_meta')).answer_mode") == "answers_only"
 
 
 def _sample_figure(path):
@@ -89,6 +98,8 @@ def test_answer_print_matches_paper_numbers_and_paginates(browser, tmp_path, wid
     if width == 375:
         browser.evaluate("document.documentElement.classList.add('dark'); document.body.classList.add('dark'); true")
 
+    _select_answers_only(browser)
+    browser.command("click", "#togglePaperMetaBtn")
     _click_print(browser)
     browser.command("wait", "--fn", "window.__printCalls === 1")
     assert browser.evaluate("document.title") == "数学专题练习 - 答案与解析"
@@ -130,15 +141,27 @@ def test_answer_print_matches_paper_numbers_and_paginates(browser, tmp_path, wid
         assert sum("推导步骤" in page_text for page_text in page_texts) > 1
         assert sum(len(page.get_image_info()) for page in pdf) == 2
         math_colors = set()
+        # Chromium embeds CFF web fonts as Type 3. PyMuPDF reports their
+        # indirect refs in spans, with actual names on the font descriptors.
+        type3_names = {
+            f"Type3 ({xref} 0 R)": pdf.xref_get_key(xref, "FontDescriptor/FontName")[1].split("+")[-1]
+            for page in pdf for xref, _, kind, *_ in page.get_fonts() if kind == "Type3"
+        }
+        math_fonts = set()
         for page in pdf:
             pixmap = page.get_pixmap(matrix=pymupdf.Matrix(0.5, 0.5))
             assert pixmap.pixel(10, 10) == (255, 255, 255)
             for x0, y0, x1, y1, *_ in page.get_text("blocks"):
                 assert x0 >= 69 and x1 <= page.rect.width - 69
                 assert y0 >= 69 and y1 <= page.rect.height - 69
-            math_colors.update(span["color"] for block in page.get_text("dict")["blocks"]
-                               for line in block.get("lines", []) for span in line["spans"]
-                               if span["font"].startswith("KaTeX"))
+            for block in page.get_text("dict")["blocks"]:
+                for line in block.get("lines", []):
+                    for span in line["spans"]:
+                        font = type3_names.get(span["font"], span["font"])
+                        if font.startswith(("MathBankSTIXTwoMath", "KaTeX")):
+                            math_colors.add(span["color"])
+                            math_fonts.add(font)
+        assert {"MathBankSTIXTwoMath-Regular", "MathBankSTIXTwoMath-Italic"} <= math_fonts
         assert math_colors == {0x0F172A}
 
     assert browser.evaluate("""(() => {
@@ -156,6 +179,62 @@ def test_answer_print_matches_paper_numbers_and_paginates(browser, tmp_path, wid
         return Boolean(ok);
     })()""")
     browser.evaluate("document.documentElement.classList.remove('dark'); document.body.classList.remove('dark'); true")
+
+
+def test_paired_answer_print_uses_paper_edits_and_preserves_a4(browser, tmp_path):
+    browser.command("set", "viewport", "1280", "900")
+    _add_questions(browser, [
+        {"content": "原始题目", "question_type": "single_choice", "answer_markdown": "选择结果甲。",
+         "review": "教师评析专用文字"},
+        {"content": "接下来求和。", "question_type": "detailed_answer", "answer_markdown": "结果为乙。"},
+    ])
+    browser.evaluate(r"""(() => {
+        PaperStore.cart[0].content_override = String.raw`本卷题文 $x^2$。
+\begin{choices}\item 选项甲\item 选项乙\end{choices}`;
+        renderPaperCanvas();
+        window.__a4Before = document.querySelector('.a4-paper-sheet');
+        return true;
+    })()""")
+    _select_answers_only(browser)
+    browser.command("focus", "#paperAnswerMode")
+    browser.command("select", "#paperAnswerMode", "with_questions")
+    assert browser.evaluate("""PaperStore.meta.answer_mode === 'with_questions'
+        && document.activeElement.value === 'with_questions'
+        && window.__a4Before === document.querySelector('.a4-paper-sheet')""")
+    browser.command("click", "#togglePaperMetaBtn")
+    _click_print(browser)
+    browser.command("wait", "--fn", "window.__printCalls === 1")
+    printed = tmp_path / "题目与答案.pdf"
+    _print_chromium_page_to_pdf(browser, printed)
+    with pymupdf.open(printed) as pdf:
+        text = "".join("".join(page.get_text().split()) for page in pdf)
+    assert "原始题目" not in text and "教师评析专用文字" not in text
+    positions = [text.index(s) for s in ("本卷题文", "选项甲", "选择结果甲", "接下来求和", "结果为乙")]
+    assert positions == sorted(positions)
+    browser.evaluate("window.dispatchEvent(new Event('afterprint')); true")
+
+
+def test_browser_answer_preference_survives_loading_another_paper_and_refresh(browser):
+    _add_questions(browser, [{"content": "导出偏好测试题", "question_type": "single_choice",
+                              "answer_markdown": "选择甲。"}])
+    paper_id = browser.evaluate("""(async () => {
+        const response = await fetch('/api/paper/save', {method: 'POST', headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({...PaperStore.meta, questions: PaperStore.cart})});
+        return (await response.json()).paper_id;
+    })()""")
+    assert paper_id
+    _select_answers_only(browser)
+    browser.command("click", "#togglePaperMetaBtn")
+    browser.evaluate(f"loadSavedPaper({paper_id}).then(() => true)")
+    assert browser.evaluate("PaperStore.meta.answer_mode") == "answers_only"
+    browser.command("reload")
+    browser.command("wait", "--fn", "typeof window.renderPaperCanvas === 'function'")
+    browser.evaluate("window.selectWorkspace('paper', '智能组卷'); true")
+    browser.command("wait", "#togglePaperMetaBtn")
+    assert browser.evaluate("document.getElementById('paperMetaDetails').hidden")
+    browser.command("click", "#togglePaperMetaBtn")
+    assert browser.evaluate("document.getElementById('paperAnswerMode').value") == "answers_only"
+    browser.command("click", "#togglePaperMetaBtn")
 
 
 def test_answer_print_rejects_missing_figure_and_can_retry(browser):

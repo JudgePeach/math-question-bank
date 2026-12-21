@@ -102,14 +102,15 @@ for index,blocks in enumerate(pages):
     packets.append({"schema":FRAGMENTS_SCHEMA,"blocks":blocks,"figures":figures,
         "ignored_candidates":[],"page_complete":True,"warnings":[]})
 raw_texts=["".join(b["text"]for b in packet["blocks"])for packet in packets]
-main.inspect_and_extract_pdf=lambda *_a,**_kw:{"pdf_type":"scanned","pages":[
+document_pdf_worker.inspect_and_extract_pdf=lambda *_a,**_kw:{"pdf_type":"scanned","pages":[
     {"page_index":index,"needs_ocr":not(has_blank and index==5),"markdown":"",
      "confirmed_blank":bool(has_blank and index==5)}for index in range(page_count)]}
 vision_provider=resolve_ocr_provider("siliconflow",{"SILICONFLOW_API_KEY":"offline-fixture-only",
     "SILICONFLOW_OCR_MODEL":"Qwen/Qwen3.8-27B"})
 pdf_page_vision.resolve_ocr_provider=lambda *_a,**_kw:vision_provider
 pdf_figures.resolve_ocr_provider=lambda *_a,**_kw:vision_provider
-main.resolve_ocr_provider=lambda *_a,**_kw:vision_provider
+from mathbank import ocr_api
+ocr_api.resolve_ocr_provider=lambda *_a,**_kw:vision_provider
 vision_posts=[];metadata_posts=[];figure_posts=[];preview_observations=[];saved_teacher=None
 unexpected_calls=[]
 def forbidden_rewrite(*_a,**_kw):
@@ -197,7 +198,8 @@ def optional_post(config,payload,**kwargs):
     assert payload.get("max_tokens",payload.get("max_completion_tokens"))<=6000
     preview_before_optional_request();metadata_posts.append(deepcopy(payload))
     return post(config,payload,**kwargs)
-main.post_chat_completion=optional_post
+from mathbank import paper_parse
+paper_parse.post_chat_completion = document_pdf_worker.post_chat_completion = optional_post
 
 with TestClient(main.app)as api_client:
     api_client.headers.update({"X-Local-Token":main.LOCAL_TOKEN})
@@ -425,7 +427,7 @@ with TestClient(main.app)as api_client:
         assert saved.status_code==200,saved.text
         saved_teacher=deepcopy(saved.json()["draft"])
     if CASE in {"fresh_native_upgrade","fresh_native_marks_accepted_blank"}:
-        main.inspect_and_extract_pdf=lambda *_a,**_kw:{"pdf_type":"native","pages":[
+        document_pdf_worker.inspect_and_extract_pdf=lambda *_a,**_kw:{"pdf_type":"native","pages":[
             {"page_index":index,"needs_ocr":False,"markdown":"新原生输出不能覆盖原v2文字",
              "confirmed_blank":bool(CASE=="fresh_native_marks_accepted_blank"and index==1)}
             for index in range(page_count)]}

@@ -190,3 +190,13 @@ def test_whole_paper_expectations_cover_strands_before_details_and_ignore_catalo
     assert '导数' in result['matched_topics'] and '概率' in result['matched_topics']
     assert result['requirements'][0]['kind']=='achievement'
     assert not result['warnings']
+
+
+def test_explicit_group_scopes_match_their_curriculum_topics():
+    groups = [
+        {'compulsory': '必修第一册', 'chapter': '集合', 'count': 2},
+        {'compulsory': '选择性必修第二册', 'chapter': '数列', 'count': 3},
+    ]
+    result = context(filters={'blueprint': groups})
+    assert {'集合', '数列'} <= set(result['matched_topics'])
+    assert result['course_scope'] == ['compulsory', 'selective_compulsory']

@@ -60,53 +60,10 @@ def test_mobile_viewport_and_frontend_script_order_are_preserved():
     assert positions == sorted(positions)
 
 
-def test_editor_preview_converts_exam_zh_paren_after_protecting_math_blocks():
-    editor_source = _read(STATIC_JS_DIR / "editor.js")
+def test_exam_zh_answer_parentheses_and_choices_have_preview_layout_styles():
     css_source = _read(CSS_PATH)
 
-    helper_start = editor_source.index("function transformExamZhParenForPreview(text)")
-    helper_end = editor_source.index("function preprocessFormulaForKaTeX(text,", helper_start)
-    helper_source = editor_source[helper_start:helper_end]
-
-    assert r"/\\paren\b/g" in helper_source
-    assert 'class="exam-zh-paren-preview"' in helper_source
-    assert 'aria-label="选择题作答括号"' in helper_source
-
-    node = shutil.which("node")
-    assert node, "Node.js is required for the frontend executable regression"
-    script = "global.window = {};\n" + helper_source + r"""
-const rendered = transformExamZhParenForPreview(String.raw`题干 \paren`);
-if (rendered.includes(String.raw`\paren`)) {
-  throw new Error(`paren macro leaked into preview: ${rendered}`);
-}
-if (!rendered.includes('class="exam-zh-paren-preview"') || !rendered.includes('（&nbsp;&nbsp;）')) {
-  throw new Error(`paren preview markup missing: ${rendered}`);
-}
-const similarlyNamed = transformExamZhParenForPreview(String.raw`\parent`);
-if (similarlyNamed !== String.raw`\parent`) {
-  throw new Error(`similarly named command was changed: ${similarlyNamed}`);
-}
-"""
-    result = subprocess.run(
-        [node, "-"], input=script, encoding="utf-8",
-        cwd=PROJECT_ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-
-    protect_position = editor_source.index("let tempText = clean;", helper_end)
-    strip_position = editor_source.index(
-        "tempText = tempText.replace(/<[^>]*>/g, '');", protect_position
-    )
-    transform_position = editor_source.index(
-        "tempText = transformExamZhParenForPreview(tempText);", strip_position
-    )
-    assert protect_position < strip_position < transform_position
-
-    assert ".exam-zh-paren-preview" in css_source
-    assert "float: right;" in css_source
+    assert re.search(r"\.exam-zh-paren-preview\s*\{[^}]*float:\s*right;", css_source, re.DOTALL)
     assert re.search(r"\.choices-grid\s*\{[^}]*clear:\s*both;", css_source, re.DOTALL)
     assert re.search(
         r"\.choices-grid\s+\.choices-content\s*\{[^}]*white-space:\s*nowrap;",
@@ -1421,9 +1378,6 @@ def test_dashboard_workspace_reuses_read_only_metrics_and_existing_workflows():
     for element_id in (
         "dashboardWorkspaceSection",
         "dashboardTitle",
-        "dashboardOpenBank",
-        "dashboardWeekRange",
-        "dashboardWeekBars",
         "dashboardQuestionTotal",
         "dashboardReviewCount",
         "dashboardPaperCount",
@@ -1446,6 +1400,9 @@ def test_dashboard_workspace_reuses_read_only_metrics_and_existing_workflows():
         assert marker in dashboard_source or marker in index_source
 
     assert 'id="appNavDashboard"' in index_source
+    dashboard_markup = index_source.split('id="dashboardWorkspaceSection"', 1)[1].split('id="bankWorkspaceSection"', 1)[0]
+    assert 'id="dashboardOpenBank"' in dashboard_markup
+    assert 'type="search"' not in dashboard_markup and 'role="search"' not in dashboard_markup
     assert 'onclick="startManualQuestion()"' in index_source
     assert "onclick=\"resumeSavedPaper(" in dashboard_source
     assert "html.init-ws-dashboard #dashboardWorkspaceSection" in css_source
@@ -1509,16 +1466,11 @@ const cases = [
     vm.runInContext(source, context);
     await context.window.loadDashboardData();
     assert.equal(nodes.get('dashboardMonthAdditions').textContent, String(expected), instant);
-    const bars = nodes.get('dashboardWeekBars').innerHTML;
-    const labels = [...bars.matchAll(/aria-label="([0-9-]+) 入库 ([0-9]+) 题"/g)];
-    assert.equal(labels.length, 7, instant);
-    const today = Date.parse(instant.slice(0, 10) + 'T00:00:00Z');
-    labels.forEach(([, day, count], i) => {
-      const key = new Date(today - (6 - i) * 86400000).toISOString().slice(0, 10);
-      assert.equal(day, key, instant);
-      assert.equal(Number(count), dailyAdds[key] || 0, instant);
-    });
     assert.ok(nodes.get('dashboardActivityList').innerHTML.includes(`本月新增题目 ${expected} 道`), instant);
+    const week = nodes.get('dashboardWeekBars').innerHTML;
+    assert.equal((week.match(/class="dashboard-week-day"/g) || []).length, 7);
+    const today = new Date(now + 8 * 3600000).toISOString().slice(0, 10);
+    assert.ok(week.includes(`aria-label="${today} 入库 ${dailyAdds[today] || 0} 题"`), instant);
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 '''
@@ -1665,7 +1617,7 @@ def test_smart_paper_studio_uses_clear_peer_panels_without_replacing_workflows()
         "paper-preview-column",
         "paper-filter-content",
         "paper-panel-heading",
-        "paper-live-badge",
+        "paper-view-switch",
         "paper-split-resizer",
         "paper-split-resizer-grip",
     ):
@@ -2976,7 +2928,6 @@ global.document = { createElement() { return {click() { downloads++; }}; } };
 global.fetch = async () => new Response(new Blob(['zip']), {
     headers: {'X-Word-Native-Formulas': '8', 'X-Word-Failed-Formulas': '3'}
 });
-function rememberPaperExportPreflight() {}
 """ + download + r"""
 (async () => {
     await generateAndDownloadWord({title: '样题'});

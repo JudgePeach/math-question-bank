@@ -1,0 +1,84 @@
+MathBank · 第三方组件与许可索引
+Third-party components and license locations
+
+题库主项目适用根目录 LICENSE。以下材料分别保留上游版权和许可。
+本表中各相对路径从 static/lib 目录起算。保留此文件和列出的许可原文。
+MathBank's license does not replace any upstream license or grant rights in exam content.
+Keep the original notices and license texts with any redistributed components.
+
+网页组件与字体 / Web components and fonts
+
+KaTeX 0.16.8 · MIT
+https://github.com/KaTeX/KaTeX/tree/v0.16.8
+katex/LICENSE.txt
+随附数学字体 · SIL Open Font License 1.1
+katex/OFL.txt（含 12 个保留字体名称及版权声明）
+
+STIX Two Math 2.12 b168 · SIL Open Font License 1.1
+https://github.com/stipub/stixfonts · https://ctan.org/pkg/stix2-otf
+fonts/stix/OFL.txt、fonts/stix/FONTLOG.txt
+MathBank STIX Two Math · 四种 WOFF2 子集，保留数学字形，适配网页正体、斜体及相应粗体的字符映射。
+Built by scripts/build_math_fonts.py from STIXTwoMath-Regular.otf (TeX Live stix2-otf).
+The modified web fonts remain under the SIL Open Font License 1.1.
+
+DOMPurify 3.0.5 · Apache-2.0 OR MPL-2.0
+https://github.com/cure53/DOMPurify/tree/3.0.5
+dompurify/LICENSE.txt
+
+Marked 4.3.0 · MIT，含上游附加声明
+https://github.com/markedjs/marked/tree/v4.3.0
+marked/LICENSE.txt
+
+Tailwind CSS Play CDN 3.4.17 · MIT
+https://github.com/tailwindlabs/tailwindcss/tree/v3.4.17
+https://cdn.tailwindcss.com/3.4.17
+tailwind/LICENSE.txt、tailwind/DEPENDENCIES.txt
+保留原脚本署名。补充声明中的参考版本不代表压缩包内的全部依赖及准确版本。
+
+Font Awesome Free 6.4.0 · 字体 OFL 1.1，代码 MIT，图标 CC BY 4.0
+https://github.com/FortAwesome/Font-Awesome/tree/6.4.0
+font-awesome/LICENSE.txt、font-awesome/CC-BY-4.0.txt
+
+Inter 4.001 · SIL OFL 1.1 · https://github.com/rsms/inter
+fonts/inter-OFL.txt
+Outfit 1.100 · SIL OFL 1.1 · https://github.com/Outfitio/Outfit-Fonts
+fonts/outfit-OFL.txt
+Gelasio 1.008 数字子集 · SIL OFL 1.1 · https://github.com/SorkinType/Gelasio
+fonts/gelasio-OFL.txt
+
+文档、运行组件与来源 / Documents, runtime components and sources
+
+TeX · ../../templates/exam-zh/THIRD-PARTY-SOURCES.txt
+exam-zh 和其他宏包各有许可，见相应源文件。独立安装的 TeX 发行版另适用其条款。
+
+Python · 依赖及版本见安装根目录 requirements.txt 和实际安装的包元数据。
+Windows 便携版另见 python/LICENSE.txt、python/MICROSOFT-VC-RUNTIME-SOURCE.txt
+及 python/site-packages 下各组件的 LICENSE、COPYING、NOTICE 和 dist-info 目录。
+其他平台按安装方式查阅相应解释器和包的原始许可材料。
+CPython 3.10.11 嵌入式 Windows 运行库补充声明 · notices/CPYTHON-NOTICES.txt
+pdf-inspector、pydantic-core 及上游依赖 · notices/RUST-NOTICES.txt
+上述 Rust 清单标明成品可见版本和其他上游锁定参考，含源码地址和 Adobe 字符映射声明。
+lxml 补充声明 · notices/XML-NOTICES.txt
+certifi 的 CA 数据 · notices/MPL-2.0.txt · https://pypi.org/project/certifi/2026.7.22/#files
+
+PyMuPDF 与 MuPDF 1.28.2 · GNU AGPL v3 或另行取得的 Artifex 商业授权
+https://artifex.com/licensing
+notices/PyMuPDF-MuPDF-AGPL.txt、notices/MuPDF-UPSTREAM-NOTICES.txt
+对应版本上游源码 / Upstream source archives
+PyMuPDF 1.28.2
+https://pypi.org/project/pymupdf/1.28.2/#files
+https://files.pythonhosted.org/packages/a3/fb/b6761fa2d5266f2cdb24c3b91f4023070ab7848381417678e7a289a1d52a/pymupdf-1.28.2.tar.gz
+SHA-256 5e0be7908a715aa20333caddd73f1d6f01e4cd0c26e869fa2dd0b7f344da2249
+MuPDF 1.28.2
+https://mupdf.com/downloads/archive/mupdf-1.28.2-source.tar.gz
+SHA-256 44075a84e329db55b9bef5f342a70fd26d69e48ad1d33cb89d9664581c641156
+以上地址用于定位上游原件。提供应用时还应一并说明该构建的对应源码及构建方法。
+
+MathBank Link · 适用于含手机连接的版本
+电脑通信组件旁附 THIRD-PARTY-NOTICES.txt。安卓 App 的「关于」包含实际依赖许可。
+Tailscale 的托管服务另适用 https://tailscale.com/terms
+
+可选组件 / Optional components
+Pandoc 按需安装，见 https://pandoc.org/ 和 https://github.com/jgm/pandoc/blob/main/COPYING.md
+
+试题、解析及配图的权利另行判断。题目资料来源总表见 mathbank/resources/content_sources.json。

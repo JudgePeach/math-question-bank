@@ -1,0 +1,18 @@
+Copyright (C) 2010 ZXing authors
+Copyright (C) 2012 ZXing authors
+Copyright 2006 Jeremias Maerki
+Copyright 2006 Jeremias Maerki in part, and ZXing Authors in part
+Copyright 2006 Jeremias Maerki.
+Copyright 2006-2007 Jeremias Maerki.
+Copyright 2007 Jeremias Maerki.
+Copyright 2007 ZXing authors
+Copyright 2008 ZXing authors
+Copyright 2009 ZXing authors
+Copyright 2010 ZXing authors
+Copyright 2011 ZXing authors
+Copyright 2012 ZXing authors
+Copyright 2013 ZXing authors
+Copyright 2014 ZXing authors
+Copyright 2015 ZXing authors
+Copyright 2021 ZXing authors
+Copyright 2022 ZXing authors

@@ -341,3 +341,73 @@ def test_reference_status_is_checked_against_same_snapshot(library):
 def test_search_rejects_invalid_contract(library, kwargs):
     with reader(library) as value, pytest.raises(ValueError):
         value.search(**kwargs)
+
+
+def test_selection_date_bounds_whitespace_and_non_active_groups(library):
+    with sqlite3.connect(library[0]) as db:
+        db.executemany("UPDATE questions SET created_at=?,answer_markdown=?,review=? WHERE id=?", [
+            ("2026-12-09 15:59:59.999999", "错过", "", 3),
+            ("2026-12-09T16:00:00.000000", "\u3000\t", "有评析", 9),
+            ("2026-12-10 15:59:59.999999", "解析", "\n", 12),
+        ])
+        db.execute("INSERT INTO questions (id,content,created_at) VALUES (20,'次日','2026-12-10T16:00:00')")
+        db.execute("INSERT INTO questions (id,content,created_at) VALUES (24,'未填',NULL)")
+        db.execute("INSERT INTO question_curriculums VALUES(2,9,'B','B册','B章','B节2')")
+    with reader(library, active_version_code="A") as value:
+        filters = dict(since="2026-12-10", until="2026-12-10")
+        assert value.summarize(**filters)["total"] == 2
+        assert value.summarize(has_answer=False, has_review=True, **filters)["total"] == 1
+        assert [q["id"] for q in value.search(has_answer=True, **filters)["items"]] == [12]
+        grouped = value.summarize(**filters, version_code="B", group_by=["compulsory", "knowledge"])
+        assert grouped["total"] == 2 and grouped["group_count"] == 2
+        assert grouped["groups"] == [
+            {"compulsory": None, "knowledge": None, "count": 1},
+            {"compulsory": "B册", "knowledge": "B节2", "count": 1},
+        ]
+        assert value.summarize(version_code="B", compulsory="B册", group_by=["chapter"])["groups"] == [
+            {"chapter": "B章", "count": 2},
+        ]
+        assert value.active_version_code == "A"
+
+
+def test_summary_and_numbers_skip_hydration_and_paths_are_batched(library, monkeypatch):
+    with reader(library) as value:
+        sql = []
+        value.connection.set_trace_callback(sql.append)
+        monkeypatch.setattr(value, "_rows_by_id", lambda *args: pytest.fail("unexpected full row load"))
+        assert value.summarize(query="函数", group_by=["difficulty"])["total"] == 2
+        assert value.summarize(query="函数")["total"] == 2
+        assert value.search(numbers_only=True, sample_size=1, seed="固定")["total"] == 3
+        assert not any("SELECT * FROM questions" in stmt for stmt in sql)
+        sql.clear()
+        assert value.knowledge_points()["total"] == 2
+        assert sum("FROM knowledge_point_curriculums" in stmt for stmt in sql) == 1
+        if sqlite3.sqlite_version_info >= (3, 35):
+            sql.clear()
+            beyond = value.search(query="函数", page=20)
+            assert beyond["total"] == 2 and beyond["items"] == []
+            assert sum(" LIKE " in stmt for stmt in sql) == 1
+
+
+def test_stream_reads_in_chunks_and_keeps_snapshot_during_concurrent_edit(library):
+    db = sqlite3.connect(library[0])
+    db.execute("PRAGMA journal_mode=WAL")
+    db.executemany("INSERT INTO questions (id,content) VALUES (?,?)", [(i, str(i)) for i in range(20, 225)])
+    db.commit()
+    try:
+        with reader(library) as value:
+            statements = []
+            value.connection.set_trace_callback(statements.append)
+            result = value.search(sort="id_asc", _cli_limit=-1, _stream=True, profile="teaching")
+            items = result["items"]
+            assert not any("SELECT * FROM questions" in stmt for stmt in statements)
+            assert next(items)["id"] == 3
+            assert sum("SELECT * FROM questions" in stmt for stmt in statements) == 1
+            db.execute("UPDATE questions SET content='later change' WHERE id=224")
+            db.commit()
+            assert list(items)[-1]["content"] == "224"
+            assert sum("SELECT * FROM questions" in stmt for stmt in statements) == 3
+        with reader(library) as fresh:
+            assert fresh.get_questions([224])["items"][0]["content"] == "later change"
+    finally:
+        db.close()

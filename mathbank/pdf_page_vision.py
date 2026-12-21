@@ -147,6 +147,8 @@ def _clean_page_warnings(result: dict) -> list[str]:
 
 
 def _validated_page(result, page_info: dict) -> dict:
+    from .pdf_table_evidence import confirmed_table_reason
+    result = confirmed_table_reason(result, page_info)
     if (not isinstance(result, dict) or "markdown" not in result
             or set(result) - _PAGE_FIELDS - _PAGE_DIAGNOSTICS):
         raise ValueError("PDF 页面联合识别的页面字段缺失或包含未支持字段。")
@@ -377,10 +379,48 @@ def request_pdf_page(
             parsed = parse_ai_json(raw)
         except Exception as exc:
             raise ValueError("PDF 页面联合识别的结构化结果无法解析。") from exc
+        from .pdf_import_figures import restore_solution_slots
+        from .pdf_exam_structure import repeated_answer_label
+        from .pdf_table_evidence import confirmed_table_reason
+        parsed = confirmed_table_reason(parsed, page_info)
+        if isinstance(parsed, dict) and parsed.get("page_complete") is True and "markdown" in parsed:
+            parsed = dict(parsed, markdown=repeated_answer_label(parsed["markdown"], page_info))
+        candidate = restore_solution_slots(parsed, page_info)
+        if candidate is not parsed:
+            validated = _validated_page(candidate, clean_info)
+            if validated["layout"]["page_complete"]:
+                return validated
         return _validated_page(parsed, clean_info)
 
+    from .pdf_transcript_quality import with_page_quality_retry
+
+    def prepare_retry(kind):
+        nonlocal witness
+        # Only local, fixed feedback. Do not echo untrusted output into
+        # the next instruction or change the provider, images or budget.
+        instruction = (
+            r"上次多个公式内出现错误换行。请重新看原页，逐式核对关系符；JSON 中数学命令写作 \\frac、\\in、\\ne，"
+            r"只在正文分行处写 \n，公式中不能用它代替反斜杠。"
+            if kind == "math" else
+            "上次出现空选项或选项边界错误。重新按原页核对每个可见选项和题号，保留跨页边界，不补造选项。"
+        )
+        prompt = payload["messages"][-1]["content"][0]
+        prompt["text"] += "\n" + instruction
+        if witness is not None:
+            try:
+                witness = begin_pdf_transcription_witness(
+                    image_path, clean_info, expected_image_sha256=hashlib.sha256(source_png).hexdigest(),
+                    detail_views=detail_views if detail_input["status"] == "included" else (),
+                    request_inputs=payload,
+                )
+            except (ValueError, OSError) as exc:
+                from .pdf_vision_request import PDFVisionResponseError
+                raise PDFVisionResponseError(
+                    "重试前原页或高清图已变化，未发送第二次识图请求。", retryable=False
+                ) from exc
+
     result = request_pdf_vision(
-        provider, payload, post=post_chat_completion, validate=validate,
+        provider, payload, post=post_chat_completion, validate=with_page_quality_retry(validate, prepare_retry),
         label="PDF 页面联合识别", stage="joint_page", page_index=clean_info["page_index"],
         check_cancelled=check_cancelled, report_attempt=report_attempt,
     )

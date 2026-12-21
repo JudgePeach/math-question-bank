@@ -282,6 +282,18 @@ def plan_pdf_regions(page, page_info: dict) -> dict | None:
         for row in rows:
             if any(_overlap(row["bbox"], box) for box in [candidate["bbox"] for candidate in candidates] + visual_boxes):
                 row["safe"] = False
+        # A short, indented continuation is not an independent paragraph.
+        # Sending the formula without its final phrase can make an intact
+        # question look truncated. Keep the two rows in the same visual band
+        # before computing area and retained-prose budgets.
+        for previous, current in zip(rows, rows[1:]):
+            a,b,c,d = previous["bbox"]
+            left,top,right,bottom = current["bbox"]
+            if (not previous["safe"] and current["safe"] and c-a > 500 and right-left < 400
+                    and a <= left <= a+130 and 0 <= top-d <= 1.5*max(bottom-top,d-b)
+                    and not re.search(r"[。．.？！?!；：;:]\s*$", previous["text"])
+                    and re.match(r"^\s*(?:的|使得|且|或|与|为|及|则|并|所)",current["text"])):
+                current["safe"] = False
         risk = [row["bbox"] for row in rows if not row["safe"]] + [candidate["bbox"] for candidate in candidates] + visual_boxes
         if not risk:
             return None

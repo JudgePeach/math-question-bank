@@ -57,7 +57,7 @@ state["pages"]={"0":{"markdown":first_page,"joint":{"markdown":first_page,
 if CASE=="explicit_binding":
     for index,url in enumerate(assets):bind_pdf_navigation(state,index,url)
 state=seal_pdf_checkpoint(state,assets=assets,resolve_asset=main._document_project_service().asset_resolver)
-source_input=main._register_document_input(old_id,raw,"pdf","navigation.pdf",**OPTIONS)
+source_input=main._document_task_service().register_input(old_id,raw,"pdf","navigation.pdf",**OPTIONS)
 main.DOCUMENT_TASKS.create(old_id,status="pending",project_id=pid,document_type="pdf",
     document_input=source_input,temp_assets=assets)
 main.DOCUMENT_TASKS.fail(old_id,"isolated page 2 interruption",pdf_resume_state=state,
@@ -65,7 +65,7 @@ main.DOCUMENT_TASKS.fail(old_id,"isolated page 2 interruption",pdf_resume_state=
     pdf_source_pages=[{"page_number":1,"markdown":first_page,"origin":"joint_vision"}])
 assert main.DOCUMENT_PROJECTS.load_task(pid)["pdf_resume_state"]["pages"].keys()=={"0"}
 
-main.inspect_and_extract_pdf=lambda *_a,**_k:{"pdf_type":"scanned","pages":[
+document_pdf_worker.inspect_and_extract_pdf=lambda *_a,**_k:{"pdf_type":"scanned","pages":[
     {"page_index":index,"needs_ocr":True,"markdown":""} for index in range(2)]}
 pdf_native_regions.plan_pdf_regions=lambda *_a,**_k:None
 vision_provider=resolve_ocr_provider("siliconflow",{

@@ -14,7 +14,8 @@ import secrets
 
 _SECRET = secrets.token_bytes(32)
 _MARKER = re.compile(r"<!-- MATHBANK_PDF_PAGE:\d+ -->")
-_DIAG_KEYS = ("pdf_extraction", "pdf_native_quality", "pdf_native_repair", "pdf_layout", "pdf_failed_pages")
+_DIAG_KEYS = ("pdf_extraction", "pdf_native_quality", "pdf_native_repair", "pdf_layout", "pdf_failed_pages",
+              "pdf_transcript_alignment", "pdf_aligned_formula_focus", "pdf_radical_candidates")
 
 def _diagnostic_snapshot(value):
     return {key:value.get(key) for key in _DIAG_KEYS}
@@ -86,15 +87,120 @@ def _verify_witness(witness):
         raise ValueError("transcription_detail_changed")
     return value
 
+
+def _anchored_text(data, figures, transcript_normalizer):
+    from .pdf_fidelity import clean_empty_fraction_wrappers
+    from .pdf_figures import clear_resolved_figure_placeholders
+    from .pdf_layout import apply_figure_anchors
+
+    normalized, _, _ = clean_empty_fraction_wrappers(transcript_normalizer(data["markdown"]))
+    before = f"<!-- MATHBANK_PDF_PAGE:{data['page_index']+1} -->\n" + normalized.strip()
+    anchored = apply_figure_anchors(before, figures)
+    return clear_resolved_figure_placeholders(anchored["markdown"],
+        [f for f in figures if f.get("id") in set(anchored["attached"])])
+
+
+def align_witnessed_pages(document, source_pages, joint_results, diagnostics, *,
+                          source_document_sha256, transcript_normalizer, check_cancelled):
+    """Preserve both texts. Bind adjustments to the witnessed input, page and original PDF."""
+    from .pdf_transcript_alignment import align_transcript, supports_layout_review_draft
+
+    fonts, changes = {}, []
+    answer_page = False
+    for page in source_pages:
+        check_cancelled()
+        index = page["page_number"] - 1
+        result = joint_results.get(index, {})
+        witness = result.get("_transcription_witness")
+        if page["origin"] != "joint_vision" or not witness:
+            continue
+        data = _verify_witness(witness)
+        before = page["markdown"]
+        if data["page_index"] != index or before != _anchored_text(data, page["figures"], transcript_normalizer):
+            continue
+        prefix, _, text = before.partition("\n")
+        answer_page = answer_page or bool(re.match(
+            r"\s*(?:#+\s*)?(?:参考答案(?:与解析)?|答案与解析)[ \t]*(?:\n|$)",text))
+        try:
+            revised, edits = align_transcript(document[index], text, fonts, page["figures"],
+                                              page_info=data.get("page_info"),layout=data.get("layout"),
+                                              answer_page=answer_page)
+            layout_draft = supports_layout_review_draft(
+                document[index], revised, page["figures"], data.get("layout") or {},data.get("page_info"))
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError, IndexError, OverflowError):
+            continue  # Native evidence is optional, the original OCR survives intact.
+        if layout_draft and not page["figures"]:
+            from .pdf_fraction_alignment import confirmed_radical_candidates
+            from .pdf_transcript_alignment import _traced
+            try:
+                count = confirmed_radical_candidates(document[index], revised, data.get("page_info") or {},
+                                                       _traced(document[index]))
+            except (ValueError, RuntimeError, OSError, KeyError, TypeError, IndexError, OverflowError):
+                count = 0
+            if count:
+                diagnostics.setdefault("pdf_radical_candidates", {})[str(index)] = count
+        if not edits and not layout_draft:
+            continue
+        after = prefix + "\n" + revised
+        focus = None
+        if edits:
+            from .content_locks import _formulas
+            # Edits have offsets in the original response. Look up protected
+            # formulas in the revised text, including earlier length changes.
+            spans, delta = list(_formulas(revised)), 0
+            for edit in edits:
+                slot = edit["start"] + delta - int(edit["kind"]=="formula_review_note")
+                delta += len(edit["after"])-len(edit["before"])
+                if edit["kind"] in {"missing_cjk_glyph","extra_cjk_glyph","repeated_ink_term","horizontal_glyph","numeric_table_cell","score_annotation"}:
+                    line = revised[revised.rfind("\n",0,slot)+1:].partition("\n")[0].strip()
+                    if line:
+                        edit["line_sha256"] = _sha(line)
+                formulas = [f.formula for f in spans if f.start <= slot < f.end]
+                if len(formulas) != 1:
+                    continue
+                if edit["kind"] in {"fraction_bar_extent","absolute_value_bars","angle_glyph",
+                                    "fraction_outer_sign","vector_label_case"}:
+                    edit["formula_sha256"] = _sha(formulas[0])
+                if (before.count("[公式待核对]") == 1 and "[公式待核对]" not in after
+                        and "[公式待核对]" in edit["before"] and revised.count(formulas[0]) == 1
+                        and edit["kind"] in {"fraction_bar_extent","formula_review_note"}):
+                    focus = _sha(formulas[0])
+                    diagnostics.setdefault("pdf_aligned_formula_focus", {})[str(index)] = focus
+            data["alignment"] = {"original": _sha(before), "result": _sha(after),
+                                 "document": source_document_sha256, "focus": focus}
+            page.update(unaligned_markdown=before, markdown=after)
+        if layout_draft:
+            data["layout_review_draft"] = {"result": _sha(after), "document": source_document_sha256}
+        body = _json(data)
+        result["_transcription_witness"] = _TranscriptWitness(
+            body, hmac.new(_SECRET,body.encode(),hashlib.sha256).hexdigest())
+        changes.extend({"page_number": index+1, "kind": edit["kind"],
+                        "start": len(prefix)+1+edit["start"], "end": len(prefix)+1+edit["end"],
+                        **({"formula_sha256":edit["formula_sha256"]} if "formula_sha256" in edit else {}),
+                        **({"line_sha256":edit["line_sha256"]} if "line_sha256" in edit else {}),
+                        "before_sha256": _sha(edit["before"]), "after_sha256": _sha(edit["after"])}
+                       for edit in edits)
+    if changes:
+        diagnostics["pdf_transcript_alignment"] = changes
+    return bool(changes)
+
+
 def finalize_pdf_transcription_snapshot(source,diagnostics,*,source_document_sha256,source_pages,
                                         layout_result,witnesses,transcript_normalizer,figure_assets):
     """Bind the exact first-pass result after deterministic figure attachment."""
-    from mathbank.pdf_layout import apply_figure_anchors
-    from mathbank.pdf_figures import clear_resolved_figure_placeholders
     if (not isinstance(source,str) or len(source)>500000 or not isinstance(source_pages,list)
             or not isinstance(layout_result,dict) or len(source_pages)>80):
         return None
     layout_pages={p["page_index"]:p for p in layout_result.get("pages",[])}
+    formatted = any("transcribed_markdown" in page for page in source_pages)
+    if formatted:
+        from .pdf_exam_structure import numbered_transcript
+        if not all(isinstance(page.get("transcribed_markdown"), str) for page in source_pages):
+            return None
+        original = [dict(page, markdown=page["transcribed_markdown"]) for page in source_pages]
+        projection = numbered_transcript(original)
+        if not projection or projection[0] != [page.get("markdown") for page in source_pages]:
+            return None
     records, assets, pieces, cursor = [], [], [], 0
     for page in source_pages:
         number=page.get("page_number");origin=page.get("origin");marked=str(page.get("markdown") or "").strip()
@@ -103,6 +209,8 @@ def finalize_pdf_transcription_snapshot(source,diagnostics,*,source_document_sha
         index=number-1;state=layout_pages.get(index,{})
         text=_MARKER.sub("",marked)
         reasons=[];eligible=False
+        aligned_focus = None
+        layout_draft = False
         witness=witnesses.get(index)
         if origin in {"joint_vision","regional_vision"} and witness is not None:
             data=_verify_witness(witness)
@@ -120,12 +228,20 @@ def finalize_pdf_transcription_snapshot(source,diagnostics,*,source_document_sha
                 if initial is None or any(initial.get(key) != figure.get(key)
                         for key in ("candidate_ids", "model_bbox_raw", "native_box")):
                     return None
-            before=f"<!-- MATHBANK_PDF_PAGE:{number} -->\n"+transcript_normalizer(data["markdown"]).strip()
-            anchored=apply_figure_anchors(before,state.get("figures",[]))
-            expected=clear_resolved_figure_placeholders(anchored["markdown"],
-                [f for f in state.get("figures",[]) if f.get("id") in set(anchored["attached"])])
-            if expected.strip()!=marked:
+            expected = _anchored_text(data, state.get("figures", []), transcript_normalizer)
+            # A trailing image may add a real final line break. Match its
+            # original, untrimmed attachment before deriving merged offsets.
+            actual = page["transcribed_markdown"] if formatted else page["markdown"]
+            if "alignment" in data:
+                aligned_focus = diagnostics.get("pdf_aligned_formula_focus", {}).get(str(index))
+                if (page.get("unaligned_markdown") != expected or data["alignment"] != {
+                        "original": _sha(expected), "result": _sha(actual), "document": source_document_sha256,
+                        "focus": aligned_focus}):
+                    return None
+            elif expected != actual or "unaligned_markdown" in page:
                 return None
+            layout_draft = data.get("layout_review_draft") == {
+                "result": _sha(actual), "document": source_document_sha256}
             assets.append(data["asset"])
             assets.extend(data.get("detail_assets", []))
             eligible=True
@@ -134,6 +250,8 @@ def finalize_pdf_transcription_snapshot(source,diagnostics,*,source_document_sha
             if state.get("status")!="checked" or state.get("warnings"):
                 reasons.append("first_pass_layout_requires_review")
         else:
+            if formatted:
+                return None
             reasons.append("no_verified_visual_transcript_witness")
         for figure in state.get("figures",[]):
             url=figure.get("image_path")
@@ -148,6 +266,23 @@ def finalize_pdf_transcription_snapshot(source,diagnostics,*,source_document_sha
             "origin":origin,"snapshot_eligible":eligible and not reasons,"reliable":False,
             "native_reliable":False,"source_basis":"first_pass_transcription",
             "reasons":reasons,"global_reasons":[],"figure_ownership":"first_pass_bound"})
+        if aligned_focus and formatted and state.get("status") == "checked" and set(reasons) <= {
+                "first_pass_reported_incomplete","first_pass_layout_requires_review"}:
+            from .import_formula_review import aligned_formula_span
+            if aligned_formula_span(text, state.get("warnings", []), aligned_focus):
+                # Still ineligible for a metadata certificate. Carry the
+                # corrected draft into the ordinary independent page review.
+                records[-1]["aligned_draft_needs_review"] = True
+        if (formatted and (reasons == ["first_pass_layout_requires_review"] or
+                (layout_draft and reasons == ["first_pass_reported_incomplete", "first_pass_layout_requires_review"]))
+                and state.get("status") == "checked" and state.get("warnings")
+                and any(issue.get("page_index") == index and issue.get("page_wide")
+                        and issue.get("reason") == "；".join(state["warnings"])
+                        for issue in layout_result.get("issues", []))):
+            # Preserve a complete original instead of asking a text-only
+            # model to redraw/locate an unverified picture. The page-wide
+            # issue must still be delivered to the teacher.
+            records[-1]["layout_draft_needs_review"] = True
         pieces.append(text);cursor+=len(text)+2
     if "\n\n".join(pieces)!=source or len({r["page_number"] for r in records})!=len(records):
         return None
