@@ -1,6 +1,7 @@
 from contextlib import closing
 import gzip
 import json
+import os
 from pathlib import Path
 import sqlite3
 from zipfile import ZipFile
@@ -120,7 +121,13 @@ def test_seed_rejects_a_back_up_with_missing_images(input_library):
         seed_incremental_backup(incomplete, store=tmp / "incremental")
 
 
-def test_daily_incremental_and_weekly_full_have_verified_external_recovery(input_library, monkeypatch):
+@pytest.mark.parametrize("mirror", [
+    pytest.param(False, id="local"),
+    pytest.param(True, id="external", marks=pytest.mark.skipif(
+        os.name != "posix", reason="External volumes use POSIX directory descriptors",
+    )),
+])
+def test_daily_incremental_and_weekly_full_recovery(input_library, monkeypatch, mirror):
     from datetime import datetime, timezone
     from mathbank import automatic_backup as automatic
 
@@ -143,50 +150,59 @@ def test_daily_incremental_and_weekly_full_have_verified_external_recovery(input
                         lambda **kwargs: create_incremental_backup(**options, **kwargs))
     local = tmp / "automatic"
     store = tmp / "incremental"
-    worker = automatic.AutomaticBackups(local, volume_uuid="11111111-2222-4333-8444-555555555555",
+    volume_uuid = "11111111-2222-4333-8444-555555555555" if mirror else None
+    worker = automatic.AutomaticBackups(local, volume_uuid=volume_uuid,
                                         directory="backups", instance="test", incremental_store=store,
                                         clock=lambda: clock[0], volume_provider=lambda _uuid: mounted[0])
     worker.run_once()
     checkpoint = local / automatic.DAILY_CHECKPOINT
     before = json.loads(checkpoint.read_text())
-    assert before["pending_external"] == [before["snapshot"]]
+    assert before["pending_external"] == ([before["snapshot"]] if mirror else [])
     assert len(list(local.glob("*.zip"))) == 1
     assert len(list_incremental_backups(store)) == 1
     assert verify_full_backup(store / "snapshots" / before["snapshot"])["upload_file_count"] == 2
 
-    mounted[0] = volume
-    native_publish = automatic.ArchiveVolume.publish
+    if mirror:
+        mounted[0] = volume
+        native_publish = automatic.ArchiveVolume.publish
 
-    def disk_failure(archive, name, write, expected=None):
-        if name == before["snapshot"]:
-            raise OSError("外盘不可写")
-        return native_publish(archive, name, write, expected=expected)
+        def disk_failure(archive, name, write, expected=None):
+            if name == before["snapshot"]:
+                raise OSError("外盘不可写")
+            return native_publish(archive, name, write, expected=expected)
 
-    with monkeypatch.context() as context:
-        context.setattr(automatic.ArchiveVolume, "publish", disk_failure)
-        assert worker.run_once()  # A verified local recovery point survives failed mirroring.
-    assert json.loads(checkpoint.read_text())["pending_external"] == before["pending_external"]
-    remote = volume / worker.directory
-    remote_store = remote / "incremental"
-    assert list_incremental_backups(remote_store) == []
-    worker.run_once()
-    after = json.loads(checkpoint.read_text())
-    assert after["pending_external"] == []
-    first_remote = remote_store / "snapshots" / before["snapshot"]
-    assert first_remote.is_file()
-    assert verify_full_backup(first_remote)["database"]["row_counts"]["questions"] == 4999
+        with monkeypatch.context() as context:
+            context.setattr(automatic.ArchiveVolume, "publish", disk_failure)
+            assert worker.run_once()  # A verified local recovery point survives failed mirroring.
+        assert json.loads(checkpoint.read_text())["pending_external"] == before["pending_external"]
+        remote = volume / worker.directory
+        remote_store = remote / "incremental"
+        assert list_incremental_backups(remote_store) == []
+        worker.run_once()
+        after = json.loads(checkpoint.read_text())
+        assert after["pending_external"] == []
+        first_remote = remote_store / "snapshots" / before["snapshot"]
+        assert first_remote.is_file()
+        assert verify_full_backup(first_remote)["database"]["row_counts"]["questions"] == 4999
+        archive_dir, snapshot_store = remote, remote_store
+    else:
+        assert not list(volume.iterdir())
+        archive_dir, snapshot_store = local, store
 
     clock[0] = start + automatic.DAILY_INTERVAL
     with closing(sqlite3.connect(options["database_path"])) as db, db:
         db.execute("UPDATE questions SET content='day two' WHERE id=1")
     worker.run_once()
     worker.run_once()
-    assert len(list_incremental_backups(remote_store)) == 2
+    assert len(list_incremental_backups(snapshot_store)) == 2
+    latest = json.loads(checkpoint.read_text())
+    assert latest["snapshot"] != before["snapshot"]
+    assert verify_full_backup(snapshot_store / "snapshots" / latest["snapshot"])["database"]["row_counts"]["questions"] == 4999
     assert created == [start]
-    assert len(list(remote.glob("*.zip"))) == 1
+    assert len(list(archive_dir.glob("*.zip"))) == 1
 
     clock[0] = start + automatic.FULL_INTERVAL
     worker.run_once()
     assert created == [start, clock[0]]
-    assert len(list(remote.glob("*.zip"))) == 2
+    assert len(list(archive_dir.glob("*.zip"))) == 2
     assert json.loads(checkpoint.read_text())["pending_external"] == []

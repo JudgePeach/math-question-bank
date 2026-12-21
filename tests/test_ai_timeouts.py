@@ -1,6 +1,7 @@
 """Timeout policy is bounded, independent and safe to diagnose without secrets."""
 from dataclasses import FrozenInstanceError
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -81,6 +82,9 @@ print(json.dumps([AI_REQUEST_TIMEOUT_SECONDS, CLASSIFICATION_TIMEOUT_SECONDS,
     # No live credentials or project .env are inherited by this import-only child.
     environment = {"PYTHONDONTWRITEBYTECODE": "1", AI_REQUEST_TIMEOUT_ENV: "1200",
                    DOCUMENT_AI_TIMEOUT_ENV: "2400"}
+    # On Windows asyncio imports _overlapped, which needs SystemRoot to start Winsock.
+    if sys.platform == "win32":
+        environment["SystemRoot"] = os.environ["SystemRoot"]
     result = subprocess.run([sys.executable, "-B", "-c", script],
         cwd=Path(__file__).parents[1], env=environment, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
