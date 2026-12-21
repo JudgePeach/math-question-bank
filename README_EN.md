@@ -324,3 +324,13 @@ Scan the QR code with the QQ mobile app or search for group **`1107557945`** to 
     <img src="docs/images/qq-user-group.jpg" alt="QR code for MathBank QQ group 1107557945" width="320">
   </a>
 </p>
+
+### Support MathBank
+
+If MathBank saves you time preparing lessons, you can scan the code below with WeChat to support the project. Thank you!
+
+<p align="center">
+  <a href="https://github.com/JudgePeach/math-question-bank/blob/main/docs/images/wechat-appreciation.jpg">
+    <img src="docs/images/wechat-appreciation.jpg" alt="WeChat appreciation code for JudgePeach" width="360">
+  </a>
+</p>

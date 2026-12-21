@@ -324,3 +324,13 @@ python -m scripts.search_questions --seq-nums 12,34 --profile teaching --format 
     <img src="docs/images/qq-user-group.jpg" alt="MathBank QQ 交流群二维码，群号 1107557945" width="320">
   </a>
 </p>
+
+### 支持 MathBank
+
+如果 MathBank 帮你节省了备课时间，欢迎用微信扫码赞赏。感谢你的支持！
+
+<p align="center">
+  <a href="https://github.com/JudgePeach/math-question-bank/blob/main/docs/images/wechat-appreciation.jpg">
+    <img src="docs/images/wechat-appreciation.jpg" alt="判桃的微信赞赏码" width="360">
+  </a>
+</p>
