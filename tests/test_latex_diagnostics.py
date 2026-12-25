@@ -101,7 +101,8 @@ def test_answer_images_export_adjustbox_max_width_key():
     answer_sheet_tex = build_answer_sheet_latex("答题卡图片测试", "", questions)
 
     assert r"\usepackage[export]{adjustbox}" in answer_tex
-    assert r"\includegraphics[max width=0.85\linewidth]{answer.png}" in answer_tex
+    assert (r"\adjustbox{max width=\linewidth}{"
+            r"\includegraphics[max width=9.0cm,max height=6.0cm,keepaspectratio]{answer.png}}") in answer_tex
     assert r"\usepackage[export]{adjustbox}" in answer_sheet_tex
     assert r"\includegraphics[max width=3.4cm]{question.png}" in answer_sheet_tex
 

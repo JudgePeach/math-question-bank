@@ -39,10 +39,16 @@ class ResizeObserver {
 }
 function makeGrid(name, width, natural, preferred=4, imageWidth=0) {
     const classes=new Set();
+    const gridClasses=new Set(imageWidth ? ['choices-has-images'] : []);
     const grid={name,width,isConnected:true,dataset:{preferredColumns:String(preferred)},columns:4,children:[],
+        classList:{
+            contains(value){return gridClasses.has(value);},
+            toggle(value,force){if(force)gridClasses.add(value);else gridClasses.delete(value);}
+        },
         style:{setProperty(key,value) {assert.equal(key,'--choices-columns'); events.push(`set:${name}:${value}`);grid.columns=Number(value);}},
-        closest() {return null;},
+        closest(selector) {return grid.onPaper && selector.includes('.a4-paper-sheet') ? grid : null;},
         querySelectorAll(selector) {
+            if(selector===':scope > .choices-image-item img.mb-inline-image-size-auto')return grid.autoImages;
             if(selector==='.choices-math-scroll')return classes.has('choices-math-scroll')?[math]:[];
             if(selector==='.choices-content .katex')return [math];
             if(selector==='img')return image?[image]:[];
@@ -101,6 +107,13 @@ assert(!observers[0].targets.has(wide));
 short.width=200;resize(observers[0],[short]);short.isConnected=false;
 frames.shift()();
 assert.equal(observers[0].targets.size,3,'a pending detached target is pruned without laying it out');
+image.onPaper=true;
+image.autoImages=Array(4).fill(image.image);
+adaptChoicesGridLayout(host([image]));
+assert.equal(image.dataset.choiceColumns,'4','four automatic images fit the compact paper grid');
+image.autoImages.pop();
+adaptChoicesGridLayout(host([image]));
+assert.equal(image.dataset.choiceColumns,'2','mixed options return to normal width');
 '''
     node = shutil.which("node")
     assert node, "Node.js is required for option scheduling regressions"
