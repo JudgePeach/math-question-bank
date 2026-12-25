@@ -20,7 +20,11 @@ MathBank 便携包覆盖升级
 - .system_generated/
 - venv/
 
-Windows 10/11 x64 便携包内置完整 Python 与应用本地 VC++ 运行时。Mac 新版启动器优先复用题库里的可用 venv。全新安装或环境损坏时，先复用 .system_generated/runtime/ 中的专用 Python，缺失或损坏时自动从 GitHub 下载适合 Apple 芯片或 Intel 的 Python 3.15.3（约 25 MB），校验通过后解压并创建 venv。无需手动安装 Python 或 uv，系统 Python 不受影响。首次安装和依赖更新需要联网。
+Windows 10/11 x64 便携包内置完整 Python 与应用本地 VC++ 运行时。Mac 启动器优先复用题库里的可用 venv 和 .system_generated/runtime/ 中的专用 Python。缺少可用环境时，启动器会准备适合 Apple 芯片或 Intel 的 Python 3.15.3（约 25 MB），校验通过后解压并创建 venv。无需手动安装 Python 或 uv，系统 Python 不受影响。
+
+Mac 下载较慢时，在准备 Python 或安装依赖这两步看到「按回车手动选源」就按回车并输入编号，等 5 秒会自动开始。Python 可选 GitHub、npmmirror 和南京大学。依赖可选 PyPI、阿里云、华为云、上海交大、南京大学、清华。两步都能选自定义 HTTPS 源或「离线安装包」。具体文件名和准备方法见 README.md 的「下载与启动」。
+
+Windows 和 Mac 缺少 Pandoc 时，可在 Word 导出的安装窗口切换下载源。点击「停止并换源」可重新选择。也可按弹窗提示将原始 ZIP 放到启动器旁的「离线安装包」文件夹。安装成功会继续导出。
 
 Pillow 依赖与可选的 macOS Python 迁移：
 - 本次不强制更换解释器。Windows 便携包继续使用 Python 3.10；源码/macOS 项目环境使用 Python 3.11 及以上时安装 Pillow 13.0.0，Python 3.10 继续使用 12.3.0，后者的已知图片解码安全问题仍然存在。

@@ -3028,3 +3028,81 @@ def test_generated_tailwind_classes_use_configured_scales():
         )
     }
     assert used_standard_steps <= standard_steps
+
+
+def test_pandoc_source_selection_transfer_and_cooperative_switch():
+    source = _read(STATIC_JS_DIR / "paper.js")
+    helpers = source[source.index("    function resetPandocInstallModal()"):
+                     source.index("    async function generateAndDownloadWord(payload)")]
+    script = FRONTEND_TIMEOUTS + r"""
+const assert = require('node:assert/strict');
+const elements = new Map(), mirror = {};
+const document = {getElementById(id) {
+    if (!elements.has(id)) {
+        const classes = new Set();
+        elements.set(id, {id, style:{}, setAttribute(k,v){this[k]=v;}, focus(){document.activeElement=this;},
+            querySelector(){return mirror;}, classList:{
+                add(k){classes.add(k);}, remove(k){classes.delete(k);}, contains(k){return classes.has(k);},
+                toggle(k,enabled){if(enabled) classes.add(k); else classes.delete(k);}
+            }});
+    }
+    return elements.get(id);
+}};
+const window = {};
+const el = document.getElementById;
+let visible = false, stopped = false, poll;
+function setPandocModalVisible(value) {visible = value;}
+const flush = () => new Promise(resolve=>setImmediate(resolve));
+const setTimeout = (fn,ms) => { if(ms===750) poll=fn; return 1; };
+const clearTimeout = () => {};
+const requests = [];
+const platform = {download_size:40000000,filename:'pandoc-demo.zip',custom_mirror:true};
+async function fetch(url, options={}) {
+    requests.push([url,options.method || 'GET']);
+    let state;
+    if(url.endsWith('/status')) state={...platform,status:'missing'};
+    else if(url.endsWith('?source=ghproxy')) state={status:'queued',task_id:'original'};
+    else if(url.endsWith('/original/stop')) {stopped=true;state={stop_requested:true};}
+    else if(url.endsWith('/original')) state={...platform,task_id:'original',selected_source:'ghproxy',
+        status:stopped?'stopped':'downloading',progress:22,downloaded_bytes:10000000,bytes_per_second:321000};
+    else if(url.endsWith('?source=offline')) state={status:'ready'};
+    else throw Error('Unexpected URL '+url);
+    return {ok:true,json:async()=>({status:'success',pandoc:state})};
+}
+""" + helpers + r"""
+(async()=>{
+    const task=ensurePandocForWordExport();
+    await flush();
+    assert.equal(visible,true);
+    const select=el('pandocSource');
+    assert.equal(select.value,'auto');
+    assert.equal(mirror.disabled,false);
+    select.value='ghproxy';select.onchange();
+    el('pandocInstallBtn').onclick();await flush();
+    assert.equal(select.disabled,true);
+    assert.equal(el('pandocDownloaded').textContent,'已下载 10.0 MB / 40.0 MB');
+    assert.equal(el('pandocSpeed').textContent,'321 KB/s');
+    assert.equal(el('pandocProgressTrack')['aria-valuenow'],'22');
+    assert.equal(el('pandocCancelBtn').textContent,'停止并换源');
+    await el('pandocCancelBtn').onclick();
+    assert.equal(select.disabled,true,'cannot switch before cleanup');
+    poll();await flush();
+    assert.equal(select.disabled,false);
+    assert.equal(document.activeElement,select);
+    assert.equal(visible,true);
+    select.value='offline';select.onchange();
+    assert.match(el('pandocSourceHint').textContent,/pandoc-demo\.zip/);
+    el('pandocInstallBtn').onclick();
+    assert.equal(await task,true);
+    assert.equal(visible,false);
+    assert.deepEqual(requests.filter(x=>x[1]==='POST').map(x=>x[0]),[
+        '/api/runtime/pandoc/install?source=ghproxy','/api/runtime/pandoc/install/original/stop',
+        '/api/runtime/pandoc/install?source=offline']);
+    configurePandocSource({status:'unsupported'});
+    assert.equal(el('pandocInstallBtn').disabled,true);
+    assert.equal(mirror.disabled,true);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+    result = subprocess.run([shutil.which("node") or "node", "-"], input=script,
+                            cwd=PROJECT_ROOT, text=True, encoding="utf-8", capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr

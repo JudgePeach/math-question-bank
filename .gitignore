@@ -3,6 +3,7 @@
 # ==========================================
 /.taste-skill/
 /mathbank/resources/mobile-link/
+/离线安装包/
 
 # 1. 忽略本地环境变量文件（内含敏感 API Keys 和 Tokens，绝对不能公开）
 .env

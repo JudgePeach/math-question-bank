@@ -36,6 +36,88 @@ raise SystemExit(".".join(map(str, sys.version_info[:3])) != sys.argv[1])
 ' "$PYTHON_VERSION" >/dev/null 2>&1
 }
 
+choose_python_source() {
+    local choice
+    echo "选择 Python 下载源（本次启动有效）"
+    echo "  1 自动切换   2 GitHub 官方   3 npmmirror   4 南京大学"
+    echo "  5 自定义 HTTPS 镜像   6 离线安装包   0 退出"
+    while IFS= read -r -p "输入编号并回车 [1]：" choice; do
+        case "$choice" in
+            1|"") source_id=auto ;;
+            2) source_id=github ;;
+            3) source_id=npmmirror ;;
+            4) source_id=nju ;;
+            5)
+                echo "输入镜像根地址，启动器会追加 /$BUILD/文件名。请勿填写账号、密钥或查询参数。"
+                IFS= read -r -p "HTTPS 地址：" source_id || return 1 ;;
+            6) source_id=offline ;;
+            0) exit 130 ;;
+            *) continue ;;
+        esac
+        return 0
+    done
+    return 1
+}
+
+fetch_python() {
+    local source="$1" base label digest
+    case "$source" in
+        github) label="GitHub 官方"; base="https://github.com/astral-sh/python-build-standalone/releases/download" ;;
+        npmmirror) label=npmmirror; base="https://registry.npmmirror.com/-/binary/python-build-standalone" ;;
+        nju) label=南京大学; base="https://mirror.nju.edu.cn/github-release/astral-sh/python-build-standalone" ;;
+        offline)
+            echo "正在读取 离线安装包/$filename"
+            [ -f "$offline_archive" ] && /bin/cp "$offline_archive" "$archive" || return 1 ;;
+        *)
+            if ! [[ "$source" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%+/-]*)?$ ]]; then
+                echo "下载源无效，请使用不含凭据和查询参数的 HTTPS 镜像根地址。" >&2
+                return 1
+            fi
+            label="自定义镜像"; base="${source%/}" ;;
+    esac
+    if [ "$source" != offline ]; then
+        echo "正在从「${label}」下载 Python，右侧 Current Speed 为当前速度（字节/秒）…"
+        # curl's full meter includes bytes, transfer rate and estimated time.
+        /usr/bin/curl -q --fail --location --show-error --globoff \
+            --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 240 \
+            --speed-limit 1024 --speed-time 20 --max-filesize 33554432 \
+            --output "$archive" "$base/$BUILD/${filename/+/%2B}" || return 1
+    fi
+    digest=$(/usr/bin/shasum -a 256 < "$archive") || return 1
+    if [ "${digest%% *}" != "$SHA256" ]; then
+        echo "Python 安装包校验失败，已拒绝该文件。" >&2
+        return 1
+    fi
+}
+
+get_python_archive() {
+    local filename="cpython-$PYTHON_VERSION+$BUILD-$ARCH-apple-darwin-install_only_stripped.tar.gz"
+    local offline_archive="$SCRIPT_DIR/离线安装包/$filename" source_id="${MATHBANK_PYTHON_SOURCE:-auto}"
+    local interactive=false source
+    if [ -t 0 ] && [ "$MATHBANK_NO_PAUSE" != 1 ] && [ -z "$MATHBANK_PYTHON_SOURCE" ]; then
+        interactive=true
+        echo "默认先用离线包，再依次尝试 GitHub、npmmirror 和南京大学。"
+        if IFS= read -r -t 5 -p "按回车手动选源，5 秒后自动开始…" _unused; then
+            choose_python_source || return 1
+        else
+            echo
+        fi
+    fi
+    while true; do
+        if [ "$source_id" = auto ]; then
+            for source in offline github npmmirror nju; do
+                if [ "$source" = offline ] && [ ! -f "$offline_archive" ]; then continue; fi
+                fetch_python "$source" && return 0
+            done
+        else
+            fetch_python "$source_id" && return 0
+        fi
+        echo "下载 Python 失败。可换源重试，或将以下原文件放入题库目录的「离线安装包」文件夹：" >&2
+        echo "$filename" >&2
+        [ "$interactive" = true ] && choose_python_source || return 1
+    done
+}
+
 install_runtime() (
     umask 077
     # flock on the inherited descriptor stays held by this subshell, even
@@ -49,19 +131,8 @@ install_runtime() (
     trap '/bin/rm -rf -- "$stage"' EXIT
     trap 'exit 1' HUP INT TERM
     archive="$stage/python.tar.gz"
-    url="https://github.com/astral-sh/python-build-standalone/releases/download/$BUILD/cpython-$PYTHON_VERSION%2B$BUILD-$ARCH-apple-darwin-install_only_stripped.tar.gz"
-    echo "首次启动或修复环境，正在下载题库专用 Python ${PYTHON_VERSION}（约 25 MB）…"
-    /usr/bin/curl -q --fail --location --show-error --progress-bar \
-        --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 240 \
-        --retry 2 --retry-max-time 240 --output "$archive" "$url" || {
-        echo "下载 Python 失败，请检查能否访问 GitHub，联网后重新双击启动器。" >&2
-        exit 1
-    }
-    digest=$(/usr/bin/shasum -a 256 < "$archive") || exit 1
-    if [ "${digest%% *}" != "$SHA256" ]; then
-        echo "Python 安装包校验失败，已停止安装。请检查网络后重试。" >&2
-        exit 1
-    fi
+    echo "首次启动或修复环境，正在准备题库专用 Python ${PYTHON_VERSION}（约 25 MB）…"
+    get_python_archive || exit 1
     echo "正在解压并检查 Python…"
     /usr/bin/tar -xzf "$archive" -C "$stage" && runtime_works "$stage/python/bin/python3" || {
         echo "无法解压或运行 Python，请检查磁盘空间和 macOS 版本。" >&2
@@ -92,9 +163,12 @@ if find_supported_python; then
     "$PYTHON_BIN" -B -m scripts.local_launcher
     LAUNCHER_EXIT=$?
 else
-    echo "题库的 Python 环境尚未就绪。请确认题库已完整解压，所在目录允许写入。" >&2
-    LAUNCHER_EXIT=1
+    LAUNCHER_EXIT=$?
+    if [ "$LAUNCHER_EXIT" -ne 130 ]; then
+        echo "题库的 Python 环境尚未就绪。请确认题库已完整解压，所在目录允许写入。" >&2
+    fi
 fi
+if [ "$LAUNCHER_EXIT" -eq 130 ]; then exit 130; fi
 if [ "$LAUNCHER_EXIT" -ne 0 ] && [ -t 0 ] && [ "$MATHBANK_NO_PAUSE" != "1" ]; then
     read -r -n 1 -p "按任意键退出..." _unused
     echo ""

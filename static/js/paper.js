@@ -4926,16 +4926,20 @@
         if (visible) {
             modal.classList.remove('hidden');
             modal.classList.add('flex');
+            window.MathBankModal.open(modal, {
+                returnFocus: () => document.querySelector('button[onclick="exportPaperWord()"]')
+            });
             requestAnimationFrame(() => {
+                if (modal.getAttribute('aria-hidden') === 'true') return;
                 modal.classList.remove('opacity-0');
                 if (surface) surface.classList.remove('scale-95');
             });
-            modal.setAttribute('aria-hidden', 'false');
         } else {
             modal.classList.add('opacity-0');
             if (surface) surface.classList.add('scale-95');
-            modal.setAttribute('aria-hidden', 'true');
+            window.MathBankModal.close(modal);
             setTimeout(() => {
+                if (modal.getAttribute('aria-hidden') !== 'true') return;
                 modal.classList.add('hidden');
                 modal.classList.remove('flex');
             }, 200);
@@ -4958,7 +4962,53 @@
             install.innerHTML = '<i class="fa-solid fa-download mr-1.5" aria-hidden="true"></i>安装并继续导出';
         }
         if (compatibility) compatibility.disabled = false;
-        if (cancel) cancel.disabled = false;
+        if (cancel) {
+            cancel.disabled = false;
+            cancel.textContent = '取消';
+        }
+    }
+
+    function pandocBytes(bytes) {
+        if (bytes >= 1000000) return `${(bytes / 1000000).toFixed(1)} MB`;
+        if (bytes >= 1000) return `${Math.round(bytes / 1000)} KB`;
+        return `${bytes} B`;
+    }
+
+    function configurePandocSource(state) {
+        const select = document.getElementById('pandocSource');
+        if (!select) return;
+        const supported = state.status !== 'unsupported';
+        document.getElementById('pandocSourceGroup').classList.toggle('hidden', !supported);
+        document.getElementById('pandocInstallBtn').disabled = !supported;
+        select.disabled = !supported;
+        const custom = select.querySelector('option[value="custom"]');
+        custom.hidden = custom.disabled = !state.custom_mirror;
+        select.value = state.selected_source || 'auto';
+        document.getElementById('pandocDownloadSize').textContent = state.download_size
+            ? `安装包约 ${pandocBytes(state.download_size)}` : '';
+        const hints = {
+            auto: '优先使用本地安装包，缺少时依次尝试 GitHub、SourceForge 和 GH-Proxy。所有来源均校验文件。',
+            official: '仅从 Pandoc 官方 GitHub 下载。连接较慢时可改选第三方加速。',
+            ghproxy: '通过 gh-proxy.com 下载官方安装包，下载后校验大小和 SHA-256。',
+            custom: '仅使用本机配置的 HTTPS 镜像。安装前仍会校验文件。',
+            offline: `请把 ${state.filename || '当前系统对应的 Pandoc ZIP'} 放入题库目录下的「离线安装包」文件夹，无需解压。此选项不会联网。`
+        };
+        select.onchange = () => {
+            document.getElementById('pandocSourceHint').textContent = hints[select.value] || hints.auto;
+        };
+        select.onchange();
+    }
+
+    async function stopPandocDownload(taskId, button) {
+        button.disabled = true;
+        button.textContent = '正在停止…';
+        try {
+            const response = await fetch(`/api/runtime/pandoc/install/${encodeURIComponent(taskId)}/stop`, { method: 'POST' });
+            if (!response.ok) throw new Error('暂时无法停止下载，请查看当前进度。');
+            // The original poller owns the next decision and resumes this export.
+        } catch (error) {
+            if (window.showToast) window.showToast(error.message || '未能停止下载。', 'warning');
+        }
     }
 
     function updatePandocInstallProgress(state) {
@@ -4970,16 +5020,41 @@
         const compatibility = document.getElementById('pandocCompatibilityBtn');
         const cancel = document.getElementById('pandocCancelBtn');
         const percent = Math.max(0, Math.min(100, parseInt(state.progress || '0', 10)));
+        const select = document.getElementById('pandocSource');
+        if (select) {
+            if (state.selected_source && state.selected_source !== select.value) configurePandocSource(state);
+            select.disabled = true;
+        }
+        const error = document.getElementById('pandocInstallError');
+        if (error) error.classList.add('hidden');
+        const transfer = document.getElementById('pandocTransfer');
+        if (transfer) {
+            const downloading = state.status === 'downloading' && state.download_size > 0;
+            transfer.classList.toggle('hidden', !downloading);
+            transfer.classList.toggle('flex', downloading);
+            if (downloading) {
+                document.getElementById('pandocDownloaded').textContent =
+                    `已下载 ${pandocBytes(state.downloaded_bytes || 0)} / ${pandocBytes(state.download_size)}`;
+                document.getElementById('pandocSpeed').textContent = state.bytes_per_second == null
+                    ? (state.downloaded_bytes ? '正在测速…' : '正在连接…') : `${pandocBytes(state.bytes_per_second)}/s`;
+            }
+        }
         if (progress) progress.classList.remove('hidden');
         if (text) text.textContent = state.message || '正在准备 Word 可编辑公式组件…';
-        if (value) value.textContent = `${percent}%`;
+        if (value) value.textContent = `总进度 ${percent}%`;
         if (bar) bar.style.width = `${percent}%`;
+        document.getElementById('pandocProgressTrack')?.setAttribute('aria-valuenow', String(percent));
         if (install) {
             install.disabled = true;
             install.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5" aria-hidden="true"></i>正在安装…';
         }
         if (compatibility) compatibility.disabled = true;
-        if (cancel) cancel.disabled = true;
+        if (cancel) {
+            const canStop = state.status === 'downloading' && state.task_id && !state.stop_requested;
+            cancel.disabled = !canStop;
+            cancel.textContent = state.stop_requested ? '正在停止…' : canStop ? '停止并换源' : '取消';
+            cancel.onclick = canStop ? () => stopPandocDownload(state.task_id, cancel) : null;
+        }
     }
 
     function showPandocInstallError(message, reconnect = false) {
@@ -4987,6 +5062,9 @@
         const install = document.getElementById('pandocInstallBtn');
         const compatibility = document.getElementById('pandocCompatibilityBtn');
         const cancel = document.getElementById('pandocCancelBtn');
+        const select = document.getElementById('pandocSource');
+        if (select) select.disabled = reconnect;
+        document.getElementById('pandocInstallProgress')?.classList.add('hidden');
         if (error) {
             error.textContent = message || 'Word 可编辑公式组件安装失败，可重试或选择本次兼容导出。';
             error.classList.remove('hidden');
@@ -4997,12 +5075,22 @@
                 + (reconnect ? '重新连接原任务' : '重新安装');
         }
         if (compatibility) compatibility.disabled = false;
-        if (cancel) cancel.disabled = false;
+        if (cancel) {
+            cancel.disabled = false;
+            cancel.textContent = '取消';
+        }
+        if (select && !reconnect) select.focus();
     }
 
-    function waitForPandocDecision() {
+    function waitForPandocDecision(state) {
         resetPandocInstallModal();
-        setPandocModalVisible(true);
+        configurePandocSource(state);
+        if (state.status === 'stopped') {
+            document.getElementById('pandocSource')?.focus();
+            if (window.showToast) window.showToast('已停止下载，可重新选择下载源。', 'info');
+        } else {
+            setPandocModalVisible(true);
+        }
         return new Promise(resolve => {
             const install = document.getElementById('pandocInstallBtn');
             const compatibility = document.getElementById('pandocCompatibilityBtn');
@@ -5035,7 +5123,7 @@
                 const data = await response.json();
                 const state = data.pandoc || {};
                 updatePandocInstallProgress(state);
-                if (state.status === 'completed' || state.status === 'ready') return true;
+                if (['stopped', 'completed', 'ready'].includes(state.status)) return state;
                 if (state.status === 'error') {
                     const error = new Error(state.error || state.message || 'Pandoc 安装失败。');
                     error.pandocTaskTerminal = true;
@@ -5060,8 +5148,11 @@
                 if (retainedTaskId) {
                     state = { task_id: retainedTaskId };
                 } else {
+                    const source = document.getElementById('pandocSource')?.value || 'auto';
                     updatePandocInstallProgress({ progress: 0, message: '正在准备安装…' });
-                    const response = await fetch('/api/runtime/pandoc/install', { method: 'POST' });
+                    const response = source === 'auto'
+                        ? await fetch('/api/runtime/pandoc/install', { method: 'POST' })
+                        : await fetch(`/api/runtime/pandoc/install?source=${encodeURIComponent(source)}`, { method: 'POST' });
                     const data = await response.json();
                     if (!response.ok || data.status !== 'success') {
                         throw new Error(data.message || 'Pandoc 安装任务创建失败。');
@@ -5071,7 +5162,13 @@
                 if (state.status !== 'ready') {
                     if (!state.task_id) throw new Error('Pandoc 安装任务缺少标识。');
                     retainedTaskId = state.task_id;
-                    await pollPandocInstall(state.task_id);
+                    const result = await pollPandocInstall(state.task_id);
+                    if (result.status === 'stopped') {
+                        retainedTaskId = null;
+                        const decision = await waitForPandocDecision(result);
+                        if (decision !== 'install') return decision === 'compatibility';
+                        continue;
+                    }
                 }
                 setPandocModalVisible(false);
                 if (window.showToast) window.showToast('Word 可编辑公式组件已安装，正在继续导出…', 'success');
@@ -5095,15 +5192,16 @@
     }
 
     async function ensurePandocForWordExport() {
-        let response;
+        let state;
         try {
-            response = await fetch('/api/runtime/pandoc/status');
+            const response = await fetch('/api/runtime/pandoc/status');
             if (!response.ok) throw new Error('无法检查 Pandoc 状态。');
             const data = await response.json();
-            const state = data.pandoc || {};
+            state = data.pandoc || {};
             if (state.available || state.status === 'ready') return true;
             if (['queued', 'downloading', 'verifying'].includes(state.status) && state.task_id) {
                 resetPandocInstallModal();
+                configurePandocSource(state);
                 setPandocModalVisible(true);
                 updatePandocInstallProgress(state);
                 return await installPandocAndContinue(state.task_id);
@@ -5116,7 +5214,7 @@
             return false;
         }
 
-        const decision = await waitForPandocDecision();
+        const decision = await waitForPandocDecision(state);
         if (decision === 'cancel') return false;
         if (decision === 'compatibility') return true;
         return installPandocAndContinue();

@@ -1196,7 +1196,11 @@ def test_pandoc_runtime_install_api_requires_token_and_returns_task(client, monk
         "progress": 0,
         "message": "queued",
     }
-    monkeypatch.setattr("mathbank.paper_export_api.PANDOC_INSTALL_MANAGER.ensure", lambda: state)
+    sources = []
+    def ensure(source):
+        sources.append(source)
+        return state
+    monkeypatch.setattr("mathbank.paper_export_api.PANDOC_INSTALL_MANAGER.ensure", ensure)
     monkeypatch.setattr("mathbank.paper_export_api.PANDOC_INSTALL_MANAGER.snapshot", lambda: state)
 
     forbidden = client.post("/api/runtime/pandoc/install")
@@ -1208,6 +1212,10 @@ def test_pandoc_runtime_install_api_requires_token_and_returns_task(client, monk
     assert forbidden.status_code == 403
     assert accepted.status_code == 202
     assert accepted.json()["pandoc"]["task_id"] == "pandoc-task"
+    assert sources == ["auto"]
+    assert client.post("/api/runtime/pandoc/install?source=ghproxy",
+                       headers={"X-Local-Token": LOCAL_TOKEN}).status_code == 202
+    assert sources == ["auto", "ghproxy"]
     assert client.get("/api/runtime/pandoc/install/pandoc-task").json()["pandoc"] == state
     assert client.get("/api/runtime/pandoc/install/unknown").status_code == 404
 
@@ -1339,3 +1347,22 @@ def test_create_word_bundle_zip():
         assert archive.namelist() == ["高一数学月考.docx", "高一数学月考_含答案与解析.docx", "content_sources.json", "CONTENT_SOURCES.txt"]
         assert archive.read("高一数学月考.docx") == main_bytes
         assert archive.read("高一数学月考_含答案与解析.docx") == ans_bytes
+
+
+def test_pandoc_source_and_stop_reject_untrusted_or_stale_requests(client, monkeypatch):
+    from mathbank.runtime_components import PandocInstallManager
+
+    manager = PandocInstallManager()
+    manager._state.update(task_id="live", status="downloading", stage="downloading", selected_source="official")
+    monkeypatch.setattr("mathbank.paper_export_api.PANDOC_INSTALL_MANAGER", manager)
+    headers = {"X-Local-Token": LOCAL_TOKEN}
+    try:
+        route = "/api/runtime/pandoc/install"
+        assert client.post(route, params={"source": "https://example.invalid"}, headers=headers).status_code == 400
+        assert client.post(route + "/live/stop").status_code == 403
+        assert client.post(route + "/previous/stop", headers=headers).status_code == 404
+        assert not manager.snapshot().get("stop_requested")
+        assert client.post(route, params={"source": "ghproxy"}, headers=headers).json()["pandoc"]["selected_source"] == "official"
+        assert client.post(route + "/live/stop", headers=headers).json()["pandoc"]["stop_requested"]
+    finally:
+        manager._executor.shutdown()
