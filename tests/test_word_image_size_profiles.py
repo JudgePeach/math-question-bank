@@ -34,6 +34,32 @@ def _geometry_cm(shape):
     return (int(shape.width) / int(Cm(1)), int(shape.height) / int(Cm(1)))
 
 
+@pytest.mark.parametrize("dimensions,align,inline,expected_pt", [
+    ((960, 640), "bottom_right", False, 5 * 72 / 2.54),
+    ((1040, 400), "center", False, 315),
+    ((960, 640), "right", False, 116.25),
+    ((960, 640), "center", True, 165),
+    ((76, 46), "bottom_left", False, 76),
+])
+def test_word_matches_print_auto_figure_geometry(tmp_path, dimensions, align, inline, expected_pt):
+    from mathbank.word_export_helper import build_word_document
+
+    _image(tmp_path, "shape.png", dimensions)
+    text = "第一段。\n\n![图](/static/uploads/shape.png)" + ("\n\n第二段。" if inline else "")
+    data, diagnostics = build_word_document("插图", "", "quiz", [{"question": {
+        "question_type": "detailed_answer", "content": text, "figure_align": align,
+    }}], uploads_dir=tmp_path)
+    doc = Document(BytesIO(data))
+    shape, = doc.inline_shapes
+    assert shape.width.pt == pytest.approx(expected_pt, abs=.01)
+    assert shape.height.pt == pytest.approx(expected_pt * dimensions[1] / dimensions[0], abs=.01)
+    assert shape._inline.get("distR") == "0"
+    if align == "right":
+        assert doc.tables[0].rows[0]._tr.xpath("./w:trPr/w:cantSplit")
+        assert "第一段" in doc.tables[0].cell(0, 0).text
+    assert diagnostics["missing_images"] == 0
+
+
 def test_explicit_large_body_image_keeps_full_height_and_aspect_ratio(tmp_path):
     image = _image(tmp_path, "large-body.png")
     builder = _builder()

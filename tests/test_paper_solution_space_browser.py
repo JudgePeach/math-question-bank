@@ -38,8 +38,11 @@ def test_manual_input_accepts_thirty_and_preserves_control_viewport_anchor(brows
     browser.settle()
     before=browser.evaluate('document.querySelector(\'[data-solution-space-controls-qid="1"]\').getBoundingClientRect().top')
     browser.command('fill',selector,'30')
+    browser.evaluate("""document.querySelector('[data-solution-space-input="1"]').addEventListener(
+        'keydown', event => { window.__spaceEnterConsumed = event.defaultPrevented; }, {once:true}); true""")
     browser.command('press','Enter')
     browser.settle()
+    assert browser.evaluate("window.__spaceEnterConsumed === true")
     assert browser.evaluate("PaperStore.cart[0].solution_space")=='30.0'
     after=browser.evaluate('document.querySelector(\'[data-solution-space-controls-qid="1"]\').getBoundingClientRect().top')
     assert abs(after-before)<=2

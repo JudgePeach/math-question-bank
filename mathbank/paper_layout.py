@@ -52,6 +52,11 @@ def solution_space_line_count(item: dict) -> int | None:
 def paper_question_overrides(item: dict) -> dict:
     """Extract validated, optional changes that belong to one paper only."""
     overrides = {}
+    page_break = item.get("page_break_after", False)
+    if not isinstance(page_break, bool):
+        raise ValueError("题后分页须为布尔值。")
+    if page_break:
+        overrides["page_break_after"] = True
     content = item.get("content_override")
     if content is not None:
         if not isinstance(content, str) or not content.strip() or len(content) > MAX_PAPER_QUESTION_CONTENT:

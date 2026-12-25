@@ -94,6 +94,35 @@ assert.equal(afterBlank[0][1].height, 10);
 """)
 
 
+def test_manual_break_waits_for_all_answer_rows_and_coalesces_with_overflow():
+    pagination = _section("function paginatePaperBlocksByHeight(", "function getPaperBlockOuterHeight(")
+    _node("global.window = {};\n" + pagination + r"""
+const assert = require('node:assert/strict');
+const card = {type:'question', questionId:1, height:100};
+const next = {type:'question', questionId:2, height:40, breakBefore:true};
+const tail = {type:'question', questionId:3, height:60, breakBefore:true};
+const pages = paginatePaperBlocksByHeight([card, next, tail], 100, 100);
+assert.deepEqual(pages.map(p=>p.map(b=>b.questionId)), [[1], [2], [3]]);
+const long = {...card, height:160, spaceHeight:120, lineHeight:10};
+const section = {type:'section_title', height:20, sectionTop:6, breakBefore:true};
+const continued = paginatePaperBlocksByHeight([long,section,{...next,breakBefore:false}], 100, 100);
+assert.deepEqual(continued.map(p=>p.map(b=>b.type)),
+    [['question'], ['solution_space_continuation'], ['section_title','question']]);
+assert.equal(continued[0][0].allocatedSpaceHeight,60);
+assert.equal(continued[1][0].height,60);
+assert.equal(continued[2][0].trimTop,6);
+assert.equal(paginatePaperBlocksByHeight([section], 100, 100)[0][0].height,20);
+// The figure's trailing gap may shrink at the page edge. The requested
+// answer space itself must be retained, including an actual overflow.
+const withFigure = {...card, height:103, spaceHeight:45, minimumFirstSpaceHeight:30, figureClearance:4};
+const near = paginatePaperBlocksByHeight([withFigure,next],100,100);
+assert.equal(near.length,2);
+assert.equal(near[0][0].allocatedSpaceHeight,45);
+assert.equal(near[0][0].bottomLeading,3);
+assert.equal(paginatePaperBlocksByHeight([{...withFigure,height:105},next],100,100).length,3);
+""")
+
+
 def test_late_callbacks_keep_new_observer_and_pause_during_drag():
     setup = _section("let resizeObserver = null;", "\n        }\n\n        // 恢复更新前")
     _node(r"""

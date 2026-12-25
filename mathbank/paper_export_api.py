@@ -114,6 +114,8 @@ def prepare_paper_export_questions(
             export_item["solution_space"] = overrides["solution_space"]
         if "solution_space_lines" in overrides:
             export_item["solution_space_lines"] = overrides["solution_space_lines"]
+        if overrides.get("page_break_after"):
+            export_item["page_break_after"] = True
         questions_data.append(export_item)
     return questions_data
 

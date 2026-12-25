@@ -214,6 +214,78 @@ def test_paired_answer_print_uses_paper_edits_and_preserves_a4(browser, tmp_path
     browser.evaluate("window.dispatchEvent(new Event('afterprint')); true")
 
 
+def test_printed_images_keep_their_bounds_without_card_shadows(browser, tmp_path):
+    browser.command("set", "viewport", "1440", "960")
+    # Distinct source dimensions identify each original in the PDF, even if
+    # Chromium paints a floated diagram before the preceding question.
+    sizes = {
+        "option": (620, 710), "body": (1450, 1190), "side": (1550, 1200),
+        "wide": (2100, 700), "tall": (700, 2100), "tiny": (80, 60),
+        "table": (800, 1600), "preset": (1600, 900), "tikz": (1200, 1200), "quiz": (1800, 740),
+    }
+    for name, size in sizes.items():
+        image = Image.new("RGB", size, "white")
+        ImageDraw.Draw(image).line((0, 0, *size), fill="black", width=4)
+        image.save(browser.root / "static" / "uploads" / f"print-{name}.png")
+    images = {name: f"![{name}](/static/uploads/print-{name}.png)" for name in sizes}
+    options = (r"\item " + images["option"]) * 4
+    _add_questions(browser, [
+        {"question_type": "single_choice", "content": r"选择图形。\begin{choices}" + options + r"\end{choices}",
+         "answer_markdown": "选甲。"},
+        {"question_type": "detailed_answer", "figure_align": "right", "figure_align_custom": "true",
+         "content": f"图一。{images['body']}图二。{images['preset']}试证明。{images['side']}",
+         "image_layouts": json.dumps({"print-preset.png": {"align": "right", "size": "medium"}}),
+         "answer_markdown": "\n\n".join([
+             "作图。", images["wide"], images["tall"], images["tiny"],
+             "| 情形 | 图形 |\n| --- | --- |\n| 一 | " + images["table"] + " |",
+             "按原图验证。", images["preset"], "补充图。",
+         ]),
+         "answer_tikz_assets": json.dumps([{"id": "answer-tikz", "image_path": "/static/uploads/print-tikz.png",
+                                          "tikz_code": r"\begin{tikzpicture}\draw (0,0)--(1,1);\end{tikzpicture}"}])},
+        {"question_type": "detailed_answer", "content": "请读图。" + images["quiz"], "answer_markdown": "略。"},
+    ])
+    stem = ["option"] * 4 + ["body", "preset", "side", "quiz"]
+    solution = ["wide", "tall", "tiny", "table", "preset", "tikz"]
+    px_per_cm = 96 / 2.54
+    caps = {
+        "option": (3 * px_per_cm, 3 * px_per_cm), "body": (220, 180), "side": (155, 135),
+        "wide": (420, 300), "tall": (200, 170), "tiny": (200, 170), "tikz": (200, 170),
+        "table": (220, 4 * px_per_cm), "preset": (8 * px_per_cm, 6 * px_per_cm), "quiz": (420, 300),
+    }
+    for index, (button, expected) in enumerate([(QUESTIONS, stem), (ANSWERS, stem + solution), (ANSWERS, solution)], 1):
+        if index == 3:
+            browser.command("set", "viewport", "375", "900")
+            _select_answers_only(browser)
+            browser.command("click", "#togglePaperMetaBtn")
+        _click_print(browser, button)
+        browser.command("wait", "--fn", f"window.__printCalls === {index}")
+        assert browser.evaluate("""[...document.querySelectorAll('#a4PaperPreviewSheet img, #paperPrintOutput img')]
+            .every(img => getComputedStyle(img).boxShadow === 'none' && getComputedStyle(img).borderRadius === '0px')""")
+        assert browser.evaluate("document.querySelectorAll('#paperPrintOutput img').length") == len(expected)
+        path = tmp_path / f"print-{index}.pdf"
+        _print_chromium_page_to_pdf(browser, path)
+        with pymupdf.open(path) as pdf:
+            originals = {size: name for name, size in sizes.items()}
+            printed = []
+            for page in pdf:
+                for info in page.get_image_info():
+                    # A box shadow is a separate raster in the print output.
+                    name = originals[info["width"], info["height"]]
+                    printed.append(name)
+                    box = pymupdf.Rect(info["bbox"])
+                    assert page.rect.contains(box)
+                    width, height = sizes[name]
+                    scale = min(1, caps[name][0] / width, caps[name][1] / height) * 72 / 96
+                    assert (box.width, box.height) == pytest.approx((width * scale, height * scale), abs=1), name
+                    if name in ("preset", "quiz"):
+                        # Only the student layout reserves a 160px side column,
+                        # a 12px gap and 4px padding for the entire stem.
+                        inset = (160 + 12 + 4) * 72 / 96 if button == QUESTIONS and name == "preset" else 0
+                        assert box.x1 == pytest.approx(page.rect.width - 72 - inset, abs=1)
+            assert sorted(printed) == sorted(expected)
+        browser.evaluate("window.dispatchEvent(new Event('afterprint')); true")
+
+
 def test_browser_answer_preference_survives_loading_another_paper_and_refresh(browser):
     _add_questions(browser, [{"content": "导出偏好测试题", "question_type": "single_choice",
                               "answer_markdown": "选择甲。"}])

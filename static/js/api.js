@@ -967,6 +967,9 @@
                 imageRootStyle.setProperty(`--mb-image-body-${size}-height`, `${bounds[1]}cm`);
             });
             imageRootStyle.setProperty('--mb-image-table-max-height', `${window.ImageLayoutTools.limitsCm.tableMaxHeight}cm`);
+            const [choiceWidth, choiceHeight] = window.ImageLayoutTools.limitsCm.compactChoice;
+            imageRootStyle.setProperty('--mb-image-choice-width', `${choiceWidth}cm`);
+            imageRootStyle.setProperty('--mb-image-choice-height', `${choiceHeight}cm`);
         }
         const FigureLayoutState = {
             align: 'right',

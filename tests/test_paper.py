@@ -310,6 +310,55 @@ def test_exam_19_and_answer_sheet_generation(client, db_session):
     assert sheet_pdf_res.status_code == 200
     assert sheet_pdf_res.headers.get("content-type") == "application/pdf"
 
+def test_manual_breaks_survive_reopen_and_follow_print_order(client, db_session):
+    from docx import Document
+
+    questions = [
+        Question(content=stem, question_type=kind, answer_markdown="解答完成。")
+        for stem, kind in (
+            ("甲题", "detailed_answer"), ("乙题", "fill_in_blank"), ("丙题", "detailed_answer"),
+        )
+    ]
+    db_session.add_all(questions)
+    db_session.commit()
+    headers = {"X-Local-Token": LOCAL_TOKEN}
+    # Print the fill-in section first. Mark both a section boundary and an
+    # internal break, plus a stale end marker left after reordering.
+    payload = {
+        "title": "分页测试", "paper_type": "quiz",
+        "questions": [{"id": q.id, "page_break_after": True} for q in questions],
+    }
+    payload["questions"][0]["solution_space_lines"] = 3
+    saved = client.post("/api/paper/save", json=payload, headers=headers)
+    assert saved.status_code == 200
+    detail = client.get(f"/api/papers/{saved.json()['paper_id']}").json()["data"]
+    assert all(row["page_break_after"] is True for row in detail["questions"])
+    assert detail["questions"][0]["solution_space_lines"] == 3
+
+    response = client.post("/api/paper/export/tex", json=detail, headers=headers)
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        for name in ("试卷正文.tex", "参考答案与解析.tex"):
+            source = archive.read(name).decode().split(r"\begin{document}", 1)[1]
+            fill, first, second = source.split("\n\\newpage\n")
+            assert "乙题" in fill and "解答题" not in fill
+            assert "解答题" in first and "甲题" in first and "丙题" in second
+            if name == "试卷正文.tex":
+                assert r"\mathbanksolutionlines{3}" in first
+            else:
+                assert "解答完成" in first
+    word = client.post("/api/paper/export/word", json={**detail, "as_single_docx": True}, headers=headers)
+    assert word.status_code == 200
+    doc = Document(io.BytesIO(word.content))
+    starts = [i for i, p in enumerate(doc.paragraphs) if p.paragraph_format.page_break_before]
+    assert len(starts) == 2 and "解答题" in doc.paragraphs[starts[0]].text
+    assert doc.paragraphs[starts[1]].text == "3. （5\u00a0分）"
+    assert doc.paragraphs[starts[1] + 1].text == "丙题"
+    payload["questions"][0]["page_break_after"] = "false"
+    for endpoint in ("save", "export/pdf"):
+        assert client.post(f"/api/paper/{endpoint}", json=payload, headers=headers).status_code == 400
+
+
 def test_solution_space_latex_generation():
     from mathbank.paper_helper import build_latex_document
     questions_data_65 = [{

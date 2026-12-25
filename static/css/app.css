@@ -958,10 +958,10 @@ html.init-ws-paper #appNavPaper {
     min-width: 794px;
     max-width: 794px;
     height: 1123px;
-    min-height: 1123px;
+    min-height: 297mm;
     padding: 96px;
     flex: 0 0 auto;
-    border-inline-width: 0;
+    border-width: 0;
     background-color: #ffffff !important;
     color: #0f172a !important;
     border-color: #cbd5e1 !important;
@@ -987,9 +987,28 @@ html.init-ws-paper #appNavPaper {
     transform-origin: top left;
 }
 
+.paper-preview-page > .a4-paper-sheet[data-paper-manual-start]::before {
+    content: '手动分页';
+    position: absolute;
+    right: 96px;
+    top: 46px;
+    color: #526b87;
+    font: 12px/1.5 Inter, sans-serif;
+    letter-spacing: .05em;
+}
+
 .a4-paper-sheet,
 .a4-paper-sheet .font-serif { font-family: "Times New Roman", "Songti SC", SimSun, serif; }
 .a4-paper-sheet .title-header-group { margin-bottom: 8px; }
+.a4-paper-sheet .title-header-group:has(.canvas-meta-subtitle:empty) { padding-bottom: 9px; }
+.a4-paper-sheet :is(.paper-secret-mark, .paper-exam-summary, .paper-exam-notice) {
+    font-size: var(--paper-body-size, 14px);
+    line-height: var(--paper-body-leading, 28.392px);
+}
+.paper-secret-mark { margin-bottom: 16pt; }
+.paper-exam-summary { margin-top: 10pt; margin-bottom: 7pt; }
+.paper-exam-notice { margin-top: 12.5pt; margin-bottom: 16pt; }
+.paper-exam-notice li { margin-top: 8pt; text-indent: 2.25em; }
 .a4-paper-sheet .paper-page-content { display: flow-root; }
 .a4-paper-sheet .canvas-meta-title {
     font-size: var(--paper-title-size, 24px);
@@ -1063,14 +1082,28 @@ html.init-ws-paper #appNavPaper {
 #paperPrintOutput .paper-print-answer-content .choices-math-scroll { max-width: none; }
 .paper-print-answer-content :is(.katex-display, tr, img) { page-break-inside: avoid; break-inside: avoid; }
 .paper-print-answer-content table { display: table; margin-inline: auto; box-shadow: none; }
+.dark .a4-paper-sheet .paper-question-content :is(table, th, td),
 #paperPrintOutput .paper-print-answer-content :is(table, th, td) {
     color: inherit !important;
     background: #fff !important;
     border-color: #aaa !important;
 }
 .paper-print-answer-content :is(th, td, pre) { white-space: pre-wrap; }
-.paper-print-answer-content img { max-width: 100%; max-height: 175mm; border: 0; box-shadow: none; }
-.paper-print-answer-content > img { display: block; margin: 8px auto; }
+/* Measure the same unframed artwork on the sheet and in its print copy. */
+.a4-paper-sheet img, .paper-print-answer-content img {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    width: auto;
+    height: auto;
+}
+#paperPrintOutput img { transition: none; transform: none; }
+.paper-print-answer-content > img { display: block; margin: .4em auto; }
+.paper-print-answer-content .mb-inline-image { margin-block: .4em; break-inside: avoid; }
+/* Cells and choice grids already supply their own vertical padding. */
+:is(.a4-paper-sheet, .paper-print-answer-content) :is(td, th, .choices-image-item) .mb-inline-image {
+    margin-block: 0;
+}
 
 @media print {
     html.printing-paper,
@@ -1095,7 +1128,7 @@ html.init-ws-paper #appNavPaper {
         height: 295mm;
         overflow: hidden;
     }
-    .paper-print-page + .paper-print-page { page-break-before: always; break-before: page; }
+    .paper-print-page + .paper-print-page, .paper-print-new-page { page-break-before: always; break-before: page; }
     #paperPrintOutput .a4-paper-sheet {
         margin: 0;
         border-color: transparent !important;
@@ -1114,7 +1147,7 @@ html.init-ws-paper #appNavPaper {
         border-color: transparent !important;
         background-color: transparent !important;
     }
-    #paperPrintOutput :is(.paper-figure-image, table) { box-shadow: none !important; }
+    #paperPrintOutput :is(img, table) { box-shadow: none !important; }
 }
 
 /* The page budget includes printed material. Editing controls stay overlays. */
@@ -1133,14 +1166,41 @@ html.init-ws-paper #appNavPaper {
     margin-bottom: 7px;
     border-block-width: 0;
 }
-.a4-paper-sheet .paper-q-item--continued { margin-bottom: 0; border-bottom-width: 0; }
+.a4-paper-sheet .paper-q-item.paper-q-item--continued { margin-bottom: 0; border-bottom-width: 0; }
 .paper-question-continuation--end { padding-block-end: 7px; }
 .paper-question-continuation:not(.paper-written-question) > .paper-question-content {
     margin-inline-start: var(--paper-paragraph-indent);
 }
-.paper-stacked-figure { position: relative; padding-block-start: 3px; line-height: 0; }
+.paper-stacked-figure { position: relative; padding-block-start: 2pt; line-height: 0; }
 .paper-stacked-figure > img { vertical-align: top; }
 .paper-stacked-figure-tools { position: absolute; inset-inline-end: 0; bottom: 0; line-height: normal; }
+.a4-paper-sheet .paper-question-content img {
+    transform: none;
+    transition: none;
+}
+.paper-figure-group { vertical-align: top; line-height: 0; }
+.paper-figure-group > .flex { align-items: flex-end; column-gap: .25em; }
+.a4-paper-sheet .paper-lower-figure { margin: 0; padding-block: 4px 1em; line-height: 0; }
+.a4-paper-sheet .paper-q-item:has(.paper-lower-figure) { margin-bottom: .825em; }
+.a4-paper-sheet .paper-q-item:has(.paper-stacked-figure) { margin-bottom: 1.05em; }
+.a4-paper-sheet .paper-q-item:has(.paper-side-figure) { margin-bottom: calc(1em + 1px); }
+.a4-paper-sheet .paper-side-figure { margin: 0; }
+.paper-side-figure > .shrink-0 { line-height: 0; }
+.paper-written-question .paper-side-figure > .shrink-0 { margin-top: calc(-1 * var(--paper-body-leading, 28.392px) + 1.3em); }
+.a4-paper-sheet .paper-question-content .mb-inline-image:not(:is(td, th, .choices-grid) *) {
+    margin: 0; padding-block: 10px 21px; line-height: 0;
+}
+.a4-paper-sheet .paper-question-content .mb-inline-image:not(:is(td, th, .choices-grid) *) > img { vertical-align: top; }
+.a4-paper-sheet .solution-space-zone [data-solution-space-figure] { top: 0; max-width: 100%; line-height: 0; }
+.a4-paper-sheet .solution-space-zone .left-3 { left: 0; }
+.a4-paper-sheet .solution-space-zone .right-3 { right: 0; }
+.a4-paper-sheet .solution-space-zone:has([data-solution-space-figure]) { margin-top: 12px; }
+.a4-paper-sheet .paper-q-item:has([data-solution-space-figure]) { padding-bottom: 9px; margin-bottom: .825em; }
+.paper-stacked-figure-tools { opacity: 0; }
+:is(.paper-figure-group, .paper-stacked-figure):is(:hover, :focus-within) > .paper-stacked-figure-tools { opacity: 1; }
+@media print {
+    .paper-stacked-figure-tools { display: none !important; }
+}
 .paper-question-number { flex: 0 0 var(--paper-paragraph-indent); padding-inline-end: .7em; text-align: right; }
 .paper-question-content .katex { font-size: 1em; }
 .paper-stem-paragraph, .paper-question-content .paper-subquestion { line-break: strict; }
@@ -1322,10 +1382,17 @@ html.init-ws-paper #appNavPaper {
 .paper-canvas-toolbar:focus-within { opacity: 1; }
 
 .paper-canvas-toolbar {
+    line-height: 1.35;
     background-color: rgba(255, 255, 255, 0.95);
     border: 1px solid rgba(203, 213, 225, 0.8);
     color: #64748b;
 }
+.a4-paper-sheet .paper-q-item > .paper-canvas-toolbar {
+    top: 0;
+    font-size: 12px;
+    padding-block: 2px;
+}
+.a4-paper-sheet .paper-canvas-toolbar .toolbar-btn { min-height: 22px; }
 
 .paper-canvas-toolbar .toolbar-label,
 .paper-canvas-toolbar .toolbar-btn {
@@ -1340,6 +1407,12 @@ html.init-ws-paper #appNavPaper {
 .paper-canvas-toolbar .toolbar-btn:focus-visible {
     outline: 2px solid currentColor;
     outline-offset: 1px;
+}
+.paper-canvas-toolbar .paper-break-action { white-space: nowrap; }
+.paper-canvas-toolbar .paper-break-action[aria-pressed="true"] {
+    color: #fff !important;
+    background: #285e86;
+    border-radius: 4px;
 }
 
 .dark .paper-canvas-toolbar {
@@ -3213,9 +3286,21 @@ main {
 div.mb-inline-image-align-left { text-align: left; max-width: 100%; }
 div.mb-inline-image-align-center { text-align: center; max-width: 100%; }
 div.mb-inline-image-align-right { text-align: right; max-width: 100%; }
+/* Automatic Markdown images and unwrapped legacy/TikZ previews start at
+   the body-image size. Explicit presets and detached figures keep their caps. */
+:where(.a4-paper-sheet, .paper-print-answer-content) img.mb-inline-image-size-auto,
+.paper-print-answer-content > img {
+    max-width: min(100%, 220px);
+    max-height: 180px;
+}
+.paper-compact-choices[data-choice-columns="4"] img.mb-inline-image-size-auto {
+    max-width: min(100%, var(--mb-image-choice-width, 3cm));
+    max-height: var(--mb-image-choice-height, 3cm);
+}
 img.mb-inline-image-size-small { max-width: min(100%, var(--mb-image-body-small-width, 5cm)); max-height: var(--mb-image-body-small-height, 4.2cm); }
 img.mb-inline-image-size-medium { max-width: min(100%, var(--mb-image-body-medium-width, 8cm)); max-height: var(--mb-image-body-medium-height, 6cm); }
 img.mb-inline-image-size-large { max-width: min(100%, var(--mb-image-body-large-width, 10.5cm)); max-height: var(--mb-image-body-large-height, 7.5cm); }
+:is(.a4-paper-sheet, .paper-print-answer-content) :is(td, th) img,
 td img.mb-inline-image-size-small, td img.mb-inline-image-size-medium,
 td img.mb-inline-image-size-large { max-height: var(--mb-image-table-max-height, 4cm); }
 #editorFigureLayoutPopover button { min-height: 44px; }
