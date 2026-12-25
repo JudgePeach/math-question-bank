@@ -286,9 +286,9 @@ def launcher_lock(state_dir: Path, timeout: float = 60, *, filename="launcher.lo
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
-def run_checked(command, root: Path, message: str) -> None:
+def run_checked(command, root: Path, message: str, environment: dict[str, str] | None = None) -> None:
     try:
-        result = subprocess.run(command, cwd=root, check=False)
+        result = subprocess.run(command, cwd=root, check=False, env=environment)
     except OSError as exc:
         raise LauncherError(f"{message}：{exc}") from exc
     if result.returncode:
@@ -353,6 +353,43 @@ def prepare_python(root: Path) -> tuple[Path, Path | None]:
     return python, backup
 
 
+def _install_mac_dependencies(root: Path, python: Path, command: list[str]) -> None:
+    from mathbank.download_sources import (
+        initial_pypi_choice, pip_environment, prompt_for_pypi, pypi_attempts,
+    )
+
+    # Keep pip attached to the terminal for its native progress and speed meter.
+    # Older pip ignores hashes on constraints. Put the hashes on the actual
+    # requirements, with the shared lock constraining the selected versions.
+    command += [
+        "--only-binary=:all:", "--require-hashes", "--no-input", "--progress-bar", "on",
+        "-r", str(root / "mathbank" / "resources" / "macos-wheels.txt"),
+        "-c", str(root / "requirements.txt"),
+    ]
+    choice, interactive = initial_pypi_choice()
+    while True:
+        try:
+            attempts = pypi_attempts(choice, root, python)
+        except ValueError as exc:
+            raise LauncherError(f"MATHBANK_PYPI_SOURCE 无效。{exc}") from exc
+        for index, (label, options) in enumerate(attempts, 1):
+            print(f"正在从「{label}」安装依赖（{index}/{len(attempts)}）…", flush=True)
+            try:
+                run_checked(
+                    [*command, *options, *(["--retries", "1"] if len(attempts) > 1 else [])],
+                    root, "依赖安装失败，请检查网络、下载源和剩余磁盘空间",
+                    pip_environment() if options else None,
+                )
+                return
+            except LauncherError as exc:
+                if isinstance(exc.__cause__, OSError):
+                    raise
+                if index == len(attempts) and not interactive:
+                    raise
+                print(f"「{label}」安装失败，请查看上方错误。")
+        choice = prompt_for_pypi()
+
+
 def ensure_dependencies(root: Path, python: Path) -> None:
     print("正在检查 Python 依赖包...")
     portable = os.environ.get("MATHBANK_PORTABLE_RUNTIME") == "1"
@@ -372,13 +409,14 @@ def ensure_dependencies(root: Path, python: Path) -> None:
         installed = ""
     if installed == digest and environment_works(python, IMPORT_CHECK, root):
         return
-    print("正在安装或更新项目需要的依赖包（需要联网）...")
+    print("正在安装或更新项目需要的依赖包...", flush=True)
     command = [str(python), "-m", "pip", "install", "--disable-pip-version-check"]
     if sys.platform == "darwin":
         if not environment_works(python, "import pip", root):
             run_checked([str(python), "-m", "ensurepip", "--upgrade"], root, "恢复项目 pip 失败")
-        command.append("--only-binary=:all:")
-    run_checked([*command, "-r", str(requirements)], root, "依赖安装失败，请检查网络和软件包下载源后重试")
+        _install_mac_dependencies(root, python, command)
+    else:
+        run_checked([*command, "-r", str(requirements)], root, "依赖安装失败，请检查网络和软件包下载源后重试")
     run_checked([str(python), "-c", IMPORT_CHECK], root, "依赖包仍无法正常导入")
     # This cache is a convenience, not a prerequisite for running the app.
     with contextlib.suppress(OSError):

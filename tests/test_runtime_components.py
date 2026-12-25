@@ -26,9 +26,10 @@ def _pandoc_archive(binary_name: str = "pandoc") -> bytes:
 
 def test_source_order_prefers_official_then_sourceforge():
     sources = runtime_components._source_urls("pandoc-test.zip")
-    assert [item[0] for item in sources] == ["official", "sourceforge"]
+    assert [item[0] for item in sources] == ["official", "sourceforge", "ghproxy"]
     assert sources[0][1].startswith("https://github.com/jgm/pandoc/releases/download/")
     assert sources[1][1].startswith("https://sourceforge.net/projects/pandoc.mirror/")
+    assert sources[2][1] == "https://gh-proxy.com/" + sources[0][1]
 
 
 def test_safe_members_rejects_path_traversal():
@@ -76,6 +77,8 @@ def test_download_resumes_after_incomplete_connection(monkeypatch, tmp_path):
             self._chunks = iter(chunks)
             self.status = status
             self.headers = {"Content-Length": str(length)}
+            if status == 206:
+                self.headers["Content-Range"] = "bytes 3-5/6"
 
         def __enter__(self):
             return self
@@ -104,7 +107,7 @@ def test_download_resumes_after_incomplete_connection(monkeypatch, tmp_path):
         requests.append((request.headers, timeout))
         return next(responses)
 
-    monkeypatch.setattr(runtime_components.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(runtime_components.urllib.request.OpenerDirector, "open", lambda _, *a, **kw: fake_urlopen(*a, **kw))
     destination = tmp_path / "pandoc.zip"
 
     runtime_components._download(
@@ -340,7 +343,8 @@ def test_failed_rollback_preserves_previous_component_backup(isolated_installer,
 def test_manager_does_not_report_ready_or_start_another_task_during_finalization(monkeypatch):
     manager = runtime_components.PandocInstallManager()
     manager._state.update(task_id="test", status="queued")
-    def install(progress):
+    def install(progress, *, source, transfer):
+        assert source == "auto"
         progress(100, "ready", None)
         assert manager.snapshot()["status"] == "verifying"
         assert manager.snapshot()["progress"] == 99
@@ -423,3 +427,160 @@ def test_native_pandoc_install_in_unicode_path(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime_components, "_download", no_network)
     assert runtime_components._install_pandoc(lambda *_: None) == binary
     runtime_components._smoke_pandoc(binary)
+
+
+def test_source_menu_and_custom_mirror_are_limited_to_local_configuration(monkeypatch):
+    monkeypatch.setattr(runtime_components, "find_usable_pandoc", lambda: None)
+    monkeypatch.setattr(runtime_components, "_platform_key", lambda: "windows-x86_64")
+    monkeypatch.setenv("MATHBANK_PANDOC_MIRROR", "https://school.example.org:8443/pandoc/")
+    status = runtime_components.pandoc_status()
+    filename = status["filename"]
+    assert filename.endswith("windows-x86_64.zip")
+    assert status["custom_mirror"] and "school.example.org" not in str(status)
+    assert runtime_components._selected_sources(filename, "custom") == [
+        ("custom", f"https://school.example.org:8443/pandoc/{runtime_components.PANDOC_VERSION}/{filename}")
+    ]
+    for key in ("official", "sourceforge", "ghproxy"):
+        assert runtime_components._selected_sources(filename, key) == [
+            (key, dict(runtime_components._source_urls(filename))[key])
+        ]
+    monkeypatch.setenv("MATHBANK_PANDOC_MIRROR", "https://user:secret@example.com/archives")
+    with pytest.raises(runtime_components.PandocInstallError) as caught:
+        runtime_components._selected_sources(filename, "custom")
+    assert "secret" not in str(caught.value)
+    with pytest.raises(ValueError):
+        runtime_components.PANDOC_INSTALL_MANAGER.ensure("https://unlisted.example.org")
+    with pytest.raises(runtime_components.PandocInstallError, match="HTTPS"):
+        runtime_components._HTTPSRedirect().redirect_request(None, None, 302, "", {}, "http://example.org/")
+
+
+@pytest.mark.parametrize("source", ["auto", "offline"])
+def test_verified_offline_zip_needs_no_connection(isolated_installer, monkeypatch, source):
+    root, asset, payload = isolated_installer
+    directory = root.parent / "离线安装包"
+    directory.mkdir(parents=True)
+    local = directory / asset["filename"]
+    local.write_bytes(payload)
+    monkeypatch.setattr(runtime_components, "PANDOC_OFFLINE_DIR", directory)
+    monkeypatch.setattr(runtime_components, "_download", lambda *_a, **_kw: pytest.fail("unwanted network"))
+    stages = []
+    path = runtime_components._install_pandoc(lambda *step: stages.append(step), source=source)
+    assert (0, "checking_offline", "offline") in stages
+    assert local.read_bytes() == payload == (root / "downloads" / asset["filename"]).read_bytes()
+    assert path.read_bytes() == b"fake-pandoc"
+
+
+@pytest.mark.parametrize("bad", ["missing", "size", "hash"])
+def test_offline_never_leaks_to_network_or_replaces_user_file(isolated_installer, monkeypatch, bad):
+    root, asset, payload = isolated_installer
+    directory = root.parent / "离线安装包"
+    directory.mkdir(parents=True)
+    local = directory / asset["filename"]
+    monkeypatch.setattr(runtime_components, "PANDOC_OFFLINE_DIR", directory)
+    monkeypatch.setattr(runtime_components, "_download", lambda *_a, **_kw: pytest.fail("unwanted network"))
+    if bad != "missing":
+        local.write_bytes(b"x" * (len(payload) if bad == "hash" else 10))
+    with pytest.raises(runtime_components.PandocInstallError, match={"missing": "离线安装包", "size": "大小", "hash": "SHA-256"}[bad]):
+        runtime_components._install_pandoc(lambda *_: None, source="offline")
+    assert not list(root.rglob("*.partial")) and not list(root.rglob("pandoc"))
+    assert local.exists() is (bad != "missing")
+
+
+def test_only_pinned_proxy_used_and_current_archive_checked(isolated_installer, monkeypatch):
+    root, asset, payload = isolated_installer
+    monkeypatch.setattr(runtime_components, "_source_urls", lambda _: (
+        ("official", "https://a.invalid/asset"), ("ghproxy", "https://b.invalid/asset")))
+    calls, transfers = [], []
+    def fetch(url, dest, *, expected_size, progress):
+        calls.append(url)
+        assert expected_size == len(payload)
+        dest.write_bytes(payload)
+        progress(len(payload))
+    monkeypatch.setattr(runtime_components, "_download", fetch)
+    runtime_components._install_pandoc(lambda *_: None, source="ghproxy", transfer=lambda *step: transfers.append(step))
+    assert calls == ["https://b.invalid/asset"]
+    assert transfers == [(len(payload), len(payload))]
+    assert (root / "downloads" / asset["filename"]).read_bytes() == payload
+
+
+def test_download_speed_stall_restart_and_verification_reset(monkeypatch):
+    manager = runtime_components.PandocInstallManager()
+    manager._state.update(task_id="a", status="queued")
+    now = [100.0]
+    monkeypatch.setattr(runtime_components.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(runtime_components, "_append_install_log", lambda _: None)
+    try:
+        manager._progress("a", 0, "downloading", "official")
+        now[0] += 1
+        manager._transfer("a", 1000, 5000)
+        assert manager.snapshot()["bytes_per_second"] == 1000
+        now[0] += 3.5
+        assert manager.snapshot()["bytes_per_second"] == 0
+        manager._transfer("a", 0, 5000)
+        assert manager.snapshot()["bytes_per_second"] is None
+        now[0] += 1
+        manager._transfer("a", 2000, 5000)
+        manager._transfer("unrelated", 99, 999)
+        assert manager.snapshot()["bytes_per_second"] == 2000
+        manager._progress("a", 0, "downloading", "ghproxy")
+        assert manager.snapshot()["downloaded_bytes"] == 0
+        assert manager.snapshot()["bytes_per_second"] is None
+        manager._progress("a", 89, "hashing", "ghproxy")
+        assert manager.stop_download("a")["status"] == "verifying"
+        manager._progress("a", 99, "checking_install", None)
+        assert not manager.snapshot().get("stop_requested")
+    finally:
+        manager._executor.shutdown()
+
+
+def test_switch_waits_for_cleanup_and_cannot_start_a_second_install(isolated_installer, monkeypatch):
+    root, asset, payload = isolated_installer
+    manager = runtime_components.PandocInstallManager()
+    manager._state.update(task_id="first", status="queued", selected_source="official")
+    attempts = []
+    def download(url, dest, *, progress, **_kwargs):
+        attempts.append(url)
+        dest.write_bytes(payload[:8])
+        progress(8)
+        assert manager.stop_download("wrong-task") is None
+        assert manager.stop_download("first")["stop_requested"]
+        assert manager.ensure("offline")["task_id"] == "first"
+        progress(9)
+        pytest.fail("stop should interrupt this transfer")
+    monkeypatch.setattr(runtime_components, "_download", download)
+    try:
+        manager._run("first", "official")
+        assert manager.snapshot()["status"] == "stopped"
+        assert len(attempts) == 1 and not list(root.rglob("*.partial"))
+        assert not (root / "downloads" / asset["filename"]).exists()
+        directory = root.parent / "离线安装包"
+        directory.mkdir()
+        (directory / asset["filename"]).write_bytes(payload)
+        monkeypatch.setattr(runtime_components, "PANDOC_OFFLINE_DIR", directory)
+        monkeypatch.setattr(runtime_components, "pandoc_status", lambda: {
+            "available": False, "download_size": len(payload), "filename": asset["filename"],
+        })
+        retry = manager.ensure("offline")
+        assert retry["task_id"] != "first" and retry["selected_source"] == "offline"
+        assert manager.stop_download("first") is None
+        manager._executor.shutdown(wait=True)
+        assert manager.snapshot()["status"] == "completed"
+        assert len(attempts) == 1
+    finally:
+        manager._executor.shutdown(wait=True)
+
+
+def test_404_advances_to_next_source_without_repeating(isolated_installer, monkeypatch):
+    _, asset, payload = isolated_installer
+    calls = []
+    monkeypatch.setattr(runtime_components, "_source_urls", lambda _: (
+        ("official", "https://official"), ("sourceforge", "https://missing"), ("ghproxy", "https://backup")))
+    def download(url, dest, **_kwargs):
+        calls.append(url)
+        if url.endswith("backup"):
+            dest.write_bytes(payload)
+        else:
+            raise urllib.error.HTTPError(url, 404, "not found", {}, None)
+    monkeypatch.setattr(runtime_components, "_download", download)
+    assert runtime_components._verified_archive(asset, lambda *_: None).read_bytes() == payload
+    assert calls == ["https://official", "https://missing", "https://backup"]

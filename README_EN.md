@@ -20,11 +20,30 @@ For a first installation, download the [latest release](https://github.com/Judge
 | Download | Requirements | Launcher |
 | --- | --- | --- |
 | [Windows 10/11 x64](https://github.com/JudgePeach/math-question-bank/releases/latest/download/MathBank-Windows-x64.zip) | Python and the VC++ runtime are included. | `启动题库系统.bat` |
-| [macOS](https://github.com/JudgePeach/math-question-bank/releases/latest/download/MathBank-macOS.zip) | The launcher prepares Python automatically. Stay online for initial setup and repairs. | `启动题库系统.command` |
+| [macOS](https://github.com/JudgePeach/math-question-bank/releases/latest/download/MathBank-macOS.zip) | The launcher sets up Python using online downloads or local packages. | `启动题库系统.command` |
 
 > **Mac can’t verify the developer on first launch?** If the launcher came from the official download above and hasn’t been modified, go to **System Settings → Privacy & Security**. Scroll down to the message about `启动题库系统.command`, click **Open Anyway**, then click **Open** to confirm. [Apple’s instructions](https://support.apple.com/en-us/102445)
 
 The launcher opens your browser. Look for **题库就绪** (library ready). [Troubleshoot startup](https://mathbank.pages.dev/troubleshooting#launch-failed)
+
+**Slow downloads on Mac?** Press Return at **按回车手动选源** and enter a number, or wait five seconds for automatic setup. The launcher offers separate choices for Python and its packages. It reuses a working setup. The Windows portable package already includes both.
+
+<details>
+<summary>Download sources, custom mirrors and offline setup</summary>
+
+- **Python** checks for a local archive, then tries GitHub, npmmirror and Nanjing University. For a custom HTTPS mirror, enter the standalone Python download base. The launcher appends `/build-date/filename`.
+- **Python packages** use local wheels first when present. Automatic mode respects an existing pip index or offline configuration. Otherwise it tries PyPI, Alibaba Cloud and Nanjing University in order. The menu also includes Huawei Cloud, Shanghai Jiao Tong University, Tsinghua University and a custom HTTPS index URL, typically ending in `/simple/`. A manual choice applies only to that run and leaves global pip settings unchanged. The terminal shows progress and speed for large downloads and offers another choice after failure.
+- **Terminal users** can set `MATHBANK_PYTHON_SOURCE` (`auto`, `github`, `npmmirror`, `nju`, `offline`) and `MATHBANK_PYPI_SOURCE` (`auto`, `pypi`, `aliyun`, `huawei`, `sjtu`, `nju`, `tuna`, `offline`) before launching. Both variables also accept the respective HTTPS addresses above. Omit credentials and query strings.
+
+For offline setup, create a folder named `离线安装包` next to the launcher. Keep the [standalone Python archive](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) and matching `.whl` files there with their original names, without extracting them. Choose `cpython-3.15.3+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz` for Apple silicon or replace `aarch64` with `x86_64` for Intel. For a working project Python, only the matching wheels are needed.
+
+On an online Mac with matching architecture, Python and macOS versions, run this command from a working installation of the same MathBank version. Copy the prepared folder to the offline Mac and choose **离线安装包** at both prompts for local-only installation.
+
+```bash
+./venv/bin/python -m pip download --only-binary=:all: --require-hashes -r mathbank/resources/macos-wheels.txt -c requirements.txt -d 离线安装包
+```
+
+</details>
 
 ### Make a short quiz on functions
 
@@ -104,6 +123,10 @@ Choose questions manually in **智能组卷**, or use **AI 选题** to recommend
 | Edit in Word | **Word 导出** creates a student paper and a teacher copy with solutions. Editable equations use Pandoc. If prompted, install it on first export. Check for **公式待核对** (equation needs review). |
 | Print a paper or answer sheet | Check pagination and figures in **PDF 预览** before downloading. The **19题高考卷** template can also generate an A3 answer sheet. |
 | Keep the typesetting files | **LaTeX 打包** puts the source, figures and compiled PDFs in one ZIP. |
+
+**Slow Word component download?** Choose GitHub or GH-Proxy (a third party) in the Pandoc dialog. Automatic mode checks local packages, then tries GitHub, SourceForge and GH-Proxy. Use **停止并换源** to stop a download and restart with another source. For offline installation, place the [official ZIP](https://github.com/jgm/pandoc/releases/tag/3.10.2) with the exact name shown in the dialog in `离线安装包` next to the launcher. Word export resumes after verification. **本次兼容导出** skips installation for this export and may produce equations that cannot be edited.
+
+For a school mirror, set `MATHBANK_PANDOC_MIRROR` in the project's `.env` to an HTTPS base URL without credentials or a query string. Restart and choose **自定义镜像**. The installer appends `/version/filename`.
 
 Under **智能组卷 → 试卷信息 → 答案导出方式**, choose **单独答案** for numbered solutions alone or **题目＋答案** (the default) for each question followed by its solution. Use **打印答案** to print or save a PDF in your browser, or **答案 PDF** to preview and download the XeLaTeX version. Your browser remembers the choice across papers, including when you reopen a saved paper. The same layout applies to teacher copies in Word and LaTeX packages. Student papers and blank answer sheets stay unchanged.
 
@@ -296,12 +319,12 @@ The CLI reads the library directly. While the server is running, AI assistants c
 
 | Area | Source files by responsibility |
 | --- | --- |
-| Startup and settings | [Desktop launcher](scripts/local_launcher.py) · [Foreground server](scripts/serve.py) · [Host and port](mathbank/server_config.py) · [Settings and version](mathbank/settings_api.py) |
+| Startup and settings | [Desktop launcher](scripts/local_launcher.py) · [Package sources and mirror validation](mathbank/download_sources.py) · [Mac wheel hashes](mathbank/resources/macos-wheels.txt) · [Foreground server](scripts/serve.py) · [Host and port](mathbank/server_config.py) · [Settings and version](mathbank/settings_api.py) |
 | Workbench and AI | [Home](mathbank/workbench_api.py) · [Service lifecycle](mathbank/server_control.py) · [Settings](mathbank/settings_api.py) · [OCR](mathbank/ocr_api.py) · [Drawing](mathbank/tikz_api.py) · [Solutions and classification](mathbank/ai_question_api.py) |
 | Question lifecycle | [Retrieval](mathbank/question_read_api.py) · [Numbering](mathbank/question_ranks.py) · [Duplicate checks](mathbank/question_duplicate_api.py) · [Editing](mathbank/question_write_api.py) · [Image staging](mathbank/question_write_assets.py) · [Delete preview and commit](mathbank/question_delete_api.py) · [Curriculum](mathbank/curriculum_api.py) |
 | Document processing | [Tasks](mathbank/document_task_api.py) · [Scheduling](mathbank/document_project_runtime.py) · [PDF ingestion](mathbank/document_pdf_worker.py) · [Word ingestion](mathbank/document_docx_worker.py) · [Text and queue](mathbank/document_text_api.py) · [TeX projects](mathbank/tex_project.py) · [Cropping](mathbank/document_crop_api.py) · [Figure anchors](mathbank/document_questions.py) |
 | Paper selection | [Selection routes](mathbank/paper_selection_api.py) · [Blueprint](mathbank/paper_blueprint.py) · [Topic matching](mathbank/paper_topic_intent.py) · [Variants](mathbank/paper_variants.py) · [Variant evidence](mathbank/paper_variant_evidence.py) |
-| Export and maintenance | [Export routes](mathbank/paper_export_api.py) · [Prerequisites](mathbank/paper_prerequisites.py) · [PDF preview](mathbank/paper_pdf_preview.py) · [Sharing and receipts](mathbank/library_transfer_api.py) · [Maintenance](mathbank/library_maintenance.py) |
+| Export and maintenance | [Export routes](mathbank/paper_export_api.py) · [Pandoc download and verification](mathbank/runtime_components.py) · [Prerequisites](mathbank/paper_prerequisites.py) · [PDF preview](mathbank/paper_pdf_preview.py) · [Sharing and receipts](mathbank/library_transfer_api.py) · [Maintenance](mathbank/library_maintenance.py) |
 | Mobile access | [Local settings](mathbank/mobile_settings_api.py) · [Worker lifecycle and private pipes](mathbank/mobile_runtime.py) · [Component checks](mathbank/mobile_components.py) · [Receipts and drafts](mathbank/mobile_link.py) · [Bounded library operations](mathbank/mobile_library.py) · [Transport and Android client](mobile-link/README.md) · [Worker build](scripts/build_mobile_link.py) |
 | Questions and curriculum | [Data model](mathbank/database.py) · [Editor image uploads](mathbank/workbench_api.py) · [Textbook outlines](mathbank/curriculums.py) · [Topics](mathbank/knowledge_points.py) · [Keywords and numbers](mathbank/question_search.py) · [Filters](mathbank/question_queries.py) · [Deletion preview and confirmation](mathbank/question_delete_api.py) |
 | Paper import | [Task storage](mathbank/document_task_store.py) · [PDF extraction](mathbank/pdf_inspector_helper.py) · [Teacher edition numbering and answer keys](mathbank/pdf_exam_structure.py) · [Shared document integrity checks](mathbank/import_integrity.py) · [PDF recheck planning](mathbank/pdf_review_plan.py) · [Check compact keys against numbered solutions](mathbank/pdf_answer_pairs.py) · [Printed glyph checks](mathbank/pdf_transcript_alignment.py) · [Fraction layout and signs](mathbank/pdf_fraction_alignment.py) · [Table cells](mathbank/pdf_table_evidence.py) · [Printed step scores](mathbank/pdf_score_evidence.py) · [Classification evidence](mathbank/pdf_metadata_transport.py) · [Word extraction](mathbank/docx_helper.py) · [Picture panel detection](mathbank/picture_choices.py) · [PDF picture choices](mathbank/pdf_picture_choices.py) · [Word picture choices](mathbank/docx_picture_choices.py) · [Word drawings](mathbank/docx_vectors.py) · [WMF/EMF lines](mathbank/word_metafile.py) · [Vector assets and export](mathbank/vector_figures.py) · [Equation conversion](mathbank/omml_helper.py) · [Question splitting](mathbank/paper_parse.py) · [Inline Word glyphs](mathbank/docx_inline_symbols.py) · [Equation checks](mathbank/import_formula_review.py) · [PDF crop review](mathbank/pdf_import_figures.py) · [Textbook placement](mathbank/document_classification.py) |

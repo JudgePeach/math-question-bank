@@ -20,11 +20,30 @@ MathBank 帮助中学数学教师把历年试卷整理成自己的题库。你�
 | 系统与下载 | 启动前准备 | 双击运行 |
 | --- | --- | --- |
 | [Windows 10/11 x64](https://github.com/JudgePeach/math-question-bank/releases/latest/download/MathBank-Windows-x64.zip) | 已内置 Python 和 VC++ 运行库 | `启动题库系统.bat` |
-| [macOS](https://github.com/JudgePeach/math-question-bank/releases/latest/download/MathBank-macOS.zip) | 启动器自动准备独立 Python，首次启动或修复环境时需联网 | `启动题库系统.command` |
+| [macOS](https://github.com/JudgePeach/math-question-bank/releases/latest/download/MathBank-macOS.zip) | 启动器自动准备独立 Python，首次安装可联网或使用离线包 | `启动题库系统.command` |
 
 > **Mac 首次打开时提示无法验证开发者？** 确认启动器来自上方的官方安装包且未经修改后，进入「系统设置 → 隐私与安全」（部分版本叫「隐私与安全性」）。向下找到 `启动题库系统.command`，点「仍要打开」，按提示确认打开。[查看 Apple 说明](https://support.apple.com/zh-cn/102445)
 
 启动器会自动打开浏览器。看到「题库就绪」即可开始。[启动问题排查](https://mathbank.pages.dev/troubleshooting#launch-failed)
+
+**Mac 下载慢时**，看到「按回车手动选源」就按回车，再输入编号。等 5 秒会自动开始。Python 和依赖包分两步选择，已有可用环境时直接复用。Windows 便携包已内置两者。
+
+<details>
+<summary>下载源、自定义镜像与离线安装</summary>
+
+- **Python** 优先读取本地安装包，再依次尝试 GitHub、npmmirror 和南京大学。自定义 HTTPS 镜像填写独立 Python 的下载根地址，程序追加 `/构建日期/文件名`。
+- **Python 依赖** 优先尝试离线包。已有 pip 源或离线设置时沿用原配置，否则依次尝试 PyPI、阿里云和南京大学。手动还可选华为云、上海交大、清华或完整的 HTTPS 索引地址（通常以 `/simple/` 结尾）。手选只用该源，不修改全局 pip 配置。终端显示大文件的下载进度与速度，失败后可直接重选。
+- **终端启动** 可提前指定 `MATHBANK_PYTHON_SOURCE`（`auto`、`github`、`npmmirror`、`nju`、`offline`）和 `MATHBANK_PYPI_SOURCE`（`auto`、`pypi`、`aliyun`、`huawei`、`sjtu`、`nju`、`tuna`、`offline`）。这两项也接受上述 HTTPS 地址。请在启动命令前设置，地址不要带账号、密码或查询参数。
+
+离线安装时，在启动器旁新建 `离线安装包` 文件夹，放入与处理器匹配的 [Python 原包](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 和对应的 `.whl` 文件，保留原名、无需解压。选 `cpython-3.15.3+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz`（Apple 芯片）或将其中的 `aarch64` 换为 `x86_64`（Intel）。如已有可用的 Python，只需准备与当前环境匹配的依赖。
+
+在处理器架构、Python 版本和系统版本相同的联网 Mac 上，进入已装好同版题库的文件夹，运行下面的命令下载依赖。将准备好的文件夹复制到目标电脑，两步都选「离线安装包」即可只读本地文件。
+
+```bash
+./venv/bin/python -m pip download --only-binary=:all: --require-hashes -r mathbank/resources/macos-wheels.txt -c requirements.txt -d 离线安装包
+```
+
+</details>
 
 ### 试着组一份函数小练
 
@@ -104,6 +123,10 @@ MathBank 帮助中学数学教师把历年试卷整理成自己的题库。你�
 | 继续在 Word 中修改 | 点「Word 导出」，获得学生版和含解析的教师版。可编辑公式需要 Pandoc，首次导出时可按提示安装。导出后检查「公式待核对」标记。 |
 | 打印试卷或答题卡 | 用「PDF 预览」核对实际分页与配图，再下载打印。「19题高考卷」模板还可生成 A3 答题卡。 |
 | 保留排版源码 | 「LaTeX 打包」将源码、配图和编译好的 PDF 放在同一个 ZIP 中。 |
+
+**Word 公式组件下载慢时**，在安装窗口选择「GitHub 官方」或「GH-Proxy（第三方加速）」。默认先查本地安装包，再依次尝试 GitHub、SourceForge 和 GH-Proxy。下载中可点「停止并换源」，切换后重新下载。也可把[官方 ZIP](https://github.com/jgm/pandoc/releases/tag/3.10.2) 按弹窗显示的原文件名放入启动器旁的 `离线安装包` 文件夹。安装通过校验后自动继续导出。选「本次兼容导出」可跳过安装，部分公式可能无法编辑。
+
+学校有自己的镜像时，可在题库 `.env` 中设置 `MATHBANK_PANDOC_MIRROR` 为不含凭据和查询参数的 HTTPS 根地址。重启后选择「自定义镜像」，程序会在地址后追加 `/版本号/文件名`。
 
 在「智能组卷 → 试卷信息 → 答案导出方式」提供两种排版。「单独答案」按卷面题号列出答案与解析，「题目＋答案」默认在每道题后附上解析。点击「打印答案」可直接打印或另存为 PDF，点击「答案 PDF」可预览并下载 XeLaTeX 排版的答案。Word 和 LaTeX 包中的教师卷沿用同一选择。选择后浏览器会自动记住，载入其他试卷也沿用该偏好。学生卷与答题卡保持原样。
 
@@ -296,12 +319,12 @@ python -m scripts.search_questions --seq-nums 12,34 --profile teaching --format 
 
 | 功能 | 源码入口 |
 | --- | --- |
-| 启动与设置 | [桌面启动器](scripts/local_launcher.py) · [前台服务](scripts/serve.py) · [监听配置](mathbank/server_config.py) · [系统设置与版本](mathbank/settings_api.py) |
+| 启动与设置 | [桌面启动器](scripts/local_launcher.py) · [依赖下载源与镜像地址检查](mathbank/download_sources.py) · [Mac 依赖哈希](mathbank/resources/macos-wheels.txt) · [前台服务](scripts/serve.py) · [监听配置](mathbank/server_config.py) · [系统设置与版本](mathbank/settings_api.py) |
 | 工作台与模型 | [首页](mathbank/workbench_api.py) · [就绪与关闭](mathbank/server_control.py) · [设置](mathbank/settings_api.py) · [单题识图](mathbank/ocr_api.py) · [绘图](mathbank/tikz_api.py) · [解题与分类](mathbank/ai_question_api.py) |
 | 查题与写入 | [列表与详情](mathbank/question_read_api.py) · [题号](mathbank/question_ranks.py) · [查重](mathbank/question_duplicate_api.py) · [编辑](mathbank/question_write_api.py) · [配图入库](mathbank/question_write_assets.py) · [删除预览与执行](mathbank/question_delete_api.py) · [教材与目录](mathbank/curriculum_api.py) |
 | 文档处理 | [文档任务](mathbank/document_task_api.py) · [工程调度](mathbank/document_project_runtime.py) · [PDF 拆题](mathbank/document_pdf_worker.py) · [Word 拆题](mathbank/document_docx_worker.py) · [文本与队列](mathbank/document_text_api.py) · [源码工程](mathbank/tex_project.py) · [裁图](mathbank/document_crop_api.py) · [图题对应](mathbank/document_questions.py) |
 | 组卷辅助 | [选题接口](mathbank/paper_selection_api.py) · [卷面规划](mathbank/paper_blueprint.py) · [主题匹配](mathbank/paper_topic_intent.py) · [变式检索](mathbank/paper_variants.py) · [变式依据](mathbank/paper_variant_evidence.py) |
-| 导出与维护 | [导出接口](mathbank/paper_export_api.py) · [导出环境](mathbank/paper_prerequisites.py) · [预览](mathbank/paper_pdf_preview.py) · [分享与回执](mathbank/library_transfer_api.py) · [维护](mathbank/library_maintenance.py) |
+| 导出与维护 | [导出接口](mathbank/paper_export_api.py) · [Pandoc 下载与验证](mathbank/runtime_components.py) · [导出环境](mathbank/paper_prerequisites.py) · [预览](mathbank/paper_pdf_preview.py) · [分享与回执](mathbank/library_transfer_api.py) · [维护](mathbank/library_maintenance.py) |
 | 手机访问 | [本机设置接口](mathbank/mobile_settings_api.py) · [组件启停与私有管道](mathbank/mobile_runtime.py) · [组件校验](mathbank/mobile_components.py) · [回执与选题暂存](mathbank/mobile_link.py) · [手机业务操作](mathbank/mobile_library.py) · [通信组件与安卓端](mobile-link/README.md) · [组件构建](scripts/build_mobile_link.py) |
 | 题库与教材 | [数据模型](mathbank/database.py) · [编辑器插图上传](mathbank/workbench_api.py) · [教材目录](mathbank/curriculums.py) · [知识点](mathbank/knowledge_points.py) · [关键词与题号](mathbank/question_search.py) · [组合筛选](mathbank/question_queries.py) · [删除预览与确认](mathbank/question_delete_api.py) |
 | 试卷导入 | [文档任务](mathbank/document_task_store.py) · [PDF 提取](mathbank/pdf_inspector_helper.py) · [教师卷题号与答案对应](mathbank/pdf_exam_structure.py) · [跨格式证据与交付检查](mathbank/import_integrity.py) · [PDF 复查计划](mathbank/pdf_review_plan.py) · [紧排答案表与分题简析核对](mathbank/pdf_answer_pairs.py) · [原页字形核对](mathbank/pdf_transcript_alignment.py) · [复合分式与符号](mathbank/pdf_fraction_alignment.py) · [表格单元格](mathbank/pdf_table_evidence.py) · [原卷步骤分值](mathbank/pdf_score_evidence.py) · [分类原文引用](mathbank/pdf_metadata_transport.py) · [Word 提取](mathbank/docx_helper.py) · [图片选项分图](mathbank/picture_choices.py) · [PDF 图片选项](mathbank/pdf_picture_choices.py) · [Word 图片选项](mathbank/docx_picture_choices.py) · [Word 绘图](mathbank/docx_vectors.py) · [WMF/EMF 线图](mathbank/word_metafile.py) · [矢量配图与导出](mathbank/vector_figures.py) · [公式转换](mathbank/omml_helper.py) · [拆题](mathbank/paper_parse.py) · [Word 单字图片](mathbank/docx_inline_symbols.py) · [公式精读](mathbank/import_formula_review.py) · [配图复核](mathbank/pdf_import_figures.py) · [教材分类补全](mathbank/document_classification.py) |

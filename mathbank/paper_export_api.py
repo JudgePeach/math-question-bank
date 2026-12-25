@@ -397,14 +397,24 @@ def create_paper_export_router(
         return {"status": "success", "pandoc": pandoc_status()}
 
     @router.post("/api/runtime/pandoc/install")
-    def install_pandoc_runtime():
+    def install_pandoc_runtime(source: str = "auto"):
         """Start or join the single verified app-local Pandoc installation task."""
-        state = PANDOC_INSTALL_MANAGER.ensure()
+        try:
+            state = PANDOC_INSTALL_MANAGER.ensure(source)
+        except ValueError as exc:
+            return JSONResponse(status_code=400, content={"status": "error", "message": str(exc)})
         status_code = 200 if state.get("status") == "ready" else 202
         return JSONResponse(
             status_code=status_code,
             content={"status": "success", "pandoc": state},
         )
+
+    @router.post("/api/runtime/pandoc/install/{task_id}/stop")
+    def stop_pandoc_download(task_id: str):
+        state = PANDOC_INSTALL_MANAGER.stop_download(task_id)
+        if state is None:
+            return JSONResponse(status_code=404, content={"status": "error", "message": "原下载任务已结束。"})
+        return {"status": "success", "pandoc": state}
 
     @router.get("/api/runtime/pandoc/install/{task_id}")
     def get_pandoc_install_status(task_id: str):
