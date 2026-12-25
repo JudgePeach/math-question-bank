@@ -14,6 +14,13 @@ DETACHED_FIGURE_SIZE_CM = {"small": (5.0, 4.0), "medium": (8.0, 6.0), "large": (
 TABLE_IMAGE_MAX_HEIGHT_CM = 4.0
 COMPACT_CHOICE_IMAGE_SIZE_CM = (3.0, 3.0)
 CSS_PX_PER_CM = 96.0 / 2.54
+# A4 automatic placements. Keep the editor's screen previews independent.
+AUTO_FIGURE_SIZE_CM = (5.0, 6.0)
+AUTO_GROUP_WIDTH_CM = 3.8
+WIDE_FIGURE_MIN_RATIO = 1.6
+WIDE_FIGURE_WIDTH_BP = 420 * 72 / 96
+SIDE_FIGURE_SIZE_BP = (155 * 72 / 96, 135 * 72 / 96)
+INLINE_FIGURE_SIZE_BP = (220 * 72 / 96, 180 * 72 / 96)
 # Existing callers and persistence validation continue to use this public name.
 SIZE_CM = BODY_IMAGE_SIZE_CM
 

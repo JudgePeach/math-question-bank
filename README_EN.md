@@ -97,6 +97,8 @@ For assistant intake, select the original PDF in MathBank. The updated tool can 
 
 Choose questions manually in **智能组卷**, or use **AI 选题** to recommend questions from **your existing library**. Try “Choose three questions on the range of a quadratic function, from easy to hard. The class has not studied derivatives.” Check the questions and solutions, drag to reorder and adjust the answer space.
 
+**Start the next question on a new page.** In **编辑卷面** (edit layout), hover over the preceding question and click **插入分页** (insert page break). The break comes after that question’s figures and answer space. It follows the question when you reorder it and is saved with the paper. Click **取消分页** to restore automatic pagination. For written questions, click **留白行数** and press Enter to add a blank line or Backspace to remove one.
+
 | Goal | What to use |
 | --- | --- |
 | Edit in Word | **Word 导出** creates a student paper and a teacher copy with solutions. Editable equations use Pandoc. If prompted, install it on first export. Check for **公式待核对** (equation needs review). |
@@ -106,6 +108,8 @@ Choose questions manually in **智能组卷**, or use **AI 选题** to recommend
 Under **智能组卷 → 试卷信息 → 答案导出方式**, choose **单独答案** for numbered solutions alone or **题目＋答案** (the default) for each question followed by its solution. Use **打印答案** to print or save a PDF in your browser, or **答案 PDF** to preview and download the XeLaTeX version. Your browser remembers the choice across papers, including when you reopen a saved paper. The same layout applies to teacher copies in Word and LaTeX packages. Student papers and blank answer sheets stay unchanged.
 
 Web previews and new exam and solution PDFs use **STIX Two Math** by default. The web app bundles offline fonts and keeps KaTeX layout for stretchy delimiters and other special symbols. XeLaTeX uses the TeX distribution’s `stix2-otf` package. Line breaks can differ between the browser and the PDF.
+
+**Word layout.** The title is 18 pt, the subject 14 pt, section headings 11 pt, and the subtitle and body 10.5 pt. Chinese uses Songti SC or SimSun. English text and numbers use Times New Roman. Word equations use STIX Two Math when detected on the exporting computer, with Cambria Math as the fallback. Written questions start with the number and points on a separate line, followed by a two-character first-line indent. Figures keep their proportions and use the paper’s size limits. Check page breaks before printing on a different computer, where fonts may be substituted.
 
 **PDF preview, LaTeX packaging and TikZ compilation** require `xelatex` on your computer. Install [TeX Live](https://www.tug.org/texlive/) on Windows or [MacTeX](https://www.tug.org/mactex/) on macOS.
 

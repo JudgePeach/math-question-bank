@@ -57,11 +57,12 @@ def test_custom_questions_labels_order_scores_and_answers(paper_type, mixed, ans
             assert "共 12 分" in output
     assert r"\begin{problem}[points = 7]" in tex
     assert (r"\mathbanksolutionspace{1.5cm}" in tex) is (not answers)
-    assert [int(n) for n in re.findall(r"^(\d+)\. STEM", text, re.M)] == list(range(1, len(data) + 1))
+    assert [int(n) for n in re.findall(r"^(\d+)\. (?:（\d+\s分）\n)?STEM", text, re.M)] == list(range(1, len(data) + 1))
+    assert "（7\u00a0分）\nSTEM188" in text
     assert diagnostics["failed_formulas"] == 0
-    assert any(not p.text and p.paragraph_format.line_spacing
-               and isinstance(p.paragraph_format.line_spacing, int)
-               and p.paragraph_format.line_spacing.cm > 1 for p in document.paragraphs)
+    space_cm = sum(p.paragraph_format.line_spacing.cm for p in document.paragraphs
+                   if not p.text and isinstance(p.paragraph_format.line_spacing, int))
+    assert space_cm == pytest.approx((4 if mixed else 2) * 1.5, abs=.01)
 
 
 def test_exam_19_keeps_existing_builtin_sections_and_fixed_numbers():
@@ -72,7 +73,7 @@ def test_exam_19_keeps_existing_builtin_sections_and_fixed_numbers():
     assert paper_type_order(["proof", "calculation"], "exam_19", TYPES) == ["single_choice", "multi_choice", "fill_in_blank", "detailed_answer"]
     docx, _ = build_word_document("高考", "", "exam_19", data, question_types=TYPES, section_order=reversed_order)
     text = "\n".join(p.text for p in Document(io.BytesIO(docx)).paragraphs)
-    assert re.findall(r"^(\d+)\. STEM", text, re.M) == ["1", "9", "12", "15"]
+    assert re.findall(r"^(\d+)\. (?:（\d+\s分）\n)?STEM", text, re.M) == ["1", "9", "12", "15"]
 
 
 def test_custom_label_is_literal_text_in_tex_and_word():
@@ -82,7 +83,7 @@ def test_custom_label_is_literal_text_in_tex_and_word():
     tex = build_latex_document("题型回归", "", "quiz", data, question_types=types)
     assert r"计算\_提高 \& 证明 50\% \#1 \{A\} \textdollar{}B\textdollar{} \textbackslash{}C" in tex
     docx, _ = build_word_document("题型回归", "", "quiz", data, question_types=types)
-    assert label in [p.text for p in Document(io.BytesIO(docx)).paragraphs]
+    assert f"一、{label}" in [p.text for p in Document(io.BytesIO(docx)).paragraphs]
 
 
 def test_frontend_type_order_matches_backend_including_old_numeric_and_prototype_keys():
@@ -154,7 +155,7 @@ def test_manual_section_order_controls_body_and_answer_numbering(paper_type):
     for output in [tex, text]:
         assert re.findall(r"STEM(\d+)", output) == ["3", "2", "4", "1"]
         assert re.findall(r"ANSWER(\d+)", output) == ["3", "2", "4", "1"]
-    assert re.findall(r"^(\d+)\. STEM", text, re.M) == ["1", "2", "3", "4"]
+    assert re.findall(r"^(\d+)\. (?:（\d+\s分）\n)?STEM", text, re.M) == ["1", "2", "3", "4"]
 
 
 def test_saved_section_order_roundtrip_and_legacy_default(client, db_session):

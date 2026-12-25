@@ -29,7 +29,7 @@ from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_LINE_SPACING, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
-from docx.shared import Cm, Emu, Inches, Pt, RGBColor
+from docx.shared import Cm, Emu, Inches, Pt, RGBColor, Twips
 
 from mathbank.runtime_components import find_usable_pandoc
 from mathbank.question_types import (
@@ -44,7 +44,9 @@ from mathbank.word_math import (
     STANDALONE_ENVIRONMENTS, iter_word_math_spans, mask_word_math_literals, word_literal_ranges,
 )
 from mathbank.question_assets import _mask_literals, image_reference_spans
-from mathbank.paper_layout import SOLUTION_LINE_CM, item_solution_space_cm, solution_space_line_count
+from mathbank.paper_layout import (
+    PAPER_TYPOGRAPHY_BP, PAPER_LINE_SPREAD, SOLUTION_LINE_CM, item_solution_space_cm, solution_space_line_count,
+)
 from mathbank.processing_timeouts import TIKZ_COMPILE_TIMEOUT_SECONDS, WORD_CONVERSION_TIMEOUT_SECONDS
 
 
@@ -60,6 +62,8 @@ TYPE_ORDER = PAPER_TYPE_ORDER
 from .image_layout import (
     split_image_anchors, image_key, normalize_image_layouts, SIZE_CM,
     DETACHED_FIGURE_SIZE_CM, TABLE_IMAGE_MAX_HEIGHT_CM, COMPACT_CHOICE_IMAGE_SIZE_CM,
+    AUTO_FIGURE_SIZE_CM, AUTO_GROUP_WIDTH_CM, WIDE_FIGURE_MIN_RATIO, WIDE_FIGURE_WIDTH_BP,
+    SIDE_FIGURE_SIZE_BP, INLINE_FIGURE_SIZE_BP,
 )
 
 IMAGE_PATTERN = re.compile(
@@ -93,39 +97,46 @@ _WORD_COMPARISON_ALIASES = {r"\lt": "<", r"\gt": ">"}
 _WORD_TEXT_DOLLAR = re.compile(r"\\\\|\\\$|\\textdollar(?![A-Za-z@])(?:\{\})?")
 _PARAGRAPH_BREAK = re.compile(r"\n\s*\n")
 _FORMULA_PNG_SCALE = 3
-CJK_BODY_FONT = "SimSun"
-CJK_HEADING_FONT = "SimHei"
-CJK_TITLE_FONT = "STZhongsong"
+CJK_BODY_FONT = "Songti SC" if Path("/System/Library/Fonts/Supplemental/Songti.ttc").is_file() else "SimSun"
 LATIN_FONT = "Times New Roman"
 WORD_FILLIN_BLANK_SPACES = 18
-WORD_RIGHT_FIGURE_MAX_WIDTH_INCHES = 1.55
-WORD_AUTO_SINGLE_FIGURE_WIDTH_INCHES = 2.35
-WORD_AUTO_MULTI_FIGURE_WIDTH_INCHES = 1.85
+WORD_RIGHT_FIGURE_MAX_WIDTH_INCHES = SIDE_FIGURE_SIZE_BP[0] / 72
+WORD_AUTO_SINGLE_FIGURE_WIDTH_INCHES = AUTO_FIGURE_SIZE_CM[0] / 2.54
+WORD_AUTO_MULTI_FIGURE_WIDTH_INCHES = AUTO_GROUP_WIDTH_CM / 2.54
 WORD_FIGURE_SIZE_WIDTHS_INCHES = {
     size: dimensions[0] / 2.54 for size, dimensions in DETACHED_FIGURE_SIZE_CM.items()
 }
 WORD_FIGURE_SIZE_HEIGHTS_INCHES = {
     size: dimensions[1] / 2.54 for size, dimensions in DETACHED_FIGURE_SIZE_CM.items()
 }
-WORD_AUTO_FIGURE_MAX_HEIGHT_INCHES = 2.36
-STIX_TWO_MATH_PATHS = (
-    Path("/System/Library/Fonts/Supplemental/STIXTwoMath.otf"),
-    Path("/Library/Fonts/STIXTwoMath.otf"),
-    Path.home() / "Library/Fonts/STIXTwoMath.otf",
-)
+WORD_AUTO_FIGURE_MAX_HEIGHT_INCHES = AUTO_FIGURE_SIZE_CM[1] / 2.54
+
+
+def _word_font_directories() -> tuple[Path, ...]:
+    if os.name == "nt":
+        return tuple(Path(base) / suffix for key, suffix in (
+            ("WINDIR", "Fonts"), ("LOCALAPPDATA", "Microsoft/Windows/Fonts"),
+        ) if (base := os.getenv(key)))
+    return (
+        Path("/System/Library/Fonts/Supplemental"), Path("/Library/Fonts"), Path.home() / "Library/Fonts",
+        Path("/usr/share/fonts/opentype/stix2"), Path.home() / ".local/share/fonts",
+    )
 
 
 def _resolve_word_math_font() -> str:
     """Choose a complete OpenType math font that exists on this platform."""
-    if any(path.is_file() for path in STIX_TWO_MATH_PATHS):
+    names = ("STIXTwoMath.otf", "STIXTwoMath-Regular.otf", "STIXTwoMath-Regular.ttf", "STIXTwoMath.ttf")
+    if any((folder / name).is_file() for folder in _word_font_directories() for name in names):
         return "STIX Two Math"
     return "Cambria Math"
 
 
 MATH_FONT = _resolve_word_math_font()
-BODY_FONT_SIZE = 10.5
-SMALL_FONT_SIZE = 10.5
-SECTION_FONT_SIZE = 11.0
+BODY_FONT_SIZE, _BODY_LEADING = PAPER_TYPOGRAPHY_BP["body"]
+BODY_LINE_HEIGHT = _BODY_LEADING * PAPER_LINE_SPREAD
+WRITTEN_SPACE_BEFORE = BODY_LINE_HEIGHT - _BODY_LEADING + BODY_FONT_SIZE / 2
+EMBEDDED_FIGURE_GAP = 7.0
+SECTION_FONT_SIZE = PAPER_TYPOGRAPHY_BP["section"][0]
 
 
 class WordExportError(RuntimeError):
@@ -206,6 +217,7 @@ class PreparedQuestion:
     answer_images: list[Path]
     solution_space: float
     solution_lines: int | None = None
+    page_break_after: bool = False
 
 
 def _should_preserve_inline_image_positions(content: str) -> bool:
@@ -864,10 +876,13 @@ def _repeat_table_header(row) -> None:
 
 
 def _set_rfonts(r_pr, cjk_font: str, latin_font: str) -> None:
-    r_fonts = r_pr.rFonts
+    r_fonts = r_pr.find(qn("w:rFonts"))
     if r_fonts is None:
         r_fonts = OxmlElement("w:rFonts")
         r_pr.insert(0, r_fonts)
+    # Theme references take precedence over the explicit names in Word.
+    for key in ("asciiTheme", "hAnsiTheme", "cstheme", "eastAsiaTheme"):
+        r_fonts.attrib.pop(qn(f"w:{key}"), None)
     r_fonts.set(qn("w:ascii"), latin_font)
     r_fonts.set(qn("w:hAnsi"), latin_font)
     r_fonts.set(qn("w:cs"), latin_font)
@@ -927,8 +942,8 @@ def _omml_character_style(char: str, previous: str = "p") -> str:
 
 
 def _set_omml_variable_font(math_run, style: str) -> None:
-    """Apply the exam's Times New Roman variable face to one OMML run."""
-    if style not in {"i", "bi"}:
+    """Leave STIX variables in math mode. Preserve the old WPS fallback otherwise."""
+    if MATH_FONT == "STIX Two Math" or style not in {"i", "bi"}:
         return
     math_r_pr = math_run.find(qn("m:rPr"))
     if math_r_pr is not None and math_r_pr.find(qn("m:scr")) is not None:
@@ -1007,11 +1022,8 @@ def _set_native_omml_run_styles(omml) -> None:
             style_node.set(qn("m:val"), style)
             styled_r_pr.append(style_node)
             if style == "i":
-                # Traditional Chinese exam papers conventionally use Times
-                # New Roman Italic for Latin/Greek variables.  Restrict the
-                # direct font to variable runs only: applying it to numerals
-                # caused WPS for Mac to hide choice contents until equations
-                # were manually rebuilt as "Professional" format.
+                # Only the fallback may supply a direct italic variable face.
+                # Never apply it to digits or operators (WPS for Mac).
                 _set_omml_variable_font(styled_run, style)
             styled_run.find(qn("m:t")).text = value
             parent.insert(insertion_index + offset, styled_run)
@@ -1032,6 +1044,8 @@ def _append_omml(paragraph, xml_bytes: bytes) -> None:
 
 
 def _formula_fallback_png(formula: str) -> bytes | None:
+    from .paper_helper import build_restricted_tex_environment
+
     xelatex = shutil.which("xelatex")
     if not xelatex:
         return None
@@ -1048,8 +1062,16 @@ def _formula_fallback_png(formula: str) -> bytes | None:
     else:
         math_source = rf"$\displaystyle {prepared_formula}$"
     tex = rf"""\documentclass[preview,border=2pt]{{standalone}}
-\usepackage{{amsmath,amssymb,mathtools,cancel,extarrows,yhmath}}
+\usepackage{{amsmath,mathtools,cancel,extarrows}}
+\IfFileExists{{unicode-math.sty}}{{%
+  \usepackage{{unicode-math}}
+  \IfFontExistsTF{{STIXTwoMath-Regular.otf}}
+    {{\setmathfont{{STIXTwoMath-Regular.otf}}}}
+    {{\IfFontExistsT{{STIX Two Math}}{{\setmathfont{{STIX Two Math}}}}}}
+  \providecommand{{\wideparen}}{{\overparen}}
+}}{{\usepackage{{amssymb,yhmath}}}}
 \begin{{document}}
+\fontsize{{{BODY_FONT_SIZE:g}bp}}{{{_BODY_LEADING:g}bp}}\selectfont
 {math_source}
 \end{{document}}
 """
@@ -1059,8 +1081,9 @@ def _formula_fallback_png(formula: str) -> bytes | None:
         tex_path.write_text(tex, encoding="utf-8")
         try:
             completed = subprocess.run(
-                [xelatex, "-interaction=nonstopmode", "-halt-on-error", tex_path.name],
+                [xelatex, "-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error", tex_path.name],
                 cwd=temp_path,
+                env=build_restricted_tex_environment(str(temp_path)),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 timeout=TIKZ_COMPILE_TIMEOUT_SECONDS,
@@ -1107,7 +1130,7 @@ class WordExamBuilder:
         section.left_margin = Cm(2.54)
         section.right_margin = Cm(2.54)
         section.header_distance = Cm(1.0)
-        section.footer_distance = Cm(1.0)
+        section.footer_distance = Cm(1.5)
 
         normal = self.doc.styles["Normal"]
         normal.font.name = LATIN_FONT
@@ -1116,21 +1139,31 @@ class WordExamBuilder:
         # Fractions and radicals may exceed a fixed line box. "At least" keeps
         # the normal rhythm while allowing Word to expand formula-heavy lines.
         normal.paragraph_format.line_spacing_rule = WD_LINE_SPACING.AT_LEAST
-        normal.paragraph_format.line_spacing = Pt(18)
+        normal.paragraph_format.line_spacing = Pt(BODY_LINE_HEIGHT)
+        normal.paragraph_format.space_before = Pt(0)
         normal.paragraph_format.space_after = Pt(0)
 
-        for style_name in ("Title", "Subtitle", "Heading 1", "Heading 2"):
+        defaults = self.doc.styles.element.find("w:docDefaults/w:rPrDefault/w:rPr", namespaces={"w": WORD_NS})
+        if defaults is not None:
+            _set_rfonts(defaults, CJK_BODY_FONT, LATIN_FONT)
+            for tag in ("w:sz", "w:szCs"):
+                size = defaults.find(qn(tag))
+                if size is not None:
+                    size.set(qn("w:val"), str(round(BODY_FONT_SIZE * 2)))
+        for style_name, role in (("Title", "title"), ("Subtitle", "subtitle"),
+                                 ("Heading 1", "section"), ("Heading 2", "section")):
             style = self.doc.styles[style_name]
-            style.font.name = LATIN_FONT
-            _set_rfonts(style._element.get_or_add_rPr(), CJK_HEADING_FONT, LATIN_FONT)
+            style.font.size = Pt(PAPER_TYPOGRAPHY_BP[role][0])
+            _set_rfonts(style._element.get_or_add_rPr(), CJK_BODY_FONT, LATIN_FONT)
 
         footer = section.footer.paragraphs[0]
         footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        run = footer.add_run("第 ")
+        run = footer.add_run("数学试题第 ")
         _set_run_font(run, 9)
         self._append_field(footer, "PAGE")
-        run = footer.add_run(" 页")
-        _set_run_font(run, 9)
+        _set_run_font(footer.add_run(" 页（共 "), 9)
+        self._append_field(footer, "NUMPAGES")
+        _set_run_font(footer.add_run(" 页）"), 9)
 
         settings = self.doc.settings.element
         theme_font_lang = settings.find(qn("w:themeFontLang"))
@@ -1155,7 +1188,7 @@ class WordExamBuilder:
         settings.append(update_fields)
 
     @staticmethod
-    def _append_field(paragraph, field_name: str) -> None:
+    def _append_field(paragraph, field_name: str, size: float = 9) -> None:
         begin = OxmlElement("w:fldChar")
         begin.set(qn("w:fldCharType"), "begin")
         instruction = OxmlElement("w:instrText")
@@ -1168,9 +1201,9 @@ class WordExamBuilder:
         end = OxmlElement("w:fldChar")
         end.set(qn("w:fldCharType"), "end")
         for node in (begin, instruction, separate, text_node, end):
-            run = OxmlElement("w:r")
-            run.append(node)
-            paragraph._p.append(run)
+            run = paragraph.add_run()
+            _set_run_font(run, size)
+            run._r.append(node)
 
     def _mark_formula_failure(self, paragraph, size: float, detail: str) -> None:
         run = paragraph.add_run(f"[公式待核对：{detail}]")
@@ -1209,6 +1242,7 @@ class WordExamBuilder:
         max_image_width: float = 4.8,
         max_image_height: float | None = None,
         image_layouts: dict | None = None,
+        answer_images: bool = False,
     ) -> None:
         image_by_name = {path.name: path for path in (images or []) if path.exists()}
 
@@ -1251,17 +1285,13 @@ class WordExamBuilder:
                     try:
                         from PIL import Image
 
-                        image = Image.open(BytesIO(image_bytes))
-                        if token.display or _has_formula_tag(formula):
+                        # Restore the typeset dimensions of the cropped formula.
+                        # A fixed height distorts fractions and long inline sums.
+                        with Image.open(BytesIO(image_bytes)) as image:
                             width = min(max_image_width, image.width / (72 * _FORMULA_PNG_SCALE))
                             if max_image_height is not None:
-                                width = min(width, max_image_height * image.width / max(image.height, 1))
-                            run.add_picture(BytesIO(image_bytes), width=Inches(width))
-                        else:
-                            ratio = image.width / max(image.height, 1)
-                            height = 0.24 if not token.display else 0.34
-                            width = min(6.1, max(0.3, ratio * height))
-                            run.add_picture(BytesIO(image_bytes), width=Inches(width), height=Inches(height))
+                                width = min(width, max_image_height * image.width / image.height)
+                        run.add_picture(BytesIO(image_bytes), width=Inches(width))
                         self.diagnostics.fallback_formulas += 1
                         continue
                     except Exception:
@@ -1274,7 +1304,14 @@ class WordExamBuilder:
             add_text((text or "")[cursor:match.start()])
             image_path = image_by_name.get(Path(match.group("path")).name)
             layout = (image_layouts or {}).get(image_key(match.group("path")))
-            width, height = max_image_width, 2.8 if max_image_height is None else max_image_height
+            width, height = max_image_width, max_image_height
+            if height is None and (not layout or layout["size"] == "auto"):
+                # Cell limits are supplied by their own layout. Ordinary
+                # question and answer graphics use the PDF's separate boxes.
+                bounds = (9 / 2.54, 6 / 2.54) if answer_images else (
+                    INLINE_FIGURE_SIZE_BP[0] / 72, INLINE_FIGURE_SIZE_BP[1] / 72,
+                )
+                width, height = min(width, bounds[0]), bounds[1]
             if layout:
                 if paragraph.runs:
                     next_paragraph = paragraph._parent.add_paragraph()
@@ -1284,9 +1321,7 @@ class WordExamBuilder:
                 if layout['size'] in SIZE_CM:
                     cm_width, cm_height = SIZE_CM[layout['size']]
                     width = min(width, cm_width / 2.54)
-                    # The compatibility auto height must not truncate an authored
-                    # large body image. Explicit cell limits remain authoritative.
-                    height = cm_height / 2.54 if max_image_height is None else min(height, cm_height / 2.54)
+                    height = cm_height / 2.54 if height is None else min(height, cm_height / 2.54)
             if image_path is not None:
                 self._add_image(
                     paragraph,
@@ -1322,49 +1357,50 @@ class WordExamBuilder:
             p = self.doc.add_paragraph()
             p.alignment = WD_ALIGN_PARAGRAPH.LEFT
             p.paragraph_format.space_before = Pt(0)
-            p.paragraph_format.space_after = Pt(4)
+            p.paragraph_format.space_after = Pt(16)
             run = p.add_run("绝密★启用前")
-            _set_run_font(run, 10.5, bold=True, cjk_font=CJK_HEADING_FONT)
+            _set_run_font(run, bold=True)
 
         title_p = self.doc.add_paragraph()
         title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        title_p.paragraph_format.space_before = Pt(2)
-        title_p.paragraph_format.space_after = Pt(3)
+        title_p.paragraph_format.keep_with_next = True
+        title_p.paragraph_format.line_spacing = Pt(PAPER_TYPOGRAPHY_BP["title"][1])
+        title_p.paragraph_format.space_after = Pt(6)
         run = title_p.add_run(title or "未命名试卷")
-        _set_run_font(run, 18, bold=True, cjk_font=CJK_TITLE_FONT)
+        _set_run_font(run, PAPER_TYPOGRAPHY_BP["title"][0], bold=True)
 
-        if is_exam_style:
-            subject_p = self.doc.add_paragraph()
-            subject_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            subject_p.paragraph_format.space_before = Pt(2)
-            subject_p.paragraph_format.space_after = Pt(4)
-            run = subject_p.add_run("数  学")
-            _set_run_font(run, 15, bold=True, cjk_font=CJK_TITLE_FONT)
+        subject_p = self.doc.add_paragraph()
+        subject_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        subject_p.paragraph_format.keep_with_next = True
+        subject_p.paragraph_format.line_spacing = Pt(PAPER_TYPOGRAPHY_BP["subject"][1])
+        subject_p.paragraph_format.space_after = Pt(5 if subtitle else 14)
+        _set_run_font(subject_p.add_run("数 学"), PAPER_TYPOGRAPHY_BP["subject"][0])
 
         if subtitle:
             subtitle_p = self.doc.add_paragraph()
             subtitle_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            subtitle_p.paragraph_format.space_before = Pt(2)
-            subtitle_p.paragraph_format.space_after = Pt(4)
+            subtitle_p.paragraph_format.keep_with_next = True
+            subtitle_p.paragraph_format.space_after = Pt(8)
             run = subtitle_p.add_run(subtitle)
-            _set_run_font(run, 12, bold=True, cjk_font=CJK_TITLE_FONT)
+            _set_run_font(run, PAPER_TYPOGRAPHY_BP["subtitle"][0])
 
         if is_exam_style:
             meta = self.doc.add_paragraph()
             meta.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            meta.paragraph_format.space_before = Pt(4)
+            meta.paragraph_format.space_before = Pt(13 if subtitle else 21)
             meta.paragraph_format.space_after = Pt(6)
-            run = meta.add_run(f"本试卷共 {total_count} 题。全卷满分 {total_score} 分。考试用时 120 分钟。")
-            _set_run_font(run, 10.5, cjk_font=CJK_BODY_FONT)
+            _set_run_font(meta.add_run("本试卷共 "))
+            self._append_field(meta, "NUMPAGES", BODY_FONT_SIZE)
+            _set_run_font(meta.add_run(f" 页，{total_count} 题。全卷满分 {total_score} 分。考试用时 120 分钟。"))
 
             if show_notice:
                 notice_head = self.doc.add_paragraph()
                 notice_head.alignment = WD_ALIGN_PARAGRAPH.LEFT
-                notice_head.paragraph_format.space_before = Pt(6)
-                notice_head.paragraph_format.space_after = Pt(2)
+                notice_head.paragraph_format.space_before = Pt(12.5)
+                notice_head.paragraph_format.space_after = Pt(8)
                 notice_head.paragraph_format.keep_with_next = True
                 run = notice_head.add_run("注意事项：")
-                _set_run_font(run, 10.5, bold=True, cjk_font=CJK_HEADING_FONT)
+                _set_run_font(run, bold=True)
 
                 notices = [
                     "1. 答卷前，考生务必将自己的姓名、考生号、考场号、座位号填写在答题卡上。",
@@ -1373,26 +1409,32 @@ class WordExamBuilder:
                 ]
                 for idx, line in enumerate(notices):
                     p = self.doc.add_paragraph()
-                    p.paragraph_format.left_indent = Pt(18)
-                    p.paragraph_format.first_line_indent = Pt(-18)
+                    p.paragraph_format.first_line_indent = Pt(2.25 * BODY_FONT_SIZE)
                     p.paragraph_format.space_before = Pt(0)
-                    p.paragraph_format.space_after = Pt(2) if idx < len(notices) - 1 else Pt(6)
-                    self.add_mixed(p, line, 10.0)
+                    p.paragraph_format.space_after = Pt(8 if idx < len(notices) - 1 else 16)
+                    self.add_mixed(p, line)
 
-    def add_section_heading(self, q_type: str, items: list[PreparedQuestion], paper_type: str, chinese_index: int, custom_labels: dict[str, str] | None = None) -> None:
+    def add_section_heading(
+        self, q_type: str, items: list[PreparedQuestion], paper_type: str, chinese_index: int,
+        custom_labels: dict[str, str] | None = None, *, page_break_before: bool = False,
+    ) -> None:
         count = len(items)
         section_score = sum(item.score for item in items)
         scores = {item.score for item in items}
         unit_text = f"每小题 {next(iter(scores))} 分，" if len(scores) == 1 else ""
         label = TYPE_LABELS.get(q_type, (custom_labels or {}).get(q_type, q_type))
+        numerals = "一二三四五六七八九十"
+        prefix = numerals[chinese_index - 1] if 0 < chinese_index <= len(numerals) else str(chinese_index)
         if paper_type == "quiz":
-            heading = label
+            heading = f"{prefix}、{'单选题' if q_type == 'single_choice' else label}"
         else:
-            numerals = "一二三四五六七八九十"
-            prefix = numerals[chinese_index - 1] if 0 < chinese_index <= len(numerals) else str(chinese_index)
+            if is_written_question_type(q_type):
+                unit_text = ""
             heading = f"{prefix}、{label}：本题共 {count} 小题，{unit_text}共 {section_score} 分。"
         p = self.doc.add_paragraph()
         p.paragraph_format.keep_with_next = True
+        if page_break_before:
+            p.paragraph_format.page_break_before = True
         details = {
             "single_choice": "在每小题给出的四个选项中，只有一项符合题目要求。",
             "multi_choice": "在每小题给出的四个选项中，有多项符合题目要求；有选错项不得分。",
@@ -1402,7 +1444,7 @@ class WordExamBuilder:
             heading = f"{heading} {details[q_type]}"
 
         p.paragraph_format.space_before = Pt(6)
-        p.paragraph_format.space_after = Pt(4)
+        p.paragraph_format.space_after = Pt(12)
         run = p.add_run(heading)
         _set_run_font(run, SECTION_FONT_SIZE, bold=True, cjk_font=CJK_BODY_FONT)
 
@@ -1426,33 +1468,35 @@ class WordExamBuilder:
         *,
         align: str,
         image_count: int,
+        single_image: Path | None = None,
     ) -> float:
         available_width = self._usable_page_width_inches()
         if align == "right":
             return min(WORD_RIGHT_FIGURE_MAX_WIDTH_INCHES, available_width)
 
         figure_size = str(question.get("figure_size") or "auto").strip()
-        if figure_size == "auto":
-            requested_width = (
-                WORD_AUTO_SINGLE_FIGURE_WIDTH_INCHES
-                if image_count == 1
-                else WORD_AUTO_MULTI_FIGURE_WIDTH_INCHES
-            )
-        else:
-            requested_width = WORD_FIGURE_SIZE_WIDTHS_INCHES.get(
-                figure_size,
-                WORD_AUTO_SINGLE_FIGURE_WIDTH_INCHES
-                if image_count == 1
-                else WORD_AUTO_MULTI_FIGURE_WIDTH_INCHES,
-            )
+        requested_width = WORD_FIGURE_SIZE_WIDTHS_INCHES.get(figure_size)
+        if requested_width is None:
+            requested_width = (WORD_AUTO_MULTI_FIGURE_WIDTH_INCHES if image_count > 1
+                               else WORD_AUTO_SINGLE_FIGURE_WIDTH_INCHES)
+            if image_count == 1 and single_image:
+                from PIL import Image
+                try:
+                    with Image.open(single_image) as image:
+                        if image.width >= image.height * WIDE_FIGURE_MIN_RATIO:
+                            requested_width = WIDE_FIGURE_WIDTH_BP / 72
+                except (OSError, ValueError):
+                    pass  # The insertion path reports an unreadable image.
         return min(requested_width, available_width)
 
-    def _detached_figure_height(self, question: dict) -> float:
+    def _detached_figure_height(self, question: dict, *, align: str = "") -> float:
         figure_size = str(question.get("figure_size") or "auto").strip()
         requested_height = WORD_FIGURE_SIZE_HEIGHTS_INCHES.get(
             figure_size,
             WORD_AUTO_FIGURE_MAX_HEIGHT_INCHES,
         )
+        if (align or question.get("figure_align")) == "right":
+            requested_height = min(requested_height, SIDE_FIGURE_SIZE_BP[1] / 72)
         return min(requested_height, self._usable_page_height_inches())
 
     @staticmethod
@@ -1466,35 +1510,10 @@ class WordExamBuilder:
 
         with Image.open(path) as image:
             ratio = image.width / max(image.height, 1)
-        width = min(max_width, max_height * ratio)
-        return width, width / max(ratio, 0.01)
-
-    def _detached_figure_block_height(
-        self,
-        paths: list[Path],
-        *,
-        max_width: float,
-        max_height: float,
-    ) -> float:
-        """Estimate the inline image rows added below a question, in inches."""
-
-        available_width = self._usable_page_width_inches()
-        total_height = 0.0
-        row_width = 0.0
-        row_height = 0.0
-        for path in paths:
-            width, height = self._fit_image_dimensions(
-                path,
-                max_width=max_width,
-                max_height=max_height,
-            )
-            if row_width > 0 and row_width + width > available_width:
-                total_height += row_height
-                row_width = 0.0
-                row_height = 0.0
-            row_width += width
-            row_height = max(row_height, height)
-        return total_height + row_height
+            # Like XeLaTeX, limit physical size without enlarging tiny originals.
+            natural_width = image.width / 72
+        width = min(natural_width, max_width, max_height * ratio)
+        return width, width / ratio
 
     def _add_floating_right_image(
         self,
@@ -1555,7 +1574,28 @@ class WordExamBuilder:
         except Exception:
             return False
 
-    def add_question(self, item: PreparedQuestion, number: int) -> None:
+    def _side_figure_stem(self, path: Path, max_width: float, max_height: float):
+        # A floating drawing does not reserve space for the next question.
+        # Match the A4 columns for a short written stem and a single figure.
+        table = self.doc.add_table(rows=1, cols=2)
+        table.alignment = WD_TABLE_ALIGNMENT.CENTER
+        _set_table_borders(table)
+        width = round(self._usable_page_width_inches() * 1440)
+        column = round(max_width * 1440)
+        _set_table_geometry(table, [width - column, column])
+        row = table.rows[0]
+        _prevent_row_split(row)
+        text_cell, image_cell = row.cells
+        _set_cell_margins(text_cell, top=0, start=0, end=240, bottom=0)
+        _set_cell_margins(image_cell, top=0, start=0, end=0, bottom=0)
+        visual = image_cell.paragraphs[0]
+        visual.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        self._add_image(visual, path, max_width, max_height)
+        return text_cell.paragraphs[0]
+
+    def add_question(
+        self, item: PreparedQuestion, number: int, *, page_break_before: bool = False, after_answer: bool = False,
+    ) -> None:
         align = item.question.get("figure_align") or "right"
         usable_images = [path for path in item.images if path.exists()]
         image_layouts = normalize_image_layouts(item.question.get("image_layouts", {}), item.question.get("content", ""))
@@ -1579,77 +1619,142 @@ class WordExamBuilder:
             item.question,
             align=align,
             image_count=len(detached_images),
+            single_image=detached_images[0] if len(detached_images) == 1 else None,
         )
-        detached_height = self._detached_figure_height(item.question)
-        detached_block_height = 0.0
-        if detached_images and align in {"bottom_left", "center", "bottom_right"}:
-            try:
-                detached_block_height = self._detached_figure_block_height(
-                    detached_images,
-                    max_width=detached_width,
-                    max_height=detached_height,
-                )
-            except Exception:
-                detached_block_height = detached_height
+        detached_height = self._detached_figure_height(item.question, align=align)
+        reserve_cm = 0.0
+        p = self.doc.add_paragraph()
+        written = is_written_question_type(item.question.get("question_type", "single_choice"))
+        parts = _split_content_segments(item.stem)
+        # Keep ordinary, short questions together. Do not chain an entire
+        # multi-page stem, a table or a list to all its graphics.
+        stacked = len(detached_images) > 1 and item.question.get("figure_size") in ("medium", "large")
+        rows = len(detached_images) if stacked else int(bool(detached_images))
+        body_height = (len(parts) + int(written)) * BODY_LINE_HEIGHT + rows * detached_height * 72
+        keep_body = (
+            all(part[0] == "text" for part in parts)
+            and body_height <= self._usable_page_height_inches() * 72
+        )
+        self._format_question_paragraph(p, number, written)
+        if page_break_before:
+            p.paragraph_format.page_break_before = True
+        if page_break_before or after_answer:
+            p.paragraph_format.space_before = Pt(0)
+        if written:
+            if item.score > 0:
+                _set_run_font(p.add_run(f"（{item.score}\u00a0分）"))
+            p.paragraph_format.keep_with_next = True
+            side = align == "right" and len(detached_images) == 1 and not preserve_inline_images
+            if side and len(parts) == 1 and parts[0][0] == "text":
+                p = self._side_figure_stem(detached_images.pop(), detached_width, detached_height)
+            else:
+                p = self.doc.add_paragraph()
+            p.paragraph_format.first_line_indent = Pt(2 * BODY_FONT_SIZE)
+            p.paragraph_format.keep_together = True
         if detached_images and align == "right" and len(detached_images) == 1:
-            p = self.doc.add_paragraph()
-            self._format_question_paragraph(p, number)
             # 在题干段落首行嵌入四周型右侧文字环绕插图，彻底取消表格容器
-            self._add_floating_right_image(
+            placed = self._add_floating_right_image(
                 p,
                 detached_images[0],
                 max_width=detached_width,
                 max_height=detached_height,
             )
             # single_paragraph=True 确保全文在同一个 Word 段落中，使文字平滑紧贴图片四周型环绕！
-            self._add_content_blocks(p, item.stem, single_paragraph=not preserve_inline_images, images=inline_images, image_layouts=image_layouts)
+            self._add_content_blocks(p, item.stem, single_paragraph=not preserve_inline_images,
+                                     images=inline_images, image_layouts=image_layouts, segments=parts)
+            if not placed:
+                self._add_image(p, detached_images[0], detached_width, detached_height)
         else:
-            p = self.doc.add_paragraph()
-            self._format_question_paragraph(p, number)
-            self._add_content_blocks(p, item.stem, images=inline_images, image_layouts=image_layouts)
+            self._add_content_blocks(p, item.stem, images=inline_images, image_layouts=image_layouts,
+                                     segments=parts, keep_body=keep_body)
             if detached_images:
-                fig_p = self.doc.add_paragraph()
-                fig_p.alignment = {
-                    "bottom_left": WD_ALIGN_PARAGRAPH.LEFT,
-                    "bottom_right": WD_ALIGN_PARAGRAPH.RIGHT,
-                }.get(align, WD_ALIGN_PARAGRAPH.CENTER)
-                for path in detached_images:
-                    self._add_image(
-                        fig_p,
-                        path,
-                        max_width=detached_width,
-                        max_height=detached_height,
-                    )
+                reserve_cm = self._add_lower_figures(
+                    item, detached_images, align, detached_width, detached_height, stacked, keep_body,
+                )
 
         if item.choices:
             self.add_choices(item.choices, images=usable_images, image_layouts=image_layouts)
+        if written and item.solution_space > reserve_cm:
+            self._add_answer_space(item.solution_space - reserve_cm, item.solution_lines is not None,
+                                   after_figure=reserve_cm > 0)
 
-        if is_written_question_type(item.question.get("question_type", "single_choice")) and item.solution_space > 0:
-            figure_height_cm = detached_block_height * 2.54 if item.solution_lines is None else 0.0
-            remaining = max(0.0, item.solution_space - figure_height_cm)
-            step = SOLUTION_LINE_CM if item.solution_lines is not None else 2.0
-            # Exact-height blank paragraphs can flow across pages. Paragraph
-            # spacing after one empty paragraph may be discarded or overflow.
-            while remaining > 0.001:
-                chunk = min(step, remaining)
-                spacer = self.doc.add_paragraph()
-                spacer.paragraph_format.space_before = Pt(0)
-                spacer.paragraph_format.space_after = Pt(0)
-                spacer.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-                spacer.paragraph_format.line_spacing = Cm(chunk)
-                spacer.paragraph_format.keep_together = False
-                spacer.paragraph_format.keep_with_next = False
-                spacer.paragraph_format.widow_control = False
-                remaining -= chunk
+    def _add_lower_figures(
+        self, item: PreparedQuestion, images: list[Path], align: str, width: float, height: float,
+        stack: bool, keep_body: bool,
+    ) -> float:
+        """Place each large image on its own row. Return embedded answer space in cm."""
+        # Keep the last paragraph with the first image. A later large image
+        # can use the next page without pulling the whole group with it.
+        self.doc.paragraphs[-1].paragraph_format.keep_with_next = True
+        alignment = {
+            "bottom_left": WD_ALIGN_PARAGRAPH.LEFT, "bottom_right": WD_ALIGN_PARAGRAPH.RIGHT,
+        }.get(align, WD_ALIGN_PARAGRAPH.CENTER)
+        # In centimetre mode the first part of the answer area can hold one
+        # lower image. In line mode every full row follows the image.
+        embed = (len(images) == 1 and item.solution_lines is None and item.solution_space > 0
+                 and is_written_question_type(item.question.get("question_type", "single_choice")))
+        first_gap = 0 if stack else (12.5 if embed else 6.5)
+        for index, path in enumerate(images):
+            if not index or stack:
+                row = self.doc.add_paragraph()
+                row.alignment = alignment
+                row.paragraph_format.widow_control = False
+                row.paragraph_format.space_before = Pt(2 if index else first_gap)
+                row.paragraph_format.keep_with_next = keep_body and index < len(images) - 1
+            else:
+                _set_run_font(row.add_run(" "))
+            placed_height = self._add_image(row, path, width, height)
+        # Word can discard paragraph spacing at a page boundary. A short
+        # attached line keeps the bottom clearance of the LaTeX box. Stacked
+        # rows have just the problem environment's quarter-em clearance.
+        reserve = height if embed else 0.0
+        if stack:
+            clearance = BODY_FONT_SIZE / 4
+        elif embed:
+            # A longer answer area continues in separate paragraphs. Move
+            # the flexible part of the gap to the final paragraph's spacing
+            # so Word can discard it at a page break, never a requested row.
+            gap = BODY_FONT_SIZE / 4 if item.solution_space > reserve * 2.54 else EMBEDDED_FIGURE_GAP
+            clearance = gap + max(0.0, reserve - placed_height) * 72
+        else:
+            clearance = BODY_LINE_HEIGHT - BODY_FONT_SIZE
+        row.paragraph_format.keep_with_next = True
+        self._add_blank_paragraph(Pt(clearance))
+        return reserve * 2.54
 
-    def _format_question_paragraph(self, paragraph, number: int) -> None:
+    def _add_blank_paragraph(self, height):
+        spacer = self.doc.add_paragraph()
+        formatting = spacer.paragraph_format
+        formatting.space_before = Pt(0)
+        formatting.space_after = Pt(0)
+        formatting.line_spacing = height
+        formatting.keep_together = False
+        formatting.keep_with_next = False
+        formatting.widow_control = False
+        return spacer
+
+    def _add_answer_space(self, height_cm: float, whole_lines: bool, *, after_figure: bool) -> None:
+        # Match the TeX page builder. Rounding complete positions to twips
+        # avoids accumulating the per-row error (16.38 pt is 327.6 twips).
+        step = SOLUTION_LINE_CM if whole_lines else 0.25
+        used = 0.0
+        while height_cm - used > 0.001:
+            end = min(height_cm, used + step)
+            spacer = self._add_blank_paragraph(Twips(Cm(end).twips - Cm(used).twips))
+            if after_figure and height_cm - end <= 0.001:
+                spacer.paragraph_format.space_after = Pt(WRITTEN_SPACE_BEFORE + EMBEDDED_FIGURE_GAP - BODY_FONT_SIZE / 4)
+            used = end
+
+    def _format_question_paragraph(self, paragraph, number: int, written: bool) -> None:
         paragraph.paragraph_format.left_indent = Cm(0)
-        paragraph.paragraph_format.first_line_indent = Cm(0)
-        paragraph.paragraph_format.space_before = Pt(3)
-        paragraph.paragraph_format.space_after = Pt(4)
+        paragraph.paragraph_format.first_line_indent = Pt(BODY_FONT_SIZE / 2 if written else 0)
+        if written:
+            paragraph.paragraph_format.line_spacing = Pt(_BODY_LEADING)
+        paragraph.paragraph_format.space_before = Pt(WRITTEN_SPACE_BEFORE if written else 3)
+        paragraph.paragraph_format.space_after = Pt(0 if written else 4)
         paragraph.paragraph_format.keep_together = True
         run = paragraph.add_run(f"{number}. ")
-        _set_run_font(run, BODY_FONT_SIZE, bold=True)
+        _set_run_font(run)
 
     def _add_content_blocks(
         self,
@@ -1661,11 +1766,15 @@ class WordExamBuilder:
         image_layouts: dict | None = None,
         list_depth: int = 0,
         list_kind_depths: tuple[int, int] = (0, 0),
+        answer_images: bool = False,
+        segments: list | None = None,
+        keep_body: bool = False,
     ) -> None:
-        segments = _split_content_segments(content)
+        if segments is None:
+            segments = _split_content_segments(content)
         paragraph = first_paragraph
         has_output = False
-        for kind, first_value, second_value in segments:
+        for index, (kind, first_value, second_value) in enumerate(segments):
             if kind == "list":
                 self._add_latex_list(
                     first_value, parent=parent, depth=list_depth,
@@ -1707,11 +1816,17 @@ class WordExamBuilder:
                         paragraph.paragraph_format.left_indent = Cm(0.635 * list_depth)
                         paragraph.paragraph_format.first_line_indent = Cm(0)
                     else:
-                        paragraph.paragraph_format.first_line_indent = Cm(0.74)
-                    paragraph.paragraph_format.space_after = Pt(2)
+                        paragraph.paragraph_format.first_line_indent = Pt(2 * BODY_FONT_SIZE)
+                    paragraph.paragraph_format.space_after = Pt(0)
+            if keep_body and index + 1 < len(segments):
+                paragraph.paragraph_format.keep_with_next = True
             if IMAGE_PATTERN.fullmatch(part.strip()):
+                paragraph.paragraph_format.first_line_indent = Pt(0)
                 paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            self.add_mixed(paragraph, part, images=images, image_layouts=image_layouts)
+                if not list_depth and not answer_images:
+                    paragraph.paragraph_format.space_before = Pt(BODY_LINE_HEIGHT - BODY_FONT_SIZE)
+                    paragraph.paragraph_format.space_after = Pt(BODY_FONT_SIZE + 2)
+            self.add_mixed(paragraph, part, images=images, image_layouts=image_layouts, answer_images=answer_images)
             has_output = True
 
     def _new_list_numbering(self, environment: str, depth: int, kind_depth: int) -> int:
@@ -1808,7 +1923,8 @@ class WordExamBuilder:
         path: Path,
         max_width: float,
         max_height: float | None = None,
-    ) -> None:
+    ) -> float:
+        """Insert the native picture and return its displayed height in inches."""
         try:
             run = paragraph.add_run()
             width = max_width
@@ -1823,11 +1939,17 @@ class WordExamBuilder:
                 shape = run.add_picture(str(path), width=Inches(width))
             else:
                 shape = run.add_picture(str(path), width=Inches(width), height=Inches(height))
+            # Some readers default omitted inline distances to 1/8 inch on
+            # each side. Explicit zeroes keep right edges and cell widths exact.
+            for direction in "LTRB":
+                shape._inline.set(f"dist{direction}", "0")
             from .vector_figures import attach_word_vector
             attach_word_vector(run, shape, path)
+            return shape.height.inches
         except Exception:
             self.diagnostics.missing_images += 1
             self.diagnostics.warnings.append(f"插图无法写入：{path.name}")
+            return 0.0
 
     def add_choices(self, choices: list[str], *, images: list[Path] | None = None,
                     image_layouts: dict | None = None) -> None:
@@ -1933,10 +2055,10 @@ class WordExamBuilder:
                                        "r": WD_ALIGN_PARAGRAPH.RIGHT}[spec.alignments[column_index]]
                 for literal, part in _markdown_cell_parts(normalize_table_cell_math(value)):
                     if literal:
-                        _set_run_font(paragraph.add_run(part), SMALL_FONT_SIZE)
+                        _set_run_font(paragraph.add_run(part), BODY_FONT_SIZE)
                     else:
                         self.add_mixed(
-                            paragraph, _decode_markdown_cell_pipes(part), SMALL_FONT_SIZE,
+                            paragraph, _decode_markdown_cell_pipes(part), BODY_FONT_SIZE,
                             images=images, image_layouts=image_layouts,
                             max_image_width=max(0.05, (widths[column_index] - 80) / 1440),
                             max_image_height=TABLE_IMAGE_MAX_HEIGHT_CM / 2.54,
@@ -2051,7 +2173,7 @@ class WordExamBuilder:
                         self.add_mixed(
                             conflict_paragraph,
                             value.text,
-                            SMALL_FONT_SIZE,
+                            BODY_FONT_SIZE,
                             images=images,
                             image_layouts=image_layouts,
                             max_image_width=max(
@@ -2079,7 +2201,7 @@ class WordExamBuilder:
                 self.add_mixed(
                     p,
                     value.text,
-                    SMALL_FONT_SIZE,
+                    BODY_FONT_SIZE,
                     images=images,
                     image_layouts=image_layouts,
                     max_image_width=max(
@@ -2094,17 +2216,17 @@ class WordExamBuilder:
     def add_answer(self, item: PreparedQuestion, number: int | None = None) -> None:
         p = self.doc.add_paragraph()
         p.paragraph_format.space_before = Pt(6)
-        p.paragraph_format.space_after = Pt(6)
+        p.paragraph_format.space_after = Pt(0 if number is None else 6)
         run = p.add_run(f"{number}. " if number is not None else "【答案与解析】")
         _set_run_font(run, BODY_FONT_SIZE, bold=True)
         if item.answer.strip():
             self._add_content_blocks(
                 p, item.answer, images=item.answer_images,
-                image_layouts=item.question.get("image_layouts"),
+                image_layouts=item.question.get("image_layouts"), answer_images=True,
             )
         else:
             run = p.add_run("暂无答案与解析。")
-            _set_run_font(run, SMALL_FONT_SIZE, color=RGBColor(127, 127, 127))
+            _set_run_font(run, BODY_FONT_SIZE, color=RGBColor(127, 127, 127))
 
     def add_answers(self, questions: list[PreparedQuestion], numbers: list[int], title: str) -> None:
         p = self.doc.add_paragraph()
@@ -2114,7 +2236,7 @@ class WordExamBuilder:
         p.paragraph_format.space_after = Pt(14)
         p.paragraph_format.keep_with_next = True
         run = p.add_run(f"{title} 参考答案与解析")
-        _set_run_font(run, 16, bold=True, cjk_font=CJK_HEADING_FONT)
+        _set_run_font(run, PAPER_TYPOGRAPHY_BP["title"][0], bold=True)
         for item, number in zip(questions, numbers):
             self.add_answer(item, number)
 
@@ -2338,6 +2460,7 @@ def _prepare_question(item: dict, uploads_dir: str | Path | None, *, answers_onl
         answer_images=_resolve_image_paths(answer_images, uploads_dir),
         solution_space=solution_space,
         solution_lines=solution_space_line_count(item),
+        page_break_after=item.get("page_break_after") is True,
     )
 
 
@@ -2403,20 +2526,26 @@ def build_word_document(
     next_number = 1
     section_index = 0
     labels = custom_type_labels(question_types)
+    break_before_next = False
     for q_type in paper_type_order(grouped, paper_type, question_types, section_order):
         items = grouped.get(q_type, [])
         if not items:
             continue
         section_index += 1
-        builder.add_section_heading(q_type, items, layout, section_index, labels)
+        builder.add_section_heading(
+            q_type, items, layout, section_index, labels, page_break_before=break_before_next,
+        )
+        break_before_next = False
         current = EXAM_19_STARTS[q_type] if paper_type == "exam_19" else next_number
-        for item in items:
+        for index, item in enumerate(items):
             if answers_only:
                 builder.add_answer(item, current)
             else:
                 if inline_answers:
                     item.solution_space = 0
-                builder.add_question(item, current)
+                builder.add_question(item, current, page_break_before=break_before_next,
+                                     after_answer=inline_answers and index > 0)
+                break_before_next = item.page_break_after
                 if inline_answers:
                     builder.add_answer(item)
                 elif include_answers:

@@ -68,8 +68,12 @@ def _styled_letter_runs(xml):
             continue
         style = run.find("m:rPr/m:sty", NS).get(MVAL)
         if style == "i":
-            assert run.find("w:rPr/w:rFonts", NS).get("{" + word.WORD_NS + "}ascii") == word.LATIN_FONT
-            assert run.find("w:rPr/w:i", NS) is not None
+            if word.MATH_FONT == "STIX Two Math":
+                assert run.find("w:rPr/w:rFonts", NS) is None
+                assert run.find("m:rPr/m:nor", NS) is None
+            else:
+                assert run.find("w:rPr/w:rFonts", NS).get("{" + word.WORD_NS + "}ascii") == word.LATIN_FONT
+                assert run.find("w:rPr/w:i", NS) is not None
         else:
             assert style == "p"
             assert run.find("w:rPr/w:i", NS) is None

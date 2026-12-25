@@ -342,7 +342,9 @@ def test_word_fillin_uses_longer_native_underlined_blank(monkeypatch):
 
 
 @pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc is not installed")
-def test_word_export_uses_native_omml_when_pandoc_is_available():
+@pytest.mark.parametrize("math_font", ["STIX Two Math", "Cambria Math"])
+def test_word_export_uses_native_omml_when_pandoc_is_available(monkeypatch, math_font):
+    monkeypatch.setattr(word_export_helper, "MATH_FONT", math_font)
     data, diagnostics = build_word_document(
         "可编辑 Word 测试卷",
         "OMML 公式验证",
@@ -372,18 +374,9 @@ def test_word_export_uses_native_omml_when_pandoc_is_available():
         ".//m:oMath//m:r[m:t='x']/m:rPr/m:sty/@m:val",
         namespaces=namespaces,
     )) == {"i"}
-    assert set(root.xpath(
-        ".//m:oMath//m:r[m:t='x']/w:rPr/w:rFonts/@w:ascii",
-        namespaces=namespaces,
-    )) == {"Times New Roman"}
-    assert root.xpath(
-        ".//m:oMath//m:r[m:t='x']/w:rPr/w:i",
-        namespaces=namespaces,
-    )
-    assert root.xpath(
-        ".//m:oMath//m:r[m:t='x']/m:rPr/m:nor",
-        namespaces=namespaces,
-    )
+    with zipfile.ZipFile(io.BytesIO(data)) as package:
+        settings = etree.fromstring(package.read("word/settings.xml"))
+    assert settings.xpath(".//m:mathFont/@m:val", namespaces=namespaces) == [math_font]
     assert not root.xpath(
         ".//m:oMath//m:r[m:t='0']/w:rPr/w:rFonts",
         namespaces=namespaces,
@@ -399,8 +392,12 @@ def test_word_export_uses_native_omml_when_pandoc_is_available():
     italic_variable_text = {"".join(run.xpath("./m:t/text()", namespaces=namespaces)) for run in italic_variable_runs}
     assert {"A", "B", "f", "x"}.issubset(italic_variable_text)
     for run in italic_variable_runs:
-        assert run.xpath("./w:rPr/w:rFonts/@w:ascii", namespaces=namespaces) == ["Times New Roman"]
-        assert run.xpath("./m:rPr/m:nor", namespaces=namespaces)
+        if math_font == "STIX Two Math":
+            assert not run.xpath("./m:rPr/m:nor | ./w:rPr/w:rFonts | ./w:rPr/w:i", namespaces=namespaces)
+        else:
+            assert run.xpath("./w:rPr/w:rFonts/@w:ascii", namespaces=namespaces) == ["Times New Roman"]
+            assert run.xpath("./m:rPr/m:nor", namespaces=namespaces)
+            assert run.xpath("./w:rPr/w:i", namespaces=namespaces)
     assert diagnostics["native_formulas"] >= 8
     assert diagnostics["failed_formulas"] == 0
     assert "公式待核对" not in xml.decode("utf-8")
@@ -601,11 +598,11 @@ def test_word_export_keeps_matrix_entries_in_their_table_cell(field):
 @pytest.mark.parametrize(
     ("figure_align", "figure_size", "expected_width"),
     [
-        ("center", None, 2.35),
+        ("center", None, 420 / 96),
         ("bottom_right", "small", 1.97),
         ("center", "medium", 3.15),
         ("bottom_right", "large", 4.33),
-        ("right", "large", 1.55),
+        ("right", "large", 155 / 96),
     ],
 )
 def test_word_export_maps_detached_figure_size_and_preserves_aspect_ratio(
@@ -688,8 +685,8 @@ def test_word_export_bottom_left_uses_left_alignment_and_requested_size(
 @pytest.mark.parametrize(
     ("figure_align", "figure_size", "expected_width"),
     [
-        ("center", "auto", 1.85),
-        ("right", "auto", 1.85),
+        ("center", "auto", 3.8 / 2.54),
+        ("right", "auto", 3.8 / 2.54),
         ("right", "large", 4.33),
     ],
 )
@@ -756,7 +753,7 @@ def test_word_export_caps_tall_detached_figures(tmp_path, figure_align):
     )
 
     width, height = _drawing_extents_inches(data)[0]
-    assert height == pytest.approx(3.15, abs=0.01)
+    assert height == pytest.approx(135 / 96 if figure_align == "right" else 8 / 2.54, abs=0.01)
     assert width / height == pytest.approx(1 / 6, abs=0.01)
     assert diagnostics["missing_images"] == 0
 
@@ -791,7 +788,10 @@ def test_word_lower_figure_uses_part_of_the_configured_solution_space(tmp_path):
     )
     assert values
     space_after_cm = int(values[0]) / 1440 * 2.54
-    assert space_after_cm == pytest.approx(1.5, abs=0.05)
+    # Large images have an 8 cm reserve even when only 7 cm was requested.
+    # The 11 cm wide diagram is 5.5 cm high plus 7 pt of bottom clearance.
+    gap = 7 * 2.54 / 72
+    assert 5.5 + space_after_cm - gap == pytest.approx(8.0, abs=0.01)
     assert diagnostics["missing_images"] == 0
 
 
@@ -939,7 +939,8 @@ def test_word_export_uses_exam_typography_and_one_inch_margins(monkeypatch):
         ".//w:style[@w:styleId='Normal']/w:rPr/w:rFonts",
         namespaces=namespaces,
     )[0]
-    assert normal_fonts.get(f"{{{namespaces['w']}}}eastAsia") == "SimSun"
+    assert normal_fonts.get(f"{{{namespaces['w']}}}eastAsia") == word_export_helper.CJK_BODY_FONT
+    assert word_export_helper.CJK_BODY_FONT in ("Songti SC", "SimSun")
     assert normal_fonts.get(f"{{{namespaces['w']}}}ascii") == "Times New Roman"
     assert styles.xpath(
         ".//w:style[@w:styleId='Normal']/w:rPr/w:sz/@w:val",
@@ -965,7 +966,10 @@ def test_word_export_uses_exam_typography_and_one_inch_margins(monkeypatch):
     # Only Latin/Greek variables receive Times New Roman Italic. Numerals and
     # symbols must never receive direct fonts because WPS for Mac can hide them
     # until the equation is rebuilt through "Convert to Professional".
-    assert math_run_fonts and set(math_run_fonts) == {"Times New Roman"}
+    if word_export_helper.MATH_FONT == "STIX Two Math":
+        assert not math_run_fonts
+    else:
+        assert math_run_fonts and set(math_run_fonts) == {"Times New Roman"}
     assert not document.xpath(
         ".//m:oMath//m:r[m:t='0']/w:rPr/w:rFonts",
         namespaces=namespaces,
@@ -1208,6 +1212,41 @@ def test_pandoc_runtime_install_api_requires_token_and_returns_task(client, monk
     assert client.get("/api/runtime/pandoc/install/unknown").status_code == 404
 
 
+def test_word_uses_shared_a4_sizes_and_editable_written_heading():
+    from docx import Document
+    from mathbank.paper_layout import PAPER_LINE_SPREAD, PAPER_TYPOGRAPHY_BP
+
+    data, _ = build_word_document("公式小练", "第二课", "quiz", [{
+        "question": {"question_type": "detailed_answer", "content": "中文与 English 文字。\n\n第二段。"},
+        "score": 12,
+    }])
+    doc = Document(io.BytesIO(data))
+    first, subject, subtitle, section, number, body, continuation = doc.paragraphs
+    assert [p.text for p in doc.paragraphs[:5]] == ["公式小练", "数 学", "第二课", "一、解答题", "1. （12\u00a0分）"]
+    for p, role in zip((first, subject, subtitle, section, number, body, continuation),
+                       ("title", "subject", "subtitle", "section", "body", "body", "body")):
+        for run in p.runs:
+            assert run.font.size.pt == PAPER_TYPOGRAPHY_BP[role][0]
+            assert run.font.name == "Times New Roman"
+            assert run._r.xpath("./w:rPr/w:rFonts/@w:eastAsia") == [word_export_helper.CJK_BODY_FONT]
+    assert first.runs[0].bold and section.runs[0].bold
+    assert not subject.runs[0].bold and not subtitle.runs[0].bold
+    assert number.paragraph_format.keep_with_next
+    assert body.paragraph_format.first_line_indent.pt == continuation.paragraph_format.first_line_indent.pt == 21
+    normal = doc.styles["Normal"].paragraph_format
+    assert normal.line_spacing.pt == pytest.approx(PAPER_TYPOGRAPHY_BP["body"][1] * PAPER_LINE_SPREAD, abs=.025)
+    footer = doc.sections[0].footer.paragraphs[0]
+    assert footer._p.xpath(".//w:instrText/text()") == [" PAGE ", " NUMPAGES "]
+    assert all(r.font.size.pt == 9 for r in footer.runs)
+
+
+def test_word_math_font_detects_installed_regular_face_and_falls_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(word_export_helper, "_word_font_directories", lambda: (tmp_path,))
+    assert word_export_helper._resolve_word_math_font() == "Cambria Math"
+    (tmp_path / "STIXTwoMath-Regular.otf").touch()
+    assert word_export_helper._resolve_word_math_font() == "STIX Two Math"
+
+
 def test_word_export_title_block_matches_exam_layout():
     data, _ = build_word_document(
         "2026高中数学期末考试",
@@ -1232,8 +1271,9 @@ def test_word_export_title_block_matches_exam_layout():
 
     # Title, Subject, Meta info
     assert "2026高中数学期末考试" in p_texts[1]
-    assert "数  学" in p_texts[2]
-    assert "本试卷共 2 题。全卷满分 10 分。考试用时 120 分钟。" in "".join(p_texts)
+    assert "数 学" in p_texts[2]
+    assert "本试卷共 1 页，2 题。全卷满分 10 分。考试用时 120 分钟。" in "".join(p_texts)
+    assert document.xpath(".//w:instrText/text()", namespaces=namespaces) == [" NUMPAGES "]
 
     # Notices
     assert "注意事项：" in "".join(p_texts)
@@ -1256,7 +1296,7 @@ def test_word_export_supports_toggling_secret_and_notice():
     all_text = "".join(document.xpath(".//w:t/text()", namespaces=namespaces))
     assert "绝密" not in all_text
     assert "注意事项" not in all_text
-    assert "数  学" not in all_text
+    assert "数 学" in all_text
     assert "考试用时" not in all_text
 
 

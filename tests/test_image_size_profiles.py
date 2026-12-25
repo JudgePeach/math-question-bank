@@ -87,5 +87,7 @@ def test_body_css_variables_are_published_from_the_shared_profiles():
         for axis, value in zip(("width", "height"), dimensions)
     }
     expected["--mb-image-table-max-height"] = f"{TABLE_IMAGE_MAX_HEIGHT_CM:g}cm"
+    for axis, value in zip(("width", "height"), COMPACT_CHOICE_IMAGE_SIZE_CM):
+        expected[f"--mb-image-choice-{axis}"] = f"{value:g}cm"
     assert variables == expected
     assert not any("auto" in name for name in variables)

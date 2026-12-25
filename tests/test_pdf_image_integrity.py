@@ -171,6 +171,38 @@ def test_environment_literals_in_image_metadata_do_not_reclassify_the_next_image
 
 
 @pytest.mark.skipif(os.environ.get("MATHBANK_TEST_EXPORT_NATIVE") != "1" or not shutil.which("xelatex"),
+                    reason="Opt-in native answer PDF image sizing")
+@pytest.mark.parametrize("mode", ["answers_only", "with_questions"])
+def test_answer_diagrams_fit_both_axes_and_keep_the_shared_preset(tmp_path, mode):
+    import pymupdf
+
+    # The old width-only limit made the portrait image taller than A4.
+    for name, size in (("tall", (700, 2100)), ("wide", (2400, 800)), ("shared", (1200, 600))):
+        Image.new("RGB", size, "blue").save(tmp_path / f"{name}.png")
+    shared = "![](/static/uploads/shared.png)"
+    items = [_item(f"图示。{shared}求证。",
+                   f"竖图。![](/static/uploads/tall.png)\n\n横图。![](/static/uploads/wide.png)\n\n复核。{shared}验证完毕。",
+                   image_layouts={"shared.png": {"align": "right", "size": "small"}})]
+    tex = build_latex_document("配图验证", "", "quiz", items, include_answers=True, answer_mode=mode)
+    _, paths = _preflight(items, tex, tmp_path)
+    data, diagnostics = compile_tex_to_pdf(tex, paths)
+    assert data, diagnostics
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        actual = []
+        for page in document:
+            for image in page.get_image_info():
+                box = pymupdf.Rect(image["bbox"])
+                assert page.rect.contains(box)
+                actual.append((box.width * 2.54 / 72, box.height * 2.54 / 72))
+    expected = [(2, 6), (9, 3), (5, 2.5)]
+    if mode == "with_questions":
+        expected.insert(0, (5, 2.5))
+    assert len(actual) == len(expected)
+    for bounds, limits in zip(actual, expected):
+        assert bounds == pytest.approx(limits, abs=.02)
+
+
+@pytest.mark.skipif(os.environ.get("MATHBANK_TEST_EXPORT_NATIVE") != "1" or not shutil.which("xelatex"),
                     reason="Opt-in native PDF image and TikZ fidelity validation")
 @pytest.mark.parametrize("paper_type", ["exam", "quiz", "exam_19"])
 def test_real_pdf_contains_each_independent_image_and_both_vector_drawings(tmp_path, paper_type):

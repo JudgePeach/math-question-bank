@@ -48,6 +48,21 @@ assert.equal(withFigure.flat().filter(x=>x.type==='question').length,2);
 ''')
 
 
+def test_word_blank_lines_round_only_the_accumulated_height_before_a_manual_break():
+    first = {**question(1, 0), 'solution_space_lines': 51, 'page_break_after': True}
+    data, _ = build_word_document('逐行留白', '', 'quiz', [first, question(2, 0)])
+    paragraphs = Document(BytesIO(data)).paragraphs
+    blank = [p for p in paragraphs if not p.text and p.paragraph_format.line_spacing]
+    assert len(blank) == 51
+    total = 0
+    for count, p in enumerate(blank, 1):
+        assert p.paragraph_format.line_spacing_rule == WD_LINE_SPACING.EXACTLY
+        total += p.paragraph_format.line_spacing.pt
+        assert total == pytest.approx(count * SOLUTION_LINE_BP, abs=.026)
+    starts = [p.text for p in paragraphs if p.paragraph_format.page_break_before]
+    assert len(starts) == 1 and starts[0].startswith('2. ')
+
+
 def test_word_long_space_is_exact_height_paragraphs_without_unbreakable_huge_spacing():
     data, _ = build_word_document('留白验证','','quiz',[question(1,'30'),question(2,'0')],
                                   show_secret=False,show_notice=False)

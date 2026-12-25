@@ -1,5 +1,9 @@
 from pathlib import Path
-from .image_layout import split_image_anchors, image_key, normalize_image_layouts, SIZE_CM, DETACHED_FIGURE_SIZE_CM, TABLE_IMAGE_MAX_HEIGHT_CM, COMPACT_CHOICE_IMAGE_SIZE_CM
+from .image_layout import (
+    split_image_anchors, image_key, normalize_image_layouts, SIZE_CM, DETACHED_FIGURE_SIZE_CM,
+    TABLE_IMAGE_MAX_HEIGHT_CM, COMPACT_CHOICE_IMAGE_SIZE_CM, AUTO_FIGURE_SIZE_CM, AUTO_GROUP_WIDTH_CM,
+    WIDE_FIGURE_MIN_RATIO, WIDE_FIGURE_WIDTH_BP, SIDE_FIGURE_SIZE_BP, INLINE_FIGURE_SIZE_BP,
+)
 from .geometry_symbols import normalize_school_math_symbols
 from .markdown_tables import find_markdown_tables, replace_markdown_tables_for_latex
 from .source_comments import strip_source_attribution_comment
@@ -92,9 +96,14 @@ _FIGURE_SIZE_LIMITS = {
     size: tuple(f"{value:.1f}cm" for value in dimensions)
     for size, dimensions in DETACHED_FIGURE_SIZE_CM.items()
 }
-_DEFAULT_FIGURE_MAX_HEIGHT = "6.0cm"
+_DEFAULT_FIGURE_MAX_HEIGHT = f"{AUTO_FIGURE_SIZE_CM[1]:.1f}cm"
 _TABLE_IMAGE_MAX_HEIGHT = f"{TABLE_IMAGE_MAX_HEIGHT_CM:.1f}cm"
 _COMPACT_CHOICE_IMAGE_LIMITS = tuple(f"{value:.1f}cm" for value in COMPACT_CHOICE_IMAGE_SIZE_CM)
+
+
+def _limit_graphic_bp(graphic: str, bounds: tuple[float, float]) -> str:
+    width, height = bounds
+    return rf"\adjustbox{{max width={width:g}bp,max height={height:g}bp}}{{{graphic}}}"
 
 
 def _normalize_figure_size(value: object) -> str:
@@ -722,6 +731,8 @@ def clean_content_for_latex(
             else:
                 visual = rf"\includegraphics[max width={width}cm,max height={height}cm,keepaspectratio]{{{base_name}}}"
             visual = r"\adjustbox{max width=\linewidth}{" + visual + "}"
+            if q_type and not inside_table and not inside_choices and layout["size"] == "auto":
+                visual = _limit_graphic_bp(visual, INLINE_FIGURE_SIZE_BP)
             if inside_table:
                 alignment = {'left': 'l', 'center': 'c', 'right': 'r'}[layout['align']]
                 rendered = r"\makebox[\linewidth][" + alignment + "]{" + r"\adjustbox{valign=m,margin=0pt 3pt}{" + visual + "}}"
@@ -770,11 +781,10 @@ def clean_content_for_latex(
         if inside_choices:
             return _bounded_includegraphics(base_name, "9.0cm", "6.0cm")
         if preserve_image_positions:
-            return (
-                "\n\\begin{center}\n"
-                rf"\includegraphics[max width=9.0cm,max height=6.0cm,keepaspectratio]{{{base_name}}}"
-                "\n\\end{center}\n"
-            )
+            graphic = _bounded_includegraphics(base_name, "9.0cm", "6.0cm")
+            if q_type:
+                graphic = _limit_graphic_bp(graphic, INLINE_FIGURE_SIZE_BP)
+            return "\n\\begin{center}\n" + graphic + "\n\\end{center}\n"
         return f"\n\\begin{{center}}\n\\includegraphics[max width=0.85\\linewidth]{{{base_name}}}\n\\end{{center}}\n"
     
     def protected_image(match):
@@ -918,8 +928,12 @@ def _finish_latex_question(lines, question, number, *, include_answers, answers_
         text = (question.get("answer_markdown") or "").strip()
         assets = question.get("answer_tikz_assets")
         if text:
+            # Use both dimensions of the inline question profile. A width
+            # limit alone can leave a portrait diagram taller than the page.
             lines.append(clean_content_for_latex(
-                text, tikz_sources=_inline_tikz_sources(text, assets if isinstance(assets, list) else [], ""),
+                text, preserve_image_positions=True,
+                image_layouts=_export_image_layouts(question.get("image_layouts", {}), text),
+                tikz_sources=_inline_tikz_sources(text, assets if isinstance(assets, list) else [], ""),
             ))
         else:
             lines.append("暂无答案与解析。")
@@ -1026,7 +1040,16 @@ def build_latex_document(
         r"\ifinner\else\ifdim\pagegoal<\maxdimen\ifdim\dimexpr\pagegoal-\pagetotal\relax<\dimen0"
         r"\newpage\fi\fi\fi\endgroup}"
     )
-    # Typeset a graphic question once, preserving its counters, labels and TikZ
+    # Size wide auto figures from the rendered box itself, including vector
+    # replacements. The A4 sheet uses the same 1.6 ratio and 420 CSS px width.
+    lines.append(
+        r"\newsavebox{\mathbankautographic}"
+        r"\newcommand{\mathbankautosize}[1]{\sbox{\mathbankautographic}{#1}"
+        rf"\ifdim\wd\mathbankautographic<{WIDE_FIGURE_MIN_RATIO:g}\ht\mathbankautographic"
+        rf"\adjustbox{{max width={AUTO_FIGURE_SIZE_CM[0]:g}cm}}{{\usebox{{\mathbankautographic}}}}"
+        r"\else\usebox{\mathbankautographic}\fi}"
+    )
+    # Typeset each measured question once, preserving counters, labels and TikZ
     # side effects. A body that fits a complete page is emitted as its original
     # box; an oversize body is unboxed so TeX retains its normal break points.
     # These streaming commands deliberately do not collect a macro argument:
@@ -1037,10 +1060,11 @@ def build_latex_document(
         r"\setbox\mathbankquestionbox=\vbox\bgroup\hsize=\linewidth}"
     )
     lines.append(
-        r"\newcommand{\mathbankendquestionbody}{\par\egroup"
+        r"\newcommand{\mathbankendquestionbody}[1][0pt]{\par\egroup"
         r"\dimen0=\dimexpr\ht\mathbankquestionbox+\dp\mathbankquestionbox\relax"
         r"\ifdim\dimen0>\textheight\unvbox\mathbankquestionbox"
-        r"\else\mathbankneedspace{\dimen0}\nointerlineskip\box\mathbankquestionbox\fi\endgroup}"
+        r"\else\mathbankneedspace{\dimexpr\dimen0+#1\relax}"
+        r"\vskip#1\relax\nointerlineskip\box\mathbankquestionbox\fi\endgroup}"
     )
     # Inside the measured body, join an ordinary stem line to the first
     # detached figure only when the pair can fit even on an empty page.
@@ -1164,9 +1188,13 @@ def build_latex_document(
         
     labels = custom_type_labels(question_types)
     question_number = 1
+    break_before_next = False
     for q_type in paper_type_order(grouped, paper_type, question_types, section_order):
         if q_type not in grouped or not grouped[q_type]:
             continue
+        if break_before_next:
+            lines.append(r"\newpage")
+            break_before_next = False
         items = grouped[q_type]
         written_type = is_written_question_type(q_type)
         type_label = _escape_paper_type_label(labels.get(q_type, q_type))
@@ -1203,6 +1231,9 @@ def build_latex_document(
         lines.append("")
         
         for item in items:
+            if break_before_next:
+                lines.append(r"\newpage")
+            break_before_next = not answers_only and item.get("page_break_after") is True
             q = item.get("question", {})
             question_id = q.get("id")
             if question_id is not None:
@@ -1302,19 +1333,20 @@ def build_latex_document(
                     continue
 
                 if figure_size == "auto":
-                    image_width = "3.8cm" if compact_auto_images else "5.0cm"
+                    image_width = f"{AUTO_GROUP_WIDTH_CM if compact_auto_images else AUTO_FIGURE_SIZE_CM[0]:.1f}cm"
                     image_height = _DEFAULT_FIGURE_MAX_HEIGHT
                 else:
                     image_width, image_height = _FIGURE_SIZE_LIMITS[figure_size]
                     if fig_align == "right":
                         image_width = "5.0cm"
-                fig_elements.append(
-                    _bounded_includegraphics(
-                        figure_value,
-                        image_width,
-                        image_height,
-                    )
-                )
+                if figure_size == "auto" and fig_align != "right" and not compact_auto_images:
+                    graphic = _bounded_includegraphics(figure_value, f"{WIDE_FIGURE_WIDTH_BP:g}bp", image_height)
+                    fig_elements.append(rf"\mathbankautosize{{{graphic}}}")
+                else:
+                    graphic = _bounded_includegraphics(figure_value, image_width, image_height)
+                    if fig_align == "right":
+                        graphic = _limit_graphic_bp(graphic, SIDE_FIGURE_SIZE_BP)
+                    fig_elements.append(graphic)
 
             if fig_elements:
                 fig_body = "\n\\vspace{2pt}\n".join(fig_elements)
@@ -1333,7 +1365,12 @@ def build_latex_document(
                 r"|remember\s+picture",
                 cleaned_content + "\n" + fig_body,
             )
-            measure_question_body = bool(fig_body or preserve_inline_images) and not page_aware_body
+            # In a student paper the stem must move with its number even when
+            # a one-line change in answer space puts a short question at the edge.
+            written_student_body = written_type and not include_answers
+            measure_question_body = not page_aware_body and bool(
+                fig_body or preserve_inline_images or written_student_body
+            )
             if measure_question_body:
                 lines.append(r"\mathbankbeginquestionbody")
             lines.append(f"\\begin{{{env_name}}}{points_arg}")
@@ -1421,7 +1458,10 @@ def build_latex_document(
             # a thirty-centimetre answer area in it would defeat normal paging.
             if measure_question_body:
                 lines.append(f"\\end{{{env_name}}}")
-                lines.append(r"\mathbankendquestionbody")
+                # A box has no interline glue. Restore the ordinary leading
+                # between cards, leaving the blank boxes at their exact height.
+                gap = r"[\dimexpr\baselineskip-1em\relax]" if written_student_body else ""
+                lines.append(r"\mathbankendquestionbody" + gap)
 
             # Inject solution space for detailed_answer questions on papers
             if written_type and not include_answers:

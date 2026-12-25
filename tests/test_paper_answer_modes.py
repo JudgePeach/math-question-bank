@@ -50,7 +50,7 @@ def test_teacher_copies_follow_the_paper_and_exclude_working_space(paper_type, m
         numbers = [1, 2, 3, 4, 5]
         assert "证明题" in tex and "证明题" in word
     assert [int(n) for n in re.findall(r"% MathBank-Question-Number: (\d+)", tex)] == numbers
-    number_pattern = r"^(\d+)\. " if mode == "answers_only" else r"^(\d+)\. 题干"
+    number_pattern = r"^(\d+)\. " if mode == "answers_only" else r"^(\d+)\. (?:（\d+\s分）\n)?题干"
     assert [int(n) for n in re.findall(number_pattern, word, re.M)] == numbers
     for output in (tex, word):
         cursor = 0

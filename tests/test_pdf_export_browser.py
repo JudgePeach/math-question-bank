@@ -764,6 +764,108 @@ def test_long_stem_and_two_figures_continue_on_both_paper_pdfs(pdf_browser, tmp_
             assert all(f"第{index}页" in page_text for index, page_text in enumerate(text_by_page, 1))
 
 
+def test_image_and_answer_rows_match_at_page_edge_and_manual_break_can_be_removed(pdf_browser, tmp_path):
+    import pymupdf
+
+    browser = pdf_browser
+    browser.command("set", "viewport", "1600", "1100")
+    figure = Image.new("RGB", (960, 640), "white")
+    ImageDraw.Draw(figure).polygon([(120, 535), (120, 95), (845, 535)], outline="black", width=6)
+    figure.save(browser.root / "static/uploads/boundary-triangle.png")
+    first = _put_question_on_paper(browser, r"基础练习。已知 $a+b=7$，$ab=10$，求 $a^2+b^2$ 的值。", "detailed_answer")
+    second = _put_question_on_paper(
+        browser, r"直角三角形中，$\angle A=90^\circ$，$AB=3$，$AC=4$，求 $BC$ 的长。"
+        "\n\n![](/static/uploads/boundary-triangle.png)",
+        "detailed_answer", figure_align="bottom_right", figure_align_custom="true",
+    )
+    third = _put_question_on_paper(browser, r"后续练习。若 $f(x)=x^2-2x$，求函数 $f(x)$ 的最小值。", "detailed_answer")
+    cart = [
+        {"id": first["id"], "score": 5, "solution_space_lines": 23},
+        {"id": second["id"], "score": 12, "solution_space_lines": 0},
+        {"id": third["id"], "score": 8, "solution_space_lines": 0},
+    ]
+    browser.evaluate("""(async () => {
+        PaperStore.meta.title = '几何与代数小练';
+        PaperStore.meta.subtitle = '换页对照';
+        PaperStore.cart = ITEMS;
+        await renderPaperWorkspace();
+        return true;
+    })()""".replace("ITEMS", json.dumps(cart)))
+
+    def check_pages(step, expected):
+        browser.settle()
+        assert browser.evaluate("""[...a4PaperPreviewSheet.querySelectorAll('.a4-paper-sheet')].map(page =>
+            [...page.querySelectorAll('.paper-q-item')].map(item=>Number(item.dataset.qid)))""") == expected
+        printed = tmp_path / f"{step}.pdf"
+        compiled = _render_both_paper_pdfs(browser, printed)
+        with pymupdf.open(printed) as web, pymupdf.open(stream=compiled, filetype="pdf") as tex:
+            for doc in (web, tex):
+                assert len(doc) == len(expected)
+                for page, ids in zip(doc, expected):
+                    text = "".join(page.get_text().split())
+                    for q, stem in zip(cart, ("基础练习", "直角三角形", "后续练习")):
+                        assert (stem in text) == (q["id"] in ids)
+                    assert "插入分页" not in text and "手动分页" not in text
+                    images = page.get_image_info()
+                    assert len(images) == int(second["id"] in ids)
+                    if images:
+                        box = pymupdf.Rect(images[0]["bbox"])
+                        assert box.y0 > page.search_for("直角三角形")[0].y1
+                        assert box.y1 < page.rect.height - 71
+
+    first_id, second_id, third_id = (entry["id"] for entry in cart)
+    before = [[first_id, second_id], [third_id]]
+    after = [[first_id], [second_id, third_id]]
+    check_pages("fits", before)
+    lines = f'[data-paper-solution-lines="{first_id}"]'
+    button = f'[data-paper-break-after="{first_id}"]'
+    browser.command("click", lines)
+    browser.command("press", "Enter")
+    browser.settle()
+    assert browser.evaluate("PaperStore.cart[0].solution_space_lines") == 24
+    check_pages("automatic", after)
+    browser.command("click", button)
+    check_pages("automatic-and-forced", after)
+    browser.command("click", lines)
+    browser.command("press", "Backspace")
+    browser.settle()
+    assert browser.evaluate("PaperStore.cart[0].solution_space_lines") == 23
+    check_pages("forced", after)
+    browser.command("click", button)
+    check_pages("restored", before)
+
+    # The first card's answer rows continue on page 2. A further line of
+    # text would use the trailing clearance required by the problem box.
+    browser.evaluate("""(() => {
+        Object.assign(PaperStore.meta, {paper_type:'exam', show_notice:true, show_secret:true});
+        PaperStore.cart[0].solution_space_lines = 48;
+        renderPaperCanvas();
+        return true;
+    })()""")
+    check_pages("continued-rows", [[first_id], [second_id], [third_id]])
+    browser.command("scrollintoview", button)
+    browser.command("click", button)
+    check_pages("break-after-continued-rows", [[first_id], [], [second_id, third_id]])
+    assert browser.evaluate("""a4PaperPreviewSheet.querySelectorAll('.a4-paper-sheet')[1]
+        .querySelector('.paper-solution-continuation').offsetHeight > 0""")
+
+    # After 17 rows on the first question, the second picture and its
+    # seven-centimetre area still fit. No gap-only page before the break.
+    browser.evaluate("""(() => {
+        Object.assign(PaperStore.meta, {paper_type:'quiz', show_notice:false, show_secret:false});
+        const [first, second] = PaperStore.cart;
+        delete first.page_break_after;
+        first.solution_space_lines = 17;
+        delete second.solution_space_lines;
+        second.solution_space = '7.0';
+        second.page_break_after = true;
+        renderPaperCanvas();
+        return true;
+    })()""")
+    check_pages("embedded-figure-before-break", before)
+    assert not browser.evaluate("!!a4PaperPreviewSheet.querySelector('.paper-solution-continuation')")
+
+
 def test_real_pdf_missing_glyph_shows_diagnostics_and_preserves_source(pdf_browser):
     browser = pdf_browser
     content = "浏览器缺字回归：在△ABC中，∠ACB=90°，特殊字符🦄需要核对。"

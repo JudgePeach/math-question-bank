@@ -2656,12 +2656,21 @@ window.normalizeEditorFractions = normalizeEditorFractions;
         }
 
         function choicesGridOverflows(grid) {
+            const imageMinWidth = (grid.classList.contains('paper-compact-choices')
+                || grid.closest('.paper-choice-options-row')) ? 100 : 140;
+            const onPaper = grid.closest('.a4-paper-sheet, .paper-print-answer-content');
             return Array.from(grid.children).some(item => {
                 const content = item.querySelector('.choices-content') || item;
-                const imageMinWidth = grid.closest('.paper-choice-options-row') ? 100 : 140;
-                const imageTooSmall = Array.from(content.querySelectorAll('img')).some(img =>
-                    Math.min(img.naturalWidth, imageMinWidth) > content.clientWidth + 1
-                );
+                const imageTooSmall = Array.from(content.querySelectorAll('img')).some(img => {
+                    // An explicit choice-image size may require fewer columns.
+                    // Measure the intended width before the cell clips it.
+                    const size = onPaper && /\bmb-inline-image-size-(small|medium|large)\b/.exec(img.className)?.[1];
+                    const limits = size && window.ImageLayoutTools.sizeDimensions('body', size);
+                    const width = limits && img.naturalHeight
+                        ? Math.min(limits.maxWidth, limits.maxHeight * img.naturalWidth / img.naturalHeight)
+                        : imageMinWidth;
+                    return Math.min(img.naturalWidth, width) > content.clientWidth + 1;
+                });
                 return imageTooSmall || content.scrollWidth > content.clientWidth + 1;
             });
         }
@@ -2687,6 +2696,12 @@ window.normalizeEditorFractions = normalizeEditorFractions;
             const selected = new Array(live.length).fill(0);
             for (const grid of live) {
                 choicesGridPending.delete(grid);
+                if (grid.classList.contains('choices-has-images') && grid.closest('.a4-paper-sheet, .paper-print-answer-content')) {
+                    // Use the compact limits only for four automatic, image-only
+                    // options. Mixed choices and explicit sizes keep their layout.
+                    grid.classList.toggle('paper-compact-choices', grid.children.length === 4
+                        && grid.querySelectorAll(':scope > .choices-image-item img.mb-inline-image-size-auto').length === 4);
+                }
                 grid.querySelectorAll('.choices-math-scroll').forEach(math => math.classList.remove('choices-math-scroll'));
                 grid.dataset.choicesMeasuring = 'true';
             }
@@ -4229,7 +4244,7 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                 const layout = Object.prototype.hasOwnProperty.call(imageLayouts || {}, key) ? imageLayouts[key] : null;
                 const align = layout && ['left', 'center', 'right'].includes(layout.align) ? layout.align : 'center';
                 const size = layout && ['auto', 'small', 'medium', 'large'].includes(layout.size) ? layout.size : 'auto';
-                return `<div class="my-2.5 text-center mb-inline-image-align-${align}"><img src="${window.MathBankSafe.escapeAttribute(safeSrc)}" alt="${safeAlt}" class="mb-inline-image-size-${size} max-w-[220px] max-h-[180px] object-contain rounded-lg border border-slate-200 shadow-sm inline-block cursor-zoom-in hover:shadow-sm hover:scale-[1.02] transition-all" data-safe-image-open="true" title="点击在新标签页查看高清原图"></div>`;
+                return `<div class="my-2.5 text-center mb-inline-image mb-inline-image-align-${align}"><img src="${window.MathBankSafe.escapeAttribute(safeSrc)}" alt="${safeAlt}" class="mb-inline-image-size-${size} max-w-[220px] max-h-[180px] object-contain rounded-lg border border-slate-200 shadow-sm inline-block cursor-zoom-in hover:shadow-sm hover:scale-[1.02] transition-all" data-safe-image-open="true" title="点击在新标签页查看高清原图"></div>`;
             });
 
             // Generated block content already owns its vertical spacing. Keep
