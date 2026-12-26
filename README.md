@@ -9,7 +9,7 @@ MathBank 帮助中学数学教师把历年试卷整理成自己的题库。你�
 
 题库保存在自己的电脑上。**手动录题、查题和组卷无需 API 密钥，也无需安装 LaTeX。**
 
-[English](README_EN.md) · [下载与启动](#下载与启动) · [演示视频](https://github.com/user-attachments/assets/46834cbd-3499-4c06-9d8e-c81bdc10a0a7) · [导入与查题](#导入与查题) · [选题与导出](#选题与导出) · [备份与升级](#备份与升级) · [源码运行](#源码运行) · [后端模块索引](#后端模块索引)
+[English](README_EN.md) · [下载与启动](#下载与启动) · [演示视频](https://github.com/user-attachments/assets/46834cbd-3499-4c06-9d8e-c81bdc10a0a7) · [API 服务与中转站](#api-服务与中转站) · [导入与查题](#导入与查题) · [选题与导出](#选题与导出) · [备份与升级](#备份与升级) · [源码运行](#源码运行) · [后端模块索引](#后端模块索引)
 
 **MathBank 4.0.0** 在「系统设置 → AI 助手接入」连接支持 MCP 的本机助手，试问“从 MathBank 找一道带图的二次函数题，给我题号和出处”。要在手机查题，打开「系统设置 → 手机连接」，选择局域网直连或跨网连接，配对后单独授予题库权限。详见[助手接入与使用](docs/AI_DATABASE_GUIDE.md#local-mcp)和[手机连接步骤](mobile-link/首次连接与日常使用.md)。
 
@@ -62,13 +62,25 @@ MathBank 帮助中学数学教师把历年试卷整理成自己的题库。你�
 
 截图使用「深海蓝」配色和示例题目。[查看工作台首页](docs/images/screenshot1.png)
 
+## API 服务与中转站
+
+**自动拆题、截图识别和 AI 解题会把相关题文或图片发给所选服务，可能产生费用。** 已有 API 密钥可直接使用，无需重新注册。
+
+| 服务类型 | 服务入口 | 在「系统设置 → API 接口设置」中配置 |
+| --- | --- | --- |
+| 模型平台 | [硅基流动（推广）](https://cloud.siliconflow.cn/i/hkgjSWrg) · [DeepSeek](https://platform.deepseek.com/) · [阿里云百炼](https://bailian.console.aliyun.com/) | 在对应平台的 API Key 栏填写密钥，中转站可留空。 |
+| 第三方中转站 | [RightCodes（推广）](https://www.rightapi.ai/register?aff=f7656b31) · [PackyAPI（推广）](https://www.packyapi.net/register?aff=5yyF) | 任选「中转站 A」或「中转站 B」，填写该站提供的 Key 和 Base URL，按该站说明选择 API 协议。 |
+| PDF 识别与配图定位 | [MinerU 文档](https://mineru.net/apiManage/docs) | 填写 MinerU API Token。启用后，符合条件的任务会上传**原 PDF 文件**，请先确认文件适合外发。 |
+
+通过推广链接注册，作者可能获得平台奖励。使用中转站前，请核对计费规则、隐私条款和模型来源，先用几道样题小额测试。MathBank 不保证第三方服务的稳定性或数据安全。
+
+[配置 API](https://mathbank.pages.dev/api) · [按任务选模型](https://mathbank.pages.dev/models)
+
 ## 导入与查题
 
 想把整份试卷拆成可检索的题目，可以先在「导入中心」试用[含三道题的 Word 样卷](https://mathbank.pages.dev/start#sample)。
 
-**自动拆题、截图识别和 AI 解题会把相关题文或图片发给所选服务，可能产生费用。**
-
-在「系统设置 → API 接口设置」填写密钥，为整卷导入选择「试卷智能拆解模型」，为截图选择「默认公式识图模型」。识图和带图重绘需要支持图片输入的模型。
+在「系统设置 → API 接口设置」为整卷导入选择「试卷智能拆解模型」，为截图选择「默认公式识图模型」。识图和带图重绘需要支持图片输入的模型。
 
 | 材料 | 建议做法 |
 | --- | --- |
@@ -93,16 +105,7 @@ MathBank 帮助中学数学教师把历年试卷整理成自己的题库。你�
 
 用「AI 助手录入」时，先在题库选择原 PDF。新版助手工具一次可连续读取最多 12 页，图像合计超过 4 MiB 时分段返回。带 PDF 材料编号的一批最多提交 25 题，消息仍限 128 KiB。让助手按页预览裁图，确认点名、下标和虚线，再提交待审或按要求入库。可校验的矢量图会随 PNG 一起保存。若客户端支持 SVG，也可让助手直接提取单幅 SVG。更新后请重新连接助手，让新的 MCP 进程载入功能。
 
-[配置 API](https://mathbank.pages.dev/api) · [按任务选模型](https://mathbank.pages.dev/models) · [导入与校对详解](https://mathbank.pages.dev/import)
-
-<details>
-<summary>可选服务、费用与数据范围</summary>
-
-- 可使用 [DeepSeek](https://platform.deepseek.com/)、[硅基流动](https://cloud.siliconflow.cn/i/hkgjSWrg) 或[阿里云百炼](https://bailian.console.aliyun.com/)等服务。先用少量样题检查结果和用量。
-- 选择 [MinerU](https://mineru.net/apiManage/docs) 做 PDF 识别或配图定位时，符合条件的任务会提交**原 PDF 文件**。请先确认文件适合外发。
-- [RightCodes](https://www.rightapi.ai/register?aff=f7656b31) 和 [PackyAPI](https://www.packyapi.com/register?aff=5yyF) 为第三方中转站邀请链接。使用前请自行评估计费、隐私和模型来源，项目不保证其服务质量或数据安全。
-
-</details>
+[导入与校对详解](https://mathbank.pages.dev/import)
 
 ### 找回已入库的题
 

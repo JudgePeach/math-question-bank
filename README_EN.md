@@ -9,7 +9,7 @@ MathBank helps secondary school math teachers turn past papers into a searchable
 
 Your library stays on your computer. **You can enter questions, search and assemble papers without an API key or a LaTeX installation.**
 
-[中文](README.md) · [Get started](#get-started) · [Video demo](https://github.com/user-attachments/assets/46834cbd-3499-4c06-9d8e-c81bdc10a0a7) · [Import and search](#import-and-search) · [Build and export papers](#build-and-export-papers) · [Backups and upgrades](#backups-and-upgrades) · [Run from source](#run-from-source) · [Backend module guide](#backend-module-guide)
+[中文](README.md) · [Get started](#get-started) · [Video demo](https://github.com/user-attachments/assets/46834cbd-3499-4c06-9d8e-c81bdc10a0a7) · [API providers and relays](#api-providers-and-relays) · [Import and search](#import-and-search) · [Build and export papers](#build-and-export-papers) · [Backups and upgrades](#backups-and-upgrades) · [Run from source](#run-from-source) · [Backend module guide](#backend-module-guide)
 
 **MathBank 4.0.0** Connect a local MCP client under **系统设置 → AI 助手接入**. Try asking for a quadratic function question with a graph, its question number and source. For phone access, open **系统设置 → 手机连接**, choose the local network or private network, pair the phone, then grant access. See the [MCP guide](docs/AI_DATABASE_GUIDE.md#local-mcp) and [phone setup](mobile-link/首次连接与日常使用.md) in Chinese.
 
@@ -62,13 +62,25 @@ Open **题库管理 → 新建题目** (question bank → new question). Choose 
 
 The screenshot shows a sample library with the Deep Sea Blue theme (深海蓝) and sample questions. [View the dashboard](docs/images/screenshot1.png)
 
+## API providers and relays
+
+**Automatic question splitting, screenshot recognition and AI solutions send relevant text or images to the selected provider and may incur charges.** If you already have an API key, you can use it without signing up again.
+
+| Service type | Provider links | What to enter under **系统设置 → API 接口设置** |
+| --- | --- | --- |
+| Model providers | [SiliconFlow (referral)](https://cloud.siliconflow.cn/i/hkgjSWrg) · [DeepSeek](https://platform.deepseek.com/) · [Alibaba Cloud Model Studio](https://bailian.console.aliyun.com/) | Enter the key in the provider’s API Key field. You can leave the relay fields blank. |
+| Third-party relays | [RightCodes (referral)](https://www.rightapi.ai/register?aff=f7656b31) · [PackyAPI (referral)](https://www.packyapi.net/register?aff=5yyF) | Choose **中转站 A** or **中转站 B**. Enter the relay’s key and Base URL, then select the API protocol it specifies. |
+| PDF recognition and figure detection | [MinerU documentation](https://mineru.net/apiManage/docs) | Enter the MinerU API Token. Once enabled, eligible tasks upload the **original PDF**. Make sure you can share it first. |
+
+The author may receive a reward if you sign up through a referral link. Before using a relay, check its pricing, privacy terms and model sources. Test a few sample questions with a small budget. MathBank cannot guarantee third-party service availability or data protection.
+
+[API setup](https://mathbank.pages.dev/api) · [Model selection](https://mathbank.pages.dev/models)
+
 ## Import and search
 
 Try the [three-question Word sample](https://mathbank.pages.dev/start#sample) in **导入中心** (import center) to see how a paper becomes a set of searchable questions.
 
-**Automatic question splitting, screenshot recognition and AI solutions send relevant text or images to the selected provider and may incur charges.**
-
-Enter your API key under **系统设置 → API 接口设置**. Select **试卷智能拆解模型** for papers and **默认公式识图模型** for screenshots. Choose a model that accepts images for OCR and redrawing from a reference image.
+Under **系统设置 → API 接口设置**, select **试卷智能拆解模型** for papers and **默认公式识图模型** for screenshots. Choose a model that accepts images for OCR and redrawing from a reference image.
 
 | Source | How to import |
 | --- | --- |
@@ -93,16 +105,7 @@ For a teacher edition, select both question and solution pages. When reading con
 
 For assistant intake, select the original PDF in MathBank. The updated tool can return up to 12 consecutive pages per call, subject to a combined 4 MiB image limit. A batch referencing a PDF material ID may contain up to 25 questions within the 128 KiB message limit. Ask the assistant to preview each crop and check labels, subscripts and dashed lines before submitting for review or saving. MathBank keeps a validated vector drawing with its PNG preview. Clients that support SVG can also request an individual drawing. Reconnect the assistant after updating to start a new MCP process.
 
-[API setup](https://mathbank.pages.dev/api) · [Model selection](https://mathbank.pages.dev/models) · [Import and review guide](https://mathbank.pages.dev/import)
-
-<details>
-<summary>Optional providers, costs and data sharing</summary>
-
-- Options include [DeepSeek](https://platform.deepseek.com/), [SiliconFlow](https://cloud.siliconflow.cn/i/hkgjSWrg) and [Alibaba Cloud Model Studio](https://bailian.console.aliyun.com/). Test a few questions to check output and usage.
-- If you enable [MinerU](https://mineru.net/apiManage/docs) for PDF recognition or figure detection, eligible tasks send the **original PDF** to MinerU. Check that you can share the file first.
-- [RightCodes](https://www.rightapi.ai/register?aff=f7656b31) and [PackyAPI](https://www.packyapi.com/register?aff=5yyF) are referral links for third-party relays. Review their fees, privacy terms and model sourcing. MathBank cannot guarantee service quality or data protection.
-
-</details>
+[Import and review guide](https://mathbank.pages.dev/import)
 
 ### Find saved questions
 
