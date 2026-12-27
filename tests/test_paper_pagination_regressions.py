@@ -208,7 +208,7 @@ def test_drag_return_to_source_and_invalid_drop_cancel_stale_target():
     _node("global.window = {};\n" + handlers + r"""
 const assert = require('node:assert/strict');
 global.saveCartToStorage = () => {};
-global.renderPart3QuestionStream = () => {};
+global.refreshCart = () => {};
 window.renderPaperCanvas = () => {};
 const map = Object.fromEntries([1,2,3].map(id => [id, {question_type: 'single_choice'}]));
 function wrapper() {

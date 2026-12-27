@@ -156,3 +156,117 @@ def test_page_and_tab_navigation_still_reset_only_question_list(browser, cart_sc
     assert browser.evaluate("document.getElementById('paperQuestionStream').scrollTop") == 0
     assert browser.evaluate("document.getElementById('a4PaperPreviewSheet').scrollTop") == right
     assert browser.evaluate("document.scrollingElement.scrollTop") == outer
+
+
+def test_unchanged_formulas_survive_cart_score_reorder_and_question_edits(browser, cart_scroll_questions):
+    _prepare(browser, cart_scroll_questions, (1600, 1000))
+    result = browser.evaluate(r"""
+    (async () => {
+        const store = PaperStore;
+        const q = store.bankQuestions.find(q=>q.question_type==='detailed_answer' && !isInCart(q.id));
+        const card = document.querySelector(`[data-paper-question-id="${q.id}"]`);
+        const sheet = document.querySelector('#a4PaperPreviewSheet');
+        const refs = [...document.querySelectorAll('#paperQuestionStream .katex,#a4PaperPreviewSheet .katex')];
+        const retained = () => refs.every(n=>n.isConnected);
+        const before = store.cart.reduce((sum,x)=>sum+x.score,0);
+        card.querySelector('.paper-cart-action').click();
+        const target = sheet.querySelector(`[data-qid="${q.id}"]`);
+        const formula = target.querySelector('.katex');
+        const added = retained() && card.isConnected && card.dataset.inCart==='true';
+        const edit = value => {
+            const input = card.querySelector('.paper-score-pill input');
+            input.value = String(value);
+            input.dispatchEvent(new Event('change',{bubbles:true}));
+            return [sheet.querySelector('.paper-exam-summary').textContent.match(/满分 (\d+) 分/)[1],
+                target.querySelector('.paper-written-points')?.textContent || '',
+                JSON.parse(localStorage.mathbank_paper_cart).at(-1).score];
+        };
+        const zero = edit(0), positive = edit(12);
+        const saved = retained() && formula.isConnected && sheet.querySelector('[data-paper-cart-total]')
+            .textContent.includes(String(before + 12));
+        movePaperQuestion(store.cart.length-1,'up');
+        const moved = retained() && formula.isConnected;
+        const item = store.cart.find(item=>item.id===q.id);
+        item.content_override = String.raw`只改本卷 $z^{2026}$ 与 $x+1$。`;
+        renderPaperCanvas();
+        const changed = retained() && !formula.isConnected && sheet.querySelector(`[data-qid="${q.id}"] annotation`)
+            .textContent === String.raw`\displaystyle z^{2026}`;
+        card.querySelector('.paper-cart-action').click();
+        await MathBankBrowserChecks.settle();
+        const removed = retained() && !isInCart(q.id) && card.dataset.inCart==='false'
+            && !sheet.querySelector(`[data-qid="${q.id}"]`);
+        return {added,zero,positive,saved,moved,changed,removed,before,errors:sheet.querySelectorAll('.katex-error').length};
+    })()
+    """)
+    assert result['zero'] == [str(result['before']), '', 0], result
+    assert result['positive'] == [str(result['before'] + 12), '（12\xa0分）', 12], result
+    assert all(result[key] for key in ['added', 'saved', 'moved', 'changed', 'removed']), result
+    assert result['errors'] == 0
+
+
+def test_formula_reuse_preserves_display_mathml_and_macro_effects(browser):
+    result = browser.evaluate(r"""
+    (() => {
+        const render = (source, useCache, paper=false) => {
+            const host = document.createElement('div');
+            host.textContent = source;
+            renderMathInElement(host, {delimiters:[
+                {left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],
+                preProcess:t=>paper?'\\displaystyle '+t:t, mathbankCache:useCache, throwOnError:false});
+            return host;
+        };
+        const source = String.raw`$x^2$，$$x^2$$，$\frac{1}{2}+\parallelogram$。`;
+        const inputs = [source, String.raw`$\gdef\abc{3}$ 和 $\abc+x$`,
+            String.raw`$\gdef\abc{4}$ 和 $\abc+x$`, String.raw`$\nonexistentmacro$`];
+        for(const text of inputs) {
+            for(const paper of [false,true]) {
+                const expected = render(text,false,paper).innerHTML;
+                const first = render(text,true,paper);
+                if(first.innerHTML!==expected) return false;
+                first.querySelector('span').textContent='changed';
+                if(render(text,true,paper).innerHTML!==expected) return false;
+            }
+        }
+        return true;
+    })()
+    """)
+    assert result
+
+
+def test_repeated_page_measurement_is_independent_of_previous_top_trim(browser):
+    browser.command('set', 'viewport', '1600', '1000')
+    # Simulate the global reduced-motion duration, including on elements that
+    # otherwise have no transition. A previous negative top margin must not be
+    # read halfway through its reset during re-measurement.
+    metrics = browser.evaluate(r"""
+    (async () => {
+        const style = document.createElement('style');
+        style.textContent = '.paper-page-block { transition-duration: 0.01ms !important }';
+        document.head.append(style);
+        try {
+            const store = PaperStore;
+            store.cart = [];
+            store.questionsMap = {};
+            Object.assign(store.meta,{paper_type:'exam',show_secret:false,show_notice:false,
+                solution_space_default:0, title:'分页边界',subtitle:''});
+            for (let id=1;id<=18;id++) {
+                store.cart.push({id,score:5,solution_space:0});
+                const content = String.raw`已知 $a_{${id}}=\dfrac{1+\dfrac{x^2+${id}}{x+1}}{\sqrt{1+\dfrac{x^4+1}{x^2+1}}}$，且 $b_{${id}}=\sqrt{x^2+1}$，求 $a_{${id}}+b_{${id}}$ 的范围并比较它与 $\dfrac{x^2+1}{x+1}$ 的大小。`;
+                store.questionsMap[id]={id,content,question_type:'detailed_answer',difficulty:'normal'};
+            }
+            renderPaperCanvas();
+            await MathBankBrowserChecks.settle();
+            const sheet=document.getElementById('a4PaperPreviewSheet');
+            const pages=()=>[...sheet.querySelectorAll('.a4-paper-sheet')].map(page=>
+                [...page.querySelectorAll('.paper-q-item')].map(q=>Number(q.dataset.qid)));
+            const samples=[pages()];
+            for(let i=0;i<6;i++) {
+                updatePaperQuestionScore(18, i%2 ? 5 : 6);
+                samples.push(pages());
+            }
+            return samples;
+        } finally {style.remove();}
+    })()
+    """)
+    assert len(metrics[0]) >= 2 and sum(metrics[0], []) == list(range(1, 19)), metrics
+    assert all(pages == metrics[0] for pages in metrics), metrics

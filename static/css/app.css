@@ -1150,6 +1150,10 @@ html.init-ws-paper #appNavPaper {
     #paperPrintOutput :is(img, table) { box-shadow: none !important; }
 }
 
+/* Pagination clears the last page-top trim before measuring. Even a
+   reduced-motion transition can expose the previous margin for one frame. */
+.a4-paper-sheet .paper-page-block { transition-property: none; }
+
 /* The page budget includes printed material. Editing controls stay overlays. */
 .a4-paper-sheet .paper-page-content > :not([hidden]) ~ :not([hidden]) {
     margin-top: 0;

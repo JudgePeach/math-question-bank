@@ -1744,7 +1744,7 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                         {left: '\\(', right: '\\)', display: false},
                         {left: '\\[', right: '\\]', display: false}
                     ],
-                    throwOnError: false
+                    mathbankCache: true, throwOnError: false
                 });
             } catch (error) {
                 console.error('KaTeX sidebar rendering error: ', error);
@@ -2870,7 +2870,7 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                             {left: '\\(', right: '\\)', display: false},
                             {left: '\\[', right: '\\]', display: true}
                         ],
-                        throwOnError: false
+                        mathbankCache: true, throwOnError: false
                     });
                     renderMathInElement(paperContainer, {
                         delimiters: [
@@ -2879,7 +2879,7 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                             {left: '\\(', right: '\\)', display: false},
                             {left: '\\[', right: '\\]', display: true}
                         ],
-                        throwOnError: false
+                        mathbankCache: true, throwOnError: false
                     });
                 } catch(e) {
                     console.error(e);
@@ -2917,7 +2917,7 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                                 {left: '\\(', right: '\\)', display: false},
                                 {left: '\\[', right: '\\]', display: true}
                             ],
-                            throwOnError: false
+                            mathbankCache: true, throwOnError: false
                         });
                     }
                 } catch(e) {
@@ -4525,7 +4525,7 @@ window.normalizeEditorFractions = normalizeEditorFractions;
                         {left: '\\(', right: '\\)', display: false},
                         {left: '\\[', right: '\\]', display: true}
                     ],
-                    throwOnError: false
+                    mathbankCache: true, throwOnError: false
                 });
             } catch (error) {
                 console.error('KaTeX question preview rendering error: ', error);

@@ -207,7 +207,7 @@
                     delimiters: [
                         {left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false},
                         {left: '\\(', right: '\\)', display: false}, {left: '\\[', right: '\\]', display: true}
-                    ], throwOnError: false, trust: false
+                    ], mathbankCache: true, throwOnError: false, trust: false
                 });
             }, {once: true});
             article.append(proofs);

@@ -127,7 +127,9 @@ def test_currency_math_and_spaced_hard_breaks_render_without_rewriting_inputs(br
     assert not metrics["unsafe_code"]["imagePaths"] and metrics["injected"] == 0, metrics
     assert metrics["literalInputs"]["content"] == metrics["literalInputs"]["answer"] == metrics["literalInputs"]["expected"], metrics
     for item in metrics["literalEditorPreviews"] + metrics["importPreviews"] + [metrics["paperPreview"]]:
-        assert item["formulas"] == ["x^2"] * 3 and item["errors"] == 0, metrics
+        # The A4 preview adds display style before KaTeX stores the annotation.
+        expected = r"\displaystyle x^2" if item is metrics["paperPreview"] else "x^2"
+        assert item["formulas"] == [expected] * 3 and item["errors"] == 0, metrics
         assert item["literalText"] == ["https://example.test/$5", "`$5 and $10`", r"\verb|$5 and $10|"], metrics
     assert metrics["importSourceUnchanged"] and metrics["paperPreview"]["sourceUnchanged"], metrics
     browser.command("wait", "--fn", "document.querySelector('#currency-preview-image img').complete && document.querySelector('#currency-preview-image img').naturalWidth === 20")

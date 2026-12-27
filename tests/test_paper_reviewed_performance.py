@@ -119,3 +119,56 @@ const wide=getDetachedFigureMetrics('![](/static/uploads/wide.png)','bottom_righ
 assert.equal(wide.maxWidth,420);assert.equal(wide.maxHeight,300);
 assert.equal(wide.blockHeight,330,'a single auto wide figure reserves one row');
 ''')
+
+
+def test_formula_cache_is_opt_in_bounded_and_isolates_dom_and_macro_scope():
+    node(r'''
+const assert = require('node:assert/strict');
+let calls = 0, clear;
+function root(value) {
+    return {value, matches: () => true, querySelector: () => value === 'error',
+        getElementsByTagName: () => ({length: value.startsWith('large') ? 799 : 1}),
+        cloneNode() {return root(this.value)}};
+}
+global.window = {addEventListener(event, fn) {if(event === 'pagehide')clear=fn;},
+    katex:{render(tex, el, options) {
+        calls++;
+        if (tex === 'define') options.macros.a='A';
+        el.appendChild(root(tex));
+    }}};
+''' + (ROOT / 'static/js/math-render.js').read_text(encoding='utf-8') + r'''
+function paint(tex, extra={}) {
+    const host={localName:'span',childNodes:[],appendChild(node){
+        this.firstElementChild=node;this.childNodes.push(node);
+    }};
+    window.katex.render(tex,host,{mathbankCache:true,throwOnError:false,macros:{},...extra});
+    return host.firstElementChild;
+}
+const first=paint('x');
+first.value='mutated';
+assert.equal(paint('x').value,'x');
+assert.equal(calls,1);
+assert.notEqual(paint('x'),paint('x'));
+paint('x',{displayMode:true});
+paint('x',{displayMode:true});
+paint('\\displaystyle x');
+assert.equal(calls,3);
+for(const opts of [{mathbankCache:false},{trust:true},{macros:{y:'z'}},{output:'html'},{throwOnError:true}]) {
+    paint('x',opts);
+}
+assert.equal(calls,8);
+for(const key of ['error','define','x'.repeat(2049)]) {
+    const before=calls;paint(key);paint(key);assert.equal(calls-before,2);
+}
+clear();
+for(let i=0;i<384;i++)paint('t'+i);
+let before=calls;
+paint('t0');paint('next');paint('t0');paint('t1');
+assert.equal(calls-before,2);
+clear();
+for(let i=0;i<31;i++)paint('large'+i);
+before=calls;
+paint('large30');paint('large0');
+assert.equal(calls-before,1);
+clear();paint('large0');assert.equal(calls-before,2);
+''')

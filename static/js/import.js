@@ -2409,7 +2409,7 @@
                             {left: '\\(', right: '\\)', display: false},
                             {left: '\\[', right: '\\]', display: true}
                         ],
-                        throwOnError: false,
+                        mathbankCache: true, throwOnError: false,
                         trust: false
                     });
                     details.dataset.mathRendered = 'true';
@@ -7325,7 +7325,7 @@
                             {left: '\\(', right: '\\)', display: false},
                             {left: '\\[', right: '\\]', display: true}
                         ],
-                        throwOnError: false
+                        mathbankCache: true, throwOnError: false
                     });
                     if (typeof window.adaptChoicesGridLayout === 'function') {
                         window.adaptChoicesGridLayout(contentPrev);
@@ -7348,7 +7348,7 @@
                             {left: '\\(', right: '\\)', display: false},
                             {left: '\\[', right: '\\]', display: true}
                         ],
-                        throwOnError: false
+                        mathbankCache: true, throwOnError: false
                     });
                 } catch(e) {
                     answerPrev.textContent = answerText;
