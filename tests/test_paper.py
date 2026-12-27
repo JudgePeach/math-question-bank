@@ -795,3 +795,38 @@ def test_right_figure_choice_stem_has_no_extra_first_line_indent():
     right_column_end = tex.index(r"\end{minipage}", tex.index(r"\hfill", first_stem))
     choices = tex.index(r"\begin{choices}", first_stem)
     assert left_column < first_stem < right_column_end < choices
+
+
+def test_bundle_compilers_overlap_keep_order_and_drain_errors(monkeypatch):
+    from threading import Barrier, Event, Lock
+    from mathbank import paper_export_api as api
+
+    monkeypatch.setattr(api.os, "cpu_count", lambda: 3)
+    sources = {"paper": "student", "answers": "key", "answer_sheet": "sheet"}
+    for fail in (False, True):
+        ready = Barrier(3, timeout=5)
+        finished = Event()
+        order = []
+        guard = Lock()
+
+        def compile_one(tex, assets):
+            assert assets == ["one"]
+            assets.clear()
+            ready.wait()
+            if tex != "sheet":
+                assert finished.wait(5)
+            with guard:
+                order.append(tex)
+            if tex == "sheet":
+                finished.set()
+            if fail and tex != "student":
+                return None, "error in " + tex
+            return tex.encode(), ""
+
+        monkeypatch.setattr(api, "compile_tex_to_pdf", compile_one)
+        compiled, error = api._compile_bundle(sources, ["one"])
+        assert order[0] == "sheet" and sorted(order) == ["key", "sheet", "student"]
+        if fail:
+            assert compiled is None and error == ("参考答案与解析", "key", "error in key")
+        else:
+            assert error is None and list(compiled.values()) == [b"student", b"key", b"sheet"]

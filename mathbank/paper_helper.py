@@ -42,6 +42,9 @@ from mathbank.asset_security import AssetSecurityError, resolve_upload_asset
 from mathbank.processing_timeouts import LATEX_EXPORT_TIMEOUT_SECONDS
 
 # In-memory LRU cache for compiled PDF bytes
+# MuPDF conversion and metadata updates stay serialized. Each pair of
+# external XeLaTeX passes has its own directory and can run independently.
+_PDF_ASSET_LOCK = threading.Lock()
 _PDF_CACHE_LOCK = threading.Lock()
 _PDF_CACHE = OrderedDict()  # key -> (pdf_bytes, log_or_err)
 _MAX_PDF_CACHE_SIZE = 20
@@ -1633,7 +1636,8 @@ def compile_tex_to_pdf(tex_content: str, image_paths: list = None) -> tuple:
     print(f"[PDF_CACHE_MISS] Compiling TeX via xelatex. Key: {cache_key[:10]}...", flush=True)
     with tempfile.TemporaryDirectory() as temp_dir:
         tex_path = os.path.join(temp_dir, "paper.tex")
-        (tex_content,), vectors = latex_figures([tex_content], image_paths)
+        with _PDF_ASSET_LOCK:
+            (tex_content,), vectors = latex_figures([tex_content], image_paths)
         for name, data in vectors.items():
             Path(temp_dir, name).write_bytes(data)
         # Copy images into temp_dir
@@ -1707,7 +1711,8 @@ def compile_tex_to_pdf(tex_content: str, image_paths: list = None) -> tuple:
                 if proc.returncode == 0 and os.path.exists(pdf_path) and os.path.getsize(pdf_path) > 0:
                     with open(pdf_path, "rb") as pf:
                         pdf_bytes = pf.read()
-                    pdf_bytes = _with_content_source_pdf_metadata(pdf_bytes, source_notice)
+                    with _PDF_ASSET_LOCK:
+                        pdf_bytes = _with_content_source_pdf_metadata(pdf_bytes, source_notice)
 
                     # Save to LRU Cache on success, using the user's original source key.
                     with _PDF_CACHE_LOCK:

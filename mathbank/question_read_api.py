@@ -35,7 +35,7 @@ def _question_detail_payload(db, question, version_code, read_snapshot, *, seq_n
 
 
 def create_question_read_routers(
-    *, get_active_version_code: Callable[[], str], metadata_lock: ContextManager,
+    *, get_active_version_code: Callable[[], str], metadata_lock: ContextManager, search_index=None,
 ) -> tuple[APIRouter, APIRouter, APIRouter]:
     """Mount the three groups at their established positions among the write routes."""
     list_router = APIRouter()
@@ -77,6 +77,14 @@ def create_question_read_routers(
         know_val = knowledge or category_knowledge
         type_val = qtype or question_type
 
+        try:
+            if search_rule and len(search_rule) > MAX_SEARCH_RULES:
+                raise ValueError(f"最多可添加 {MAX_SEARCH_RULES} 条关键词条件")
+            rules = [decode_question_search_rule(rule) for rule in search_rule or []]
+            ticket = (search_index.before_read(db, search_q, rules)
+                      if search_index is not None and page is not None and (search_q or rules) else None)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         # Pin the effective textbook version and database snapshot together.
         # Searching can continue after releasing the settings lock.
         with metadata_lock:
@@ -107,9 +115,8 @@ def create_question_read_routers(
             if difficulty:
                 query = query.filter(Question.difficulty == difficulty)
             try:
-                if search_rule and len(search_rule) > MAX_SEARCH_RULES:
-                    raise ValueError(f"最多可添加 {MAX_SEARCH_RULES} 条关键词条件")
-                rules = [decode_question_search_rule(rule) for rule in search_rule or []]
+                if ticket is not None:
+                    query = search_index.narrow(query, read_snapshot, ticket)
                 query = apply_question_search_rules(query, rules)
                 query = apply_question_search(query, search_q, order_plan=read_snapshot.order_plan)
                 paths = [json.loads(path) for path in (sub_knowledge or [])]

@@ -979,3 +979,24 @@ def test_docx_upload_task_api_validation(monkeypatch):
         assert status_res.json()["status"] == "pending"
     finally:
         main.DOCUMENT_TASKS.remove(task_id)
+
+
+def test_duplicate_office_formulas_reuse_conversion_but_keep_diagnostics(monkeypatch):
+    from mathbank import docx_helper
+    original = docx_helper.omml_element_to_latex
+    calls = []
+
+    def counted(elem, diag):
+        calls.append(elem)
+        return original(elem, diag)
+
+    monkeypatch.setattr(docx_helper, "omml_element_to_latex", counted)
+    entry = r'<w:p><m:oMath><m:r><m:t>A\capB=1</m:t></m:r></m:oMath></w:p>'
+    data = _create_docx_package(entry * 5 + entry.replace("=1", "=2"))
+    for n in [1, 2]:
+        result = extract_docx_markdown(data, include_source_review_evidence=True)
+        assert result["success"] and result["diagnostics"]["omml_converted"] == 6
+        assert result["diagnostics"]["omml_control_words_repaired"] == 6
+        assert len(calls) == 2 * n
+        assert result["markdown"].count("=1") == 5 and result["markdown"].count("=2") == 1
+        assert "_converted_formulas" not in result["diagnostics"]

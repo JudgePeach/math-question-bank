@@ -885,7 +885,7 @@ def _extract_ole_formula_or_image(
             archive_path = _resolve_archive_target(z, rels[rel_id])
             if archive_path:
                 try:
-                    result = decode_mtef_formula(z.read(archive_path))
+                    result = _word_ole_formula(z.read(archive_path), diagnostics)
                 except Exception:
                     result = None
                 if result and result.success:
@@ -1149,6 +1149,43 @@ def _parse_run(
     return value
 
 
+def _word_formula(elem, diagnostics):
+    # Per-document only. Keep occurrence counts, source warnings and original
+    # XML evidence outside the cache so duplicate formulas retain their places.
+    cache = diagnostics.setdefault("_converted_formulas", {})
+    # Preorder plus child counts retains the entire tree, including run
+    # properties, without serializing each copy of a small equation to XML.
+    parts = []
+    length = 0
+    for node in elem.iter():
+        attributes = tuple(node.attrib.items())
+        length += len(node.text or "") + len(node.tail or "") + sum(len(k) + len(v) for k, v in attributes)
+        if length > 8192 or len(parts) >= 128:
+            parts.clear()
+            break
+        parts.append((node.tag, len(node), node.text, node.tail, attributes))
+    key = ("omml", tuple(parts)) if parts else None
+    if key is not None and key in cache:
+        return cache[key]
+    details = {}
+    latex = normalize_word_formula_latex(omml_element_to_latex(elem, details).strip(), details)
+    if (key is not None and len(cache) < 256 and len(latex) <= 8192 and latex
+            and not details.get("unsupported_omml_tags") and not details.get("unsupported_math_tokens")):
+        cache[key] = (latex, details)
+    return latex, details
+
+
+def _word_ole_formula(data, diagnostics):
+    cache = diagnostics.setdefault("_converted_formulas", {})
+    key = ("mtef", hashlib.sha256(data).digest())
+    if key in cache:
+        return cache[key]
+    result = decode_mtef_formula(data)
+    if result and result.success and len(cache) < 256 and len(result.latex) <= 8192:
+        cache[key] = result
+    return result
+
+
 def _parse_inline(
     elem,
     z: zipfile.ZipFile,
@@ -1190,11 +1227,7 @@ def _parse_inline(
     if tag == "sym":
         return _parse_word_symbol(elem, diagnostics)
     if tag in {"oMath", "oMathPara"}:
-        formula_diagnostics: Dict[str, Any] = {}
-        latex = normalize_word_formula_latex(
-            omml_element_to_latex(elem, formula_diagnostics).strip(),
-            formula_diagnostics,
-        )
+        latex, formula_diagnostics = _word_formula(elem, diagnostics)
         diagnostics["omml_converted"] += 1
         diagnostics["omml_private_chars_converted"] += formula_diagnostics.get(
             "private_use_symbols_converted", 0
@@ -1818,6 +1851,7 @@ def extract_docx_markdown(
                     "部分 Office 公式含暂未完整支持的结构："
                     + ", ".join(diagnostics["unsupported_omml_tags"]),
                 )
+            diagnostics.pop("_converted_formulas", None)
             diagnostics.pop("_vectors", None)
             diagnostics.pop("_numbering", None)
             diagnostics.pop("_numbering_styles", None)
@@ -1848,6 +1882,7 @@ def extract_docx_markdown(
     except TaskCancelled:
         raise
     except Exception as exc:
+        diagnostics.pop("_converted_formulas", None)
         diagnostics.pop("_vectors", None)
         diagnostics.pop("_numbering", None)
         diagnostics.pop("_numbering_styles", None)

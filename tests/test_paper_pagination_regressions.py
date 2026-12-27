@@ -279,3 +279,37 @@ assert.deepEqual(ids(), [2,3,1]);
 window.onPaperCanvasDragEnd(event(source));
 assert.deepEqual(ids(), [2,3,1]);
 """)
+
+
+def test_incremental_pages_match_full_pagination_for_edits_and_page_edges():
+    core = _section("function paginatePaperBlocksByHeight(", "function getPaperBlockOuterHeight(")
+    plan = _section("function planPaperPages(", "function rebalanceA4PaperPages(")
+    _node("global.window={};const paperPagePlans=new WeakMap();\n" + core + plan + r'''
+const assert=require('node:assert/strict');
+const sheet={};
+let seed=132,serial=0;
+const random=limit=>{seed=(1664525*seed+1013904223)>>>0;return seed%limit;};
+const block=()=>({node:{i:++serial},type:'question',qType:'a',height:15+random(18),bottomLeading:1,topLeading:2});
+let rows=Array.from({length:50},block);
+const first=planPaperPages(sheet,rows,80,110);
+rows=rows.slice();
+rows[49]={...rows[49],height:42};
+const next=planPaperPages(sheet,rows,80,110);
+assert.equal(first[0],next[0]);
+assert.deepEqual(next,paginatePaperBlocksByHeight(rows,80,110));
+for(let i=0;i<250;i++){
+    rows=rows.slice();
+    const n=random(rows.length),j=random(rows.length);
+    switch(i%7){
+        case 0: rows[n]={...rows[n],breakBefore:!rows[n].breakBefore};break;
+        case 1: rows.splice(n,0,block());break;
+        case 2: rows[n]={...block(),type:'section_title',sectionTop:4};break;
+        case 3: rows.splice(n,1);break;
+        case 4: [rows[n],rows[j]]=[rows[j],rows[n]];break;
+        case 5: rows[n]={...block(),height:280,spaceHeight:240,lineHeight:5};break;
+        case 6: rows[n]=block();break;
+    }
+    const capacity=i%19===0?72:80;
+    assert.deepEqual(planPaperPages(sheet,rows,capacity,110),paginatePaperBlocksByHeight(rows,capacity,110));
+}
+''')

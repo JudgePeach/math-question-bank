@@ -9,7 +9,7 @@ import re
 
 from .content_locks import _NUMBER, _formulas
 from .question_assets import _mask_literals, markdown_literal_ranges
-from .task_manager import TaskCancelled
+from .task_manager import TaskCancelled, task_scratch
 
 FORMULA_REASON = "原题的公式或符号存在识别疑点，需要对照原页。"
 EMPTY_DENOMINATOR = "公式存在无法从已有内容恢复的空分母，请对照原页核对。"
@@ -594,6 +594,11 @@ def pdf_detail_evidence(file_bytes, candidates, check_cancelled):
     import pymupdf as fitz
 
     evidence, total = {}, 0
+    scratch = task_scratch()
+    # Only within this task attempt, after the current page and crop have
+    # been determined. The original page and verification checks stay live.
+    cache = scratch.setdefault("pdf_clips", {}) if scratch is not None else None
+    digest = hashlib.sha256(file_bytes).digest() if cache is not None else None
     try:
         with fitz.open(stream=file_bytes, filetype="pdf") as document:
             for number in sorted(wanted)[:2]:
@@ -625,20 +630,30 @@ def pdf_detail_evidence(file_bytes, candidates, check_cancelled):
                                 2558/max(clip.width, clip.height), math.sqrt(3_800_000/clip.get_area()))
                     if scale <= 150/72:
                         break
-                    pix = page.get_pixmap(clip=clip, matrix=fitz.Matrix(scale, scale), alpha=False, colorspace=fitz.csRGB)
-                    if pix.width * pix.height > 4_000_000:
-                        break
-                    data = pix.tobytes("png")
-                    total += len(data)
+                    key = (digest, number, tuple(clip), scale)
+                    view = cache.get(key) if cache is not None else None
+                    if view is None:
+                        pix = page.get_pixmap(clip=clip, matrix=fitz.Matrix(scale, scale), alpha=False, colorspace=fitz.csRGB)
+                        if pix.width * pix.height > 4_000_000:
+                            break
+                        data = pix.tobytes("png")
+                        if total + len(data) > 16 * 1024 * 1024:
+                            break
+                        view = (len(data), hashlib.sha256(data).hexdigest(), base64.b64encode(data).decode("ascii"))
+                        if cache is not None and len(cache) < 12 and (
+                                sum(len(v[2]) for v in cache.values()) + len(view[2]) <= 12 * 1024 * 1024):
+                            cache[key] = view
+                    size, sha, encoded = view
+                    total += size
                     if total > 16 * 1024 * 1024:
                         break
-                    hashes.append(hashlib.sha256(data).hexdigest())
+                    hashes.append(sha)
                     label = (f"第{number}页选项行放大图，约{round(scale*72)} DPI。逐字符辨认分隔符与括号，仍以整页核对题号和边界。"
                              if detail is not None else
                              f"第{number}页局部精读 {len(hashes)}/3，约{round(scale*72)} DPI，与同页其他视图有重叠。")
                     messages.extend([{"type": "text", "text": label},
                                      {"type": "image_url", "image_url": {"url":
-                                         "data:image/png;base64," + base64.b64encode(data).decode("ascii")}}])
+                                         "data:image/png;base64," + encoded}}])
                 if len(hashes) == len(clips):
                     evidence[number] = {"messages": messages, "hashes": hashes}
                     if detail is not None:

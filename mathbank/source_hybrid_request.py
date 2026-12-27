@@ -24,7 +24,7 @@ from mathbank.source_metadata import (
     apply_source_metadata_response, build_source_metadata_messages,
 )
 from mathbank.source_review_results import parse_review_response
-from mathbank.task_manager import TaskCancelled
+from mathbank.task_manager import TaskCancelled, task_scratch
 from mathbank.document_requests import is_retryable_document_http_status
 
 
@@ -286,6 +286,24 @@ def _adopt_parts(parsed: dict, groups: list[dict], locks: dict, curriculum: dict
     return adopted, errors
 
 
+def _retry_key(plan, payload, provider, curriculum, catalog):
+    # Only sealed plans qualify. The certificate binds the original bytes,
+    # ordered scopes and evidence. Include the exact wire prompt and provider
+    # settings; no secret or response is copied into diagnostics.
+    certificate = plan.get("_hybrid_plan_certificate") or plan.get("_pdf_hybrid_plan_certificate")
+    signature = getattr(certificate, "signature", None)
+    if not signature:
+        return None
+    try:
+        material = json.dumps([signature, plan["document_sha256"], plan["generation"], payload,
+            provider.chat_completions_url, getattr(provider, "api_protocol", None),
+            getattr(provider, "provider_code", None), getattr(provider, "reasoning_effort", None), curriculum, catalog],
+            ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":"))
+        return hashlib.sha256(material.encode()).digest()
+    except (KeyError, ValueError, TypeError, UnicodeError):
+        return None
+
+
 def request_source_hybrid(plan: dict, curriculum: dict, *, provider, post,
                         diagnostics: dict, normalize_fillin, full_source_fallback,
                         task_id: str, generation: int = 0, check_cancelled=lambda: None,
@@ -305,6 +323,8 @@ def request_source_hybrid(plan: dict, curriculum: dict, *, provider, post,
     # A teacher edit while the request is in flight must not reinterpret it.
     knowledge_catalog = deepcopy(load_ai_knowledge_catalog())
 
+    retry_data = task_scratch(retry_task_id=task_id)
+
     def send(groups):
         check_cancelled()
         plan_validator(plan, task_id=task_id, generation=generation)
@@ -315,39 +335,46 @@ def request_source_hybrid(plan: dict, curriculum: dict, *, provider, post,
             if diagnostics_key == "pdf_hybrid":
                 from .pdf_metadata_transport import compact_pdf_metadata, expand_pdf_metadata
                 messages, references = compact_pdf_metadata(messages, plan, groups, curriculum, knowledge_catalog)
-                if (not report["calls"] and plan.get("reuse_policy", {}).get("retained_stem_characters")
+                if (groups is plan["groups"] and plan.get("reuse_policy", {}).get("retained_stem_characters")
                         and (not references or len(references.drafts) != sum(g["route"] == "split" for g in groups))):
                     raise SourceMetadataMessageBudgetError("不能按原计划保留题干，未发送混合请求。")
             payload = apply_model_thinking_policy({"model":provider.model_name, "messages":messages,
                 "response_format":{"type":"json_object"}, "temperature":0.2, "max_tokens":65536},
                 provider=provider, task="parse")
-            report["calls"] += 1
-            attempt = {"number":report["calls"], "group_ids":[g["id"] for g in groups], "usage":None}
-            report["attempts"].append(attempt)
-            if references:
-                attempt["evidence_references"] = sum(map(len, references.lines.values()))
-                attempt["retained_review_drafts"] = len(references.drafts)
-            response = post(provider, payload, timeout=PAPER_SPLIT_TIMEOUT_SECONDS,
-                            check_status=False, retry_connection=False, allow_redirects=False)
-            check_cancelled()
-            plan_validator(plan, task_id=task_id, generation=generation)
-            attempt["http_status"] = response.status_code
-            if response.status_code != 200:
-                if not is_retryable_document_http_status(response.status_code):
-                    raise SourceHybridPermanentRequestError(
-                        f"拆题请求失败（HTTP {response.status_code}），请检查模型服务配置。")
-                raise SourceHybridContractError("混合请求服务方未成功响应。")
-            body = response.json()
-            usage = body.get("usage") if isinstance(body, dict) else None
-            attempt["usage"] = ({k:usage[k] for k in ("prompt_tokens","completion_tokens","total_tokens")
-                if type(usage.get(k)) is int and usage[k] >= 0} if isinstance(usage,dict) else None)
-            try:
-                raw = completion_content(body, source_label + " 混合拆题", max_chars=500000)
-            except PDFVisionResponseError as exc:
-                if not exc.retryable:
-                    raise SourceHybridPermanentRequestError("拆题结果被服务方拒绝，未追加整卷请求。") from exc
-                raise
-            attempt["response_sha256"] = hashlib.sha256(raw.encode()).hexdigest()
+            key = _retry_key(plan, payload, provider, curriculum, knowledge_catalog) if retry_data is not None else None
+            saved = retry_data.get(key) if key else None
+            if saved is not None:
+                # Reparse and revalidate the response with *current* locks and
+                # evidence. Failed groups still go through scoped retry.
+                raw = saved.decode()
+            else:
+                report["calls"] += 1
+                attempt = {"number":report["calls"], "group_ids":[g["id"] for g in groups], "usage":None}
+                report["attempts"].append(attempt)
+                if references:
+                    attempt["evidence_references"] = sum(map(len, references.lines.values()))
+                    attempt["retained_review_drafts"] = len(references.drafts)
+                response = post(provider, payload, timeout=PAPER_SPLIT_TIMEOUT_SECONDS,
+                                check_status=False, retry_connection=False, allow_redirects=False)
+                check_cancelled()
+                plan_validator(plan, task_id=task_id, generation=generation)
+                attempt["http_status"] = response.status_code
+                if response.status_code != 200:
+                    if not is_retryable_document_http_status(response.status_code):
+                        raise SourceHybridPermanentRequestError(
+                            f"拆题请求失败（HTTP {response.status_code}），请检查模型服务配置。")
+                    raise SourceHybridContractError("混合请求服务方未成功响应。")
+                body = response.json()
+                usage = body.get("usage") if isinstance(body, dict) else None
+                attempt["usage"] = ({k:usage[k] for k in ("prompt_tokens","completion_tokens","total_tokens")
+                    if type(usage.get(k)) is int and usage[k] >= 0} if isinstance(usage,dict) else None)
+                try:
+                    raw = completion_content(body, source_label + " 混合拆题", max_chars=500000)
+                except PDFVisionResponseError as exc:
+                    if not exc.retryable:
+                        raise SourceHybridPermanentRequestError("拆题结果被服务方拒绝，未追加整卷请求。") from exc
+                    raise
+                attempt["response_sha256"] = hashlib.sha256(raw.encode()).hexdigest()
             parsed = parse_review_response(raw)
             if references:
                 parsed = expand_pdf_metadata(parsed, references)
@@ -355,6 +382,12 @@ def request_source_hybrid(plan: dict, curriculum: dict, *, provider, post,
                                   plan["_inspection"]["questions"], plan["source"], knowledge_catalog)
             check_cancelled()
             plan_validator(plan, task_id=task_id, generation=generation)
+            if saved is not None:
+                report["reused_groups"] = report.get("reused_groups", 0) + len(result[0])
+            elif key and result[0] and len(retry_data) < 2:
+                encoded = raw.encode()
+                if len(encoded) <= 128 * 1024:
+                    retry_data[key] = encoded
             return result
         except Exception:
             check_cancelled()

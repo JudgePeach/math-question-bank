@@ -3093,8 +3093,7 @@
         `;
     }
 
-    function paginatePaperBlocksByHeight(blocks, firstPageLimit, laterPageLimit) {
-        const pages = [];
+    function paginatePaperBlocksByHeight(blocks, firstPageLimit, laterPageLimit, pages = []) {
         let currentPage = [];
         let currentHeight = 0;
         const minimumHeight = block => block.spaceHeight > 0
@@ -3258,7 +3257,9 @@
         } else if (!isExpanded && notice) {
             notice.remove();
         }
-        page.querySelector('.paper-page-footer').textContent = `数学试题第 ${pageIndex + 1} 页（共 ${totalPages} 页）`;
+        const footer = page.querySelector('.paper-page-footer');
+        const label = `数学试题第 ${pageIndex + 1} 页（共 ${totalPages} 页）`;
+        if (footer.textContent !== label) footer.textContent = label;
     }
 
     function getA4PageHeightLimits(firstPage, firstContent, firstFooter) {
@@ -3460,6 +3461,70 @@
         paperQuestionSplits.delete(sheet);
     }
 
+    // Retain only the last plan on the live sheet. Measurements belong to
+    // the actual DOM nodes, never to a question ID in a different layout.
+    const paperPagePlans = new WeakMap();
+    let paperBlockSizes = new WeakMap();
+    if (typeof document !== 'undefined') {
+        document.fonts?.addEventListener?.('loadingdone', () => { paperBlockSizes = new WeakMap(); });
+    }
+
+    function invalidatePaperMeasurement(block) {
+        paperBlockSizes.delete(block);
+    }
+
+    function measureForPage(node, zoom, pageLimit) {
+        const cached = paperBlockSizes.get(node);
+        const rect = node.getBoundingClientRect();
+        const stable = rect.width > 0 && rect.height > 0 && document.fonts?.status !== 'loading';
+        if (stable && cached && cached.zoom === zoom && cached.width === rect.width
+                && Math.abs(cached.height - rect.height) < 0.001
+                && cached.block.breakBefore === node.hasAttribute('data-paper-break-before')) {
+            return cached.block;
+        }
+        const block = measurePaperBlock(node);
+        // Re-read changing images, split spaces and multi-part stems each pass.
+        // Their intrinsic size or the amount reserved on this page can change
+        // without changing the total height of the question.
+        paperBlockSizes.delete(node);
+        if (stable && block.type === 'question' && block.height <= pageLimit
+                && !node.querySelector('img, .choices-grid')
+                && (!block.zone || !block.spaceHeight ||
+                    Math.abs(block.zone.getBoundingClientRect().height / zoom - block.spaceHeight) < .02)) {
+            paperBlockSizes.set(node, {block, zoom, width: rect.width, height: node.getBoundingClientRect().height});
+        }
+        return block;
+    }
+
+    function planPaperPages(sheet, blocks, firstLimit, laterLimit) {
+        const old = paperPagePlans.get(sheet);
+        let start = 0;
+        const fixed = [];
+        if (old && old.firstLimit === firstLimit && old.laterLimit === laterLimit) {
+            let same = 0;
+            while (same < blocks.length && same < old.blocks.length) {
+                const a = blocks[same], b = old.blocks[same];
+                if (a !== b && (a.node !== b.node || a.type !== b.type || a.type !== 'section_title'
+                        || a.breakBefore !== b.breakBefore || a.sectionTop !== b.sectionTop
+                        || a.height !== b.height || a.qType !== b.qType)) break;
+                same++;
+            }
+            // Include the first block after a boundary and the following
+            // question in the comparison: a heading must stay with its stem.
+            // Never restart between a question and a continuation.
+            for (const page of old.pages) {
+                const end = start + page.length;
+                if (!page.length || end + 1 >= same || page.some(b => b.type.endsWith('continuation'))
+                        || old.pages[fixed.length + 1]?.[0]?.type.endsWith('continuation')) break;
+                fixed.push(page);
+                start = end;
+            }
+        }
+        const pages = paginatePaperBlocksByHeight(blocks.slice(start), firstLimit, laterLimit, fixed);
+        paperPagePlans.set(sheet, {blocks, firstLimit, laterLimit, pages});
+        return pages;
+    }
+
     function rebalanceA4PaperPages(sheet, meta, totalCount, totalScore, orderedBlocks) {
         if (!sheet || !sheet.querySelectorAll) return;
         restorePaperBlocks(sheet);
@@ -3472,10 +3537,11 @@
         const { firstPageLimit, laterPageLimit } = getA4PageHeightLimits(firstPage, firstContent, firstFooter);
         const restoreSplits = [];
         blockNodes.forEach(node => { node.style.marginTop = ''; });
+        const zoom = getPaperLayoutScale(firstPage);
         const measuredBlocks = blockNodes.flatMap(node =>
-            splitLongPaperQuestion(measurePaperBlock(node), laterPageLimit, restoreSplits));
+            splitLongPaperQuestion(measureForPage(node, zoom, laterPageLimit), laterPageLimit, restoreSplits));
         paperQuestionSplits.set(sheet, restoreSplits);
-        const pages = paginatePaperBlocksByHeight(measuredBlocks, firstPageLimit, laterPageLimit);
+        const pages = planPaperPages(sheet, measuredBlocks, firstPageLimit, laterPageLimit);
         if (!pages.length) return;
 
         const savedScrollTop = sheet.scrollTop;
@@ -3664,6 +3730,7 @@
     }
 
     function updateQuestionControls(block, slot) {
+        invalidatePaperMeasurement(block);
         const card = block.querySelector('.paper-q-item');
         card.dataset.subIndex = slot.querySelector('.paper-q-item').dataset.subIndex;
         const heading = card.querySelector('.paper-written-heading')
@@ -4030,6 +4097,7 @@
         }
         heading.querySelector('h3').textContent = paperSectionTitle(meta, section.type, section.items,
             index, getQuestionTypeCn(section.type));
+        invalidatePaperMeasurement(card.closest('.paper-page-block'));
         const written = card.querySelector('.paper-written-heading');
         if (written) {
             let points = written.querySelector('.paper-written-points');

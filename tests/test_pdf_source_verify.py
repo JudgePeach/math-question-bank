@@ -952,3 +952,45 @@ def test_image_reference_made_literal_is_missing_visible_picture(setup, hidden):
     report = call(setup, all_equivalent(1, setup), candidate_image_paths=[image_path])
     assert report["calls"] == report["confirmed"] == 0 and report["pending"] == report["skipped"] == 1
     assert report["skipped_reasons"][0]["code"] == "figure_risk" and setup.questions == original
+
+
+def test_precision_clip_reuse_requires_same_attempt_page_and_pdf(monkeypatch):
+    import pymupdf
+    from mathbank.import_formula_review import pdf_detail_evidence
+    from mathbank.task_manager import TaskManager
+
+    def source(text):
+        with pymupdf.open() as pdf:
+            for number in (1, 2):
+                pdf.new_page(width=270, height=330).insert_text((12, 24), text+str(number))
+            return pdf.tobytes()
+
+    first, other = source('first'), source('other')
+    draw = pymupdf.Page.get_pixmap
+    calls = []
+
+    def count(page, *args, **kwargs):
+        calls.append(page.number)
+        return draw(page, *args, **kwargs)
+
+    monkeypatch.setattr(pymupdf.Page, 'get_pixmap', count)
+
+    def views(blob, page):
+        return pdf_detail_evidence(blob, [{'source_pages': [page], 'formula_focus': {'hints': []}}], lambda: None)
+
+    def work():
+        a = views(first, 1)
+        assert a[1]['hashes']
+        repeated = views(first, 1)
+        assert a == repeated and a is not repeated
+        assert views(other, 1)[1]['hashes'] != a[1]['hashes']
+        assert views(first, 2)[2]['hashes'] != a[1]['hashes']
+
+    manager = TaskManager(max_workers=1)
+    try:
+        for i in range(2):
+            manager.create(str(i))
+            manager.submit(str(i), work).result(15)
+            assert len(calls) == (i + 1) * 9
+    finally:
+        manager.shutdown()

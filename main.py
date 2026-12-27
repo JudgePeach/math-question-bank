@@ -85,6 +85,7 @@ from mathbank.pdf_ocr_capacity import PdfOcrCapacity, configured_pdf_ocr_concurr
 from mathbank.processing_limits import LIMITS
 from mathbank.question_duplicate_api import create_question_duplicate_router
 from mathbank.question_delete_api import create_question_delete_router
+from mathbank.question_search_index import QuestionSearchIndex
 from mathbank.question_read_api import create_question_read_routers
 from mathbank.question_write_api import create_question_write_routers
 from mathbank.question_write_assets import QuestionWriteAssets
@@ -114,6 +115,7 @@ os.makedirs(TMP_UPLOAD_DIR, exist_ok=True)
 
 
 DATABASE_EXPORT_QUEUE = DatabaseExportQueue(lambda: export_database_to_files(), on_error=report_database_export_error)
+SEARCH_INDEX = None if IS_TESTING else QuestionSearchIndex(DATABASE_PATH, engine)
 SERVER_CONTROL = LocalServerControl(state_dir=SYSTEM_GENERATED_DIR, engine=engine)
 LOCAL_TOKEN = SERVER_CONTROL.token
 SERVER_INSTANCE_ID = SERVER_CONTROL.instance_id
@@ -375,6 +377,8 @@ async def app_lifespan(_app: FastAPI):
                                   uploads_dir=UPLOAD_DIR, upload_prefix=UPLOAD_DIR_REL):
             yield
     finally:
+        if SEARCH_INDEX is not None:
+            await asyncio.to_thread(SEARCH_INDEX.close)
         await asyncio.to_thread(automatic_backups.close)
         if tiered_storage:
             await asyncio.to_thread(tiered_storage.close)
@@ -443,6 +447,7 @@ app.include_router(create_agent_router(
 ))
 
 _question_list_router, _question_detail_router, _question_associated_router = create_question_read_routers(
+    search_index=SEARCH_INDEX,
     get_active_version_code=lambda: get_active_version_code(),
     metadata_lock=_METADATA_SAVE_LOCK,
 )

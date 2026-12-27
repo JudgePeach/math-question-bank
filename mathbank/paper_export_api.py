@@ -4,6 +4,8 @@ import datetime
 import os
 import re
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, wait
+from threading import Lock
 from pathlib import Path
 from urllib.parse import quote
 
@@ -178,6 +180,42 @@ def _safe_export_title(title: str) -> str:
     return re.sub(r'[/\\?%*:|"<>]', "_", title.strip()) or "试卷"
 
 
+# A single active group bounds XeLaTeX processes even when several tabs
+# request archives at once. No session, request or ORM object enters a worker.
+_bundle_slot = Lock()
+
+
+def _compile_bundle(sources, image_paths):
+    documents = [(name, sources[key]) for name, key in (
+        ("试卷正文", "paper"), ("参考答案与解析", "answers"), ("答题卡", "answer_sheet")
+    ) if sources.get(key)]
+    compiled = {}
+    workers = min(len(documents), max(1, os.cpu_count() or 1))
+    with _bundle_slot, ThreadPoolExecutor(max_workers=workers, thread_name_prefix="paper-pdf") as pool:
+        pending = []
+        for name, source in documents:
+            future = pool.submit(compile_tex_to_pdf, source, list(image_paths))
+            pending.append((name, source, future))
+            # Let a cache hit or an immediate local rejection complete before
+            # starting another compiler. Actual XeLaTeX passes overlap.
+            if len(pending) < len(documents):
+                done, _ = wait([future], timeout=0.01)
+                if done and (future.exception() or not future.result()[0]):
+                    break
+        # Keep archive order and the first failure independent of completion
+        # order. Drain running jobs and their temporary directories on exit.
+        try:
+            for name, source, future in pending:
+                pdf, log = future.result()
+                if not pdf:
+                    return None, (name, source, log)
+                compiled[name] = pdf
+        finally:
+            for _, _, job in pending:
+                job.cancel()
+    return compiled, None
+
+
 def create_paper_export_router(
     *,
     get_active_version_code: Callable[[], str],
@@ -253,20 +291,15 @@ def create_paper_export_router(
         try:
             title, sources, preflight, image_paths = prepare_latex_archive(payload, db, target="bundle")
 
-            compiled = {}
-            for name, key in (("试卷正文", "paper"), ("参考答案与解析", "answers"), ("答题卡", "answer_sheet")):
-                source = sources[key]
-                if not source:
-                    continue
-                pdf_bytes, compile_log = compile_tex_to_pdf(source, image_paths)
-                if not pdf_bytes:
-                    diagnostic = explain_latex_compile_error(compile_log, source)
-                    diagnostic["document"] = name
-                    return JSONResponse(content={
-                        "status": "error", "message": f"{name}：{diagnostic['summary']}。未生成不完整归档。",
-                        "diagnostic": diagnostic, "preflight": preflight,
-                    }, status_code=400)
-                compiled[name] = pdf_bytes
+            compiled, failure = _compile_bundle(sources, image_paths)
+            if failure:
+                name, source, compile_log = failure
+                diagnostic = explain_latex_compile_error(compile_log, source)
+                diagnostic["document"] = name
+                return JSONResponse(content={
+                    "status": "error", "message": f"{name}：{diagnostic['summary']}。未生成不完整归档。",
+                    "diagnostic": diagnostic, "preflight": preflight,
+                }, status_code=400)
             main_pdf_bytes = compiled["试卷正文"]
             ans_pdf_bytes = compiled["参考答案与解析"]
             answer_sheet_pdf_bytes = compiled.get("答题卡")

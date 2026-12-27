@@ -6,6 +6,7 @@ import copy
 import datetime as dt
 import threading
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -52,6 +53,22 @@ class _TaskRecord:
     retained_at: dt.datetime | None = None
     future: Future | None = None
     submitted: bool = False
+    # Private, never included in snapshots, persistence or public task status.
+    retry_data: dict = field(default_factory=dict, repr=False)
+
+
+_active_work = ContextVar("document_work", default=None)
+
+
+def task_scratch(*, retry_task_id=None):
+    """Per-attempt scratch, or a retry buffer bound to the same live record."""
+    active = _active_work.get()
+    if not active:
+        return None
+    task_id, record, scratch = active
+    if retry_task_id is None:
+        return scratch
+    return record.retry_data if task_id == retry_task_id else None
 
 
 class TaskManager:
@@ -232,7 +249,11 @@ class TaskManager:
         def runner():
             if record.cancel_event.is_set():
                 raise TaskCancelled(f"任务已取消: {task_id}")
-            return function(*args, **kwargs)
+            token = _active_work.set((task_id, record, {}))
+            try:
+                return function(*args, **kwargs)
+            finally:
+                _active_work.reset(token)
 
         try:
             future = self._executor.submit(runner)
@@ -261,6 +282,8 @@ class TaskManager:
                     return
                 record.future = None
                 if record.state.get("status") in TERMINAL_STATUSES:
+                    if record.state["status"] != "error":
+                        record.retry_data.clear()
                     return
                 if future.cancelled() or record.cancel_event.is_set():
                     record.cancel_event.set()
@@ -280,6 +303,8 @@ class TaskManager:
                             }
                         )
                 record.updated_at = dt.datetime.now(dt.timezone.utc)
+                if record.state["status"] != "error":
+                    record.retry_data.clear()
         finally:
             self._capacity.release()
 

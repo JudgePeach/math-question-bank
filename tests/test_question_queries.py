@@ -286,3 +286,214 @@ def test_materialized_search_reduces_projection_work_without_schema_or_data_writ
             assert len(calls) == ordinary_calls == 0
         snapshot.close()
     assert database_state() == before
+
+
+def _ready_ticket(index, sessions, keyword, rules=(), *, timeout=8):
+    import time
+    until = time.monotonic() + timeout
+    with sessions() as reader:
+        while time.monotonic() < until:
+            ticket = index.before_read(reader, keyword, list(rules))
+            if ticket:
+                return ticket
+            assert not index._retry_at, "supported FTS5 index failed to build"
+            time.sleep(.01)
+    pytest.fail("index did not become ready")
+
+
+def _has_fts():
+    from contextlib import closing
+    with closing(sqlite3.connect(":memory:")) as probe:
+        return sqlite3.sqlite_version_info >= (3, 34) and probe.execute(
+            "SELECT sqlite_compileoption_used('ENABLE_FTS5')").fetchone()[0]
+
+
+_needs_fts = pytest.mark.skipif(not _has_fts(), reason="requires FTS5 trigram")
+
+
+@_needs_fts
+def test_pair_index_matches_literal_search_and_rechecks_visible_fields(query_store):
+    from mathbank.question_search import apply_question_search_rules
+    from mathbank.question_search_index import QuestionSearchIndex
+    engine, sessions = query_store
+    index = QuestionSearchIndex(engine.url.database, engine)
+    with sessions() as db:
+        db.add_all([
+            Question(content=r'含有平面向量与 $\sqrt{x^2+1}$，100%_Q', review='解法一', tags='讲评'),
+            Question(content=r'向量 ![](/static/uploads/秘密路径.png)', answer_markdown='平方根'),
+            Question(content='图形与向量', source='模拟卷', answer_markdown=r'$A+B$'),
+            Question(content='变量 A"b 题', answer_markdown="平方根"),
+            Question(content='B'*133000+'超长内容'),
+        ])
+        db.commit()
+    rules = [{'operator':'include','field':'answer_markdown','keyword':'平方根'},
+             {'operator':'exclude','field':'content','keyword':'图形'}]
+    try:
+        for keyword, rule in [('向量',[]), (r'\SQRT',[]), ('x^2',[]), ('a+b',[]), ('平面 讲评',[]),
+                              ('%_q',[]), ('a"B',[]), ('秘密路径',[]), ('超长',[]), ('',rules)]:
+            ticket = _ready_ticket(index, sessions, keyword, rule)
+            with sessions() as db:
+                snap = QuestionReadSnapshot(db)
+                query = apply_question_search_rules(apply_question_search(db.query(Question), keyword), rule)
+                matches = index.narrow(query, snap, ticket)
+                assert matches is not query
+                assert [q.id for q in matches.order_by(Question.id)] == [q.id for q in query.order_by(Question.id)]
+        with sessions() as db:
+            for value in ('', '题', '#3', '12'):
+                assert index.before_read(db, value, []) is None
+            assert index.before_read(db, '', rules[1:]) is None
+    finally:
+        index.close()
+
+
+@_needs_fts
+@pytest.mark.parametrize("legacy", [True, False])
+def test_pair_index_pins_versions_across_writes_deletes_and_refreshes(query_store, legacy, monkeypatch):
+    from mathbank.question_search_index import QuestionSearchIndex
+    if legacy:
+        monkeypatch.setattr("mathbank.question_search_index._INCREMENTAL", False)
+    engine, sessions = query_store
+    index = QuestionSearchIndex(engine.url.database, engine)
+    try:
+        ticket = _ready_ticket(index, sessions, 'new')
+        with sessions() as reader:
+            snap = QuestionReadSnapshot(reader)
+            q = reader.query(Question)
+            assert index.narrow(q, snap, ticket).count() == 0
+            with engine.begin() as writer:
+                writer.exec_driver_sql("update questions set review='new' where id=3")
+                writer.exec_driver_sql("delete from questions where id=8")
+            assert index.narrow(q, snap, ticket) is q
+            assert index.before_read(reader, 'new', []) is None
+        with sessions() as reader:
+            assert index.before_read(reader, 'new', []) is None
+        fresh = _ready_ticket(index, sessions, 'new')
+        with sessions() as reader:
+            snap = QuestionReadSnapshot(reader)
+            q = reader.query(Question)
+            assert index.narrow(q, snap, ticket) is q
+            assert [item.id for item in index.narrow(q, snap, fresh)] == [3]
+            reader.add(Question(content="new"))
+            assert index.narrow(q, snap, fresh) is q
+        assert index._index.execute("SELECT count(*) FROM stamps").fetchone()[0] == 2
+    finally:
+        index.close()
+
+
+@_needs_fts
+def test_indexed_list_route_rechecks_membership_without_losing_late_changes(query_store, monkeypatch):
+    from threading import Lock
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from mathbank.database import get_db
+    from mathbank.question_read_api import create_question_read_routers
+    from mathbank.question_search_index import QuestionSearchIndex
+
+    engine, sessions = query_store
+    service = QuestionSearchIndex(engine.url.database, engine)
+    app = FastAPI()
+    app.include_router(create_question_read_routers(get_active_version_code=lambda: 'test',
+        metadata_lock=Lock(), search_index=service)[0])
+
+    def session():
+        with sessions() as db:
+            yield db
+    app.dependency_overrides[get_db] = session
+    actual = service.narrow
+    selected = []
+
+    def check(*args):
+        query = actual(*args)
+        selected.append(query is not args[0])
+        return query
+
+    monkeypatch.setattr(service, "narrow", check)
+    try:
+        with TestClient(app) as client:
+            def search():
+                response = client.get('/api/questions', params={'q':'needle', 'page':1, 'page_size':2})
+                assert response.status_code == 200
+                return response.json()
+            cold = search()
+            assert cold['total'] == 3
+            _ready_ticket(service, sessions, 'needle')
+            assert search() == cold and selected == [True]
+            with engine.begin() as writer:
+                writer.exec_driver_sql("UPDATE questions SET content='changed' WHERE id=8")
+            assert search()['total'] == 2
+            assert selected == [True]
+            _ready_ticket(service, sessions, 'needle')
+            assert search()['total'] == 2 and selected == [True, True]
+    finally:
+        service.close()
+
+
+@_needs_fts
+def test_synthetic_indexed_page_benchmark(tmp_path):
+    """Opt-in. Compare the same snapshot query, ID order and ranks at three scales."""
+    import os
+    from statistics import median
+    from time import perf_counter
+    from mathbank.question_reads import question_summary_load_options
+    from mathbank.question_search_index import QuestionSearchIndex
+
+    if os.getenv("MATHBANK_BENCH_SEARCH") != "1":
+        pytest.skip("set MATHBANK_BENCH_SEARCH=1 for disposable 10k/100k/500k libraries")
+    path = tmp_path / "search-benchmark.sqlite"
+    engine = create_engine(f"sqlite:///{path}")
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False)
+
+    def row(i):
+        tag = "数量积" if i % 191 == 0 else "共线"
+        formula = r"$\sqrt{x^2+1}$" if i % 127 == 0 else "$x^2+y^2=1$"
+        return (i, i, f"第{i}个例子，已知向量{tag}，求实数 $x$ 的取值范围及 $a_{{{i}}}$ 的表达式。",
+                f"解得 {formula}。" * 3, f"数学联考{i%168}", "平面几何" if i % 3 else "函数", "")
+
+    def lookup(term, index):
+        start = perf_counter()
+        with sessions() as db:
+            ticket = index.before_read(db, term, []) if index else None
+            snap = QuestionReadSnapshot(db)
+            base = db.query(Question).options(*question_summary_load_options())
+            filtered = index.narrow(base, snap, ticket) if index else base
+            if index:
+                assert filtered is not base
+            query = apply_question_search(filtered, term, order_plan=snap.order_plan)
+            page = page_questions(query, snap, page=2, page_size=20, single_scan=True)
+            ids = [q.id for q in page.items]
+            result = page.total, page.page, ids, snap.sequences(ids)
+            snap.close()
+        return result, (perf_counter() - start) * 1000
+
+    start_id = 1
+    try:
+        for count in (10_000, 100_000, 500_000):
+            with engine.begin() as conn:
+                for offset in range(start_id, count + 1, 5000):
+                    conn.exec_driver_sql(
+                        "INSERT INTO questions(id,display_order,content,answer_markdown,source,tags,review) "
+                        "VALUES(?,?,?,?,?,?,?)", [row(i) for i in range(offset, min(offset + 5000, count+1))])
+            start_id = count + 1
+            index = QuestionSearchIndex(path, engine)
+            try:
+                start = perf_counter()
+                _ready_ticket(index, sessions, "数量积", timeout=300)
+                size = (index._index.execute("PRAGMA page_count").fetchone()[0]
+                        * index._index.execute("PRAGMA page_size").fetchone()[0])
+                print(f"{count} build={perf_counter()-start:.2f}s size={size / 2**20:.2f}MiB")
+                for term in ("数量积", r"\sqrt{x^2+1}", "模拟", r"平面 数量积 \sqrt"):
+                    reference, _ = lookup(term, None)
+                    assert lookup(term, index)[0] == reference
+                    times = ([], [])
+                    for attempt in range(5):
+                        for use in (attempt % 2, 1 - attempt % 2):
+                            result, elapsed = lookup(term, index if use else None)
+                            assert result == reference
+                            times[use].append(elapsed)
+                    print(f"{count} {term} hits={reference[0]} "
+                          f"scan={median(times[0]):.2f}ms index={median(times[1]):.2f}ms")
+            finally:
+                index.close()
+    finally:
+        engine.dispose()
