@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 
 from mathbank import mcp_workspace as workspace
 from mathbank.asset_lifecycle import ASSET_LIFECYCLE_LOCK
-from mathbank.backup import backup_asset_warnings
 from mathbank.database import DocumentImportReceipt, get_db
 from mathbank.knowledge_points import normalize_question_points
 from mathbank.mcp_commit_client import Preview
@@ -155,10 +154,9 @@ def _transaction(db, request, instance_id, settings, service, assets, background
         if any(row["image_paths"] for row, _ in ready):
             check_directory_access(service.uploads_dir, label="题目图片目录")
         try:
-            recovery = service.backup()
-            result["backup_warnings"] = backup_asset_warnings(recovery)
+            recovery, result["backup_warnings"] = service.backup()
         except Exception:
-            raise WorkspaceError("入库前增量备份失败，本批未写入。请检查空间和备份目录。") from None
+            raise WorkspaceError("当日增量备份失败，本批未写入。请检查空间和备份目录。") from None
         promotions = []
         committing = False
         try:
@@ -181,7 +179,7 @@ def _transaction(db, request, instance_id, settings, service, assets, background
                 rollback_question_asset_promotions(promotions)
                 raise
         result.update(created_count=len(created), status="partial" if blocked else "saved",
-                      recovery_point=Path(recovery).name)
+                      recovery_point=Path(recovery).name, recovery_scope="daily")
         try:
             service.schedule_database_export(background, operation="mcp_import")
         except Exception:

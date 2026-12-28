@@ -552,7 +552,7 @@ def test_zip_import_preparation_can_overlap_switch_but_backup_and_commit_bind_on
         if pause_stage == "backup":
             entered.set()
             assert release.wait(5)
-        return {"snapshot": str(tmp_path / "isolated-recovery-point.json")}
+        return {"snapshot": str(tmp_path / "isolated-recovery-point.json"), "warnings": []}
     def importer(db, _archive, *, uploads_dir, active_version, prepared):
         assert prepared is prepared_package
         captures.append(("import", active_version))
@@ -564,7 +564,6 @@ def test_zip_import_preparation_can_overlap_switch_but_backup_and_commit_bind_on
         return {"imported_count": 1, "image_count": 0}
     monkeypatch.setattr(library_transfer_api, "prepare_library_import", prepare)
     monkeypatch.setattr(library_transfer_api, "create_incremental_backup", backup)
-    monkeypatch.setattr(library_transfer_api, "backup_asset_warnings", lambda _archive: [])
     monkeypatch.setattr(library_transfer_api, "import_library_zip", importer)
     headers = {"X-Local-Token": main.LOCAL_TOKEN}
     def transfer():

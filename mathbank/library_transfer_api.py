@@ -17,7 +17,6 @@ from starlette.background import BackgroundTask
 
 from mathbank.asset_lifecycle import ASSET_LIFECYCLE_LOCK, serialize_asset_lifecycle
 from mathbank.asset_security import harden_private_path
-from mathbank.backup import backup_asset_warnings
 from mathbank.database import get_db
 from mathbank.incremental_backup import create_incremental_backup
 from mathbank.library_transfer import (
@@ -90,11 +89,11 @@ class LibraryTransferService:
             recovery = create_incremental_backup(
                 database_path=self.database_path, uploads_dir=self.uploads_dir,
                 metadata_path=self.backup_dir / "custom_metadata.json",
-                store=self.backup_dir / "incremental", allow_missing_uploads=True,
+                store=self.backup_dir / "incremental", allow_missing_uploads=True, daily=True,
             )
-            return Path(recovery["snapshot"])
+            return Path(recovery["snapshot"]), recovery["warnings"]
         except Exception as exc:
-            raise TransferTaskError("backup", "导入前自动备份失败，尚未导入题目。请检查备份目录、存储空间和现有图片。") from exc
+            raise TransferTaskError("backup", "当日自动备份失败，尚未导入题目。请检查备份目录、存储空间和现有图片。") from exc
 
     def _run_import(self, directory, progress, *, confirm_repeat_sha256=None):
         from mathbank.database import SessionLocal
@@ -111,8 +110,7 @@ class LibraryTransferService:
                 self.check_import_storage(prepared)
                 import_version = self.get_active_version_code()
                 progress("backup")
-                backup_path = self.backup()
-                backup_warnings = backup_asset_warnings(backup_path)
+                backup_path, backup_warnings = self.backup()
                 progress("backup", current=1, total=1, result={
                     "backup_path": str(backup_path), "active_version_code": import_version,
                     "backup_warnings": backup_warnings,
@@ -382,8 +380,7 @@ def create_library_transfer_router(service: LibraryTransferService) -> APIRouter
                         raise ValueError("分享包在接收后发生变化，请重新选择文件。")
                     service.check_import_storage(prepared)
                     import_version = service.get_active_version_code()
-                    backup_path = service.backup()
-                    backup_warnings = backup_asset_warnings(backup_path)
+                    backup_path, backup_warnings = service.backup()
                     result = import_library_zip(
                         db, archive, uploads_dir=service.uploads_dir, active_version=import_version,
                         prepared=prepared,

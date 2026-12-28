@@ -2010,7 +2010,7 @@
                                 <label for="libraryImportFile">选择题库分享包</label>
                                 <input id="libraryImportFile" type="file" accept=".zip,application/zip" onchange="onLibraryImportFileChange()" aria-describedby="libraryImportHelp libraryImportRepeatNote" class="block min-h-[44px] w-full min-w-0 text-xs text-slate-600 dark:text-slate-300">
                             </div>
-                            <p id="libraryImportRepeatNote" class="mb-transfer-import-note"><i class="fa-solid fa-circle-info" aria-hidden="true"></i><span>同一份 ZIP 已导入时会提示确认，即使文件改了名。确认后追加包内全部题目，跳过逐题查重。写入前会自动备份，旧题缺图会记录并提示。</span></p>
+                            <p id="libraryImportRepeatNote" class="mb-transfer-import-note"><i class="fa-solid fa-circle-info" aria-hidden="true"></i><span>同一份 ZIP 已导入时会提示确认，即使文件改了名。确认后追加包内全部题目，跳过逐题查重。当天各批次共用一个恢复点。恢复整库时会回到当天首次备份的状态。</span></p>
                             <div id="libraryImportRepeatLabel" class="hidden mb-transfer-repeat flex-wrap">
                                 <label class="flex items-center gap-2 min-h-[44px]"><input id="libraryImportRepeatConfirm" type="checkbox" onchange="if (this.checked) decideLibraryImportConfirmation(true)"><span>勾选即继续导入，再次新增包内全部题目</span></label>
                                 <button id="libraryImportRepeatCancel" type="button" class="glass-btn min-h-[44px]" onclick="decideLibraryImportConfirmation(false)">取消本次导入</button>

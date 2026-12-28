@@ -1,10 +1,9 @@
-"""Retire expired incremental points without deleting data shared by retained ones."""
+"""Thin incremental recovery points without deleting data shared by retained ones."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime
-import hashlib
 from itertools import groupby
 import os
 from pathlib import Path
@@ -12,12 +11,75 @@ import stat
 
 from .backup import _backup_file_identity, _fsync_directory, backup_checkpoint
 from .incremental_backup import (
-    BLOCK_BYTES, READ_FLAGS, SNAPSHOT_NAME, decode_snapshot, repository_access, snapshot_time,
+    BLOCK_BYTES, READ_FLAGS, SNAPSHOT_NAME, _read_record, calendar_day, decode_snapshot,
+    repository_access, snapshot_time, verified_chunks,
 )
+from .incremental_format import catalog_refs, checked_object
 from .tiered_storage import _safe_path
 
-WINDOW = 30 * 24 * 60 * 60
+DAY = 86400
+WINDOW = 30 * DAY
+DAILY_SLOTS = 7
+WEEKLY_SLOTS = 3
 _RETIRING = ".retiring-"
+_RECLAIMED = ".reclaimed-"
+
+
+def _plain(name):
+    return name.removeprefix(_RETIRING).removeprefix(_RECLAIMED)
+
+
+def retention_set(names, *, current, now, weekly=(), protected=()):
+    """Select by local calendar date; absolute publication times remain UTC.
+
+    A calendar week is stable across consecutive runs. Sliding seven-day
+    buckets would discard yesterday's weekly winner every day before it
+    ever reached the next bucket. Verified full ZIPs consume weekly slots.
+    """
+    today = calendar_day(now)
+    floor = now - WINDOW
+    weeks = {calendar_day(t).isocalendar()[:2] for t in weekly if t >= floor}
+    free = max(0, WEEKLY_SLOTS - sum(t >= floor for t in weekly))
+    days, older = {}, {}
+    preferred = set(protected)
+    for name in sorted(names, reverse=True):
+        published = snapshot_time(name)
+        if published < floor:
+            continue
+        date = calendar_day(published)
+        if date > today:
+            raise ValueError("恢复点来自未来日期，暂停轮转")
+        if (today - date).days < DAILY_SLOTS:
+            if date not in days or name == current or (name in preferred and days[date] != current):
+                days[date] = name
+        else:
+            week = date.isocalendar()[:2]
+            if week not in weeks and (week not in older or name == current):
+                older[week] = name
+    keep = set(days.values())
+    keep.update(list(older.values())[:free])
+    return keep
+
+
+def retirement_candidates(names, *, current, cutoff, protected=(), weekly=(), verified_daily=()):
+    active = {n for n in names if n == _plain(n)}
+    keep = retention_set(active, current=current, now=cutoff + WINDOW,
+                         weekly=weekly, protected=protected)
+    # A legacy mirror may have captured a different hour on the same day.
+    # Only an independently verified, newer point from that exact day may
+    # displace it. The caller must recheck those identities in confirm().
+    latest = {}
+    for name in verified_daily:
+        published = snapshot_time(name)
+        day = calendar_day(published)
+        if not 0 <= (calendar_day(cutoff + WINDOW) - day).days < DAILY_SLOTS:
+            raise ValueError("跨仓库核对的恢复点超出每日保留范围")
+        latest[day] = max(published, latest.get(day, published))
+    for name in keep.copy():
+        published = snapshot_time(name)
+        if published < latest.get(calendar_day(published), published):
+            keep.remove(name)
+    return set(names) - keep
 
 
 class _Folder:
@@ -74,8 +136,8 @@ class _Folder:
             if _identity(os.fstat(fd)) != expected or self.state(name) != expected:
                 raise OSError("恢复点读取期间已变化")
 
-    def retire(self, name):
-        os.rename(self._member(name), self._member(_RETIRING + name),
+    def rename(self, name, to):
+        os.rename(self._member(name), self._member(to),
                   src_dir_fd=self.fd, dst_dir_fd=self.fd)
 
     def unlink(self, name):
@@ -115,10 +177,10 @@ def _root(store):
 def _names(folder):
     names = set()
     for name in folder.names():
-        if not name.startswith(("snapshot-", _RETIRING)):
+        if not name.startswith(("snapshot-", _RETIRING, _RECLAIMED)):
             continue
-        plain = name.removeprefix(_RETIRING)
-        if not SNAPSHOT_NAME.fullmatch(plain):
+        plain = _plain(name)
+        if not SNAPSHOT_NAME.fullmatch(plain) or name not in (plain, _RETIRING + plain, _RECLAIMED + plain):
             raise ValueError("增量恢复点文件名异常，暂停清理")
         names.add(name)
     return names
@@ -128,96 +190,102 @@ def _inventory(folder, names):
     return {name: folder.state(name) for name in names}
 
 
-def _verify_current(objects, manifest, groups):
-    """Read the replacement once, checking both block and assembled file digests."""
-    if manifest.get("assets_complete") is False:
-        raise ValueError("缺图恢复点不能作为自动清理依据")
-    verified = set()
-    for member, chain in groups.items():
-        expected = manifest["files"][member]
-        remaining = expected["size"]
-        checksum = hashlib.sha256()
-        for digest in chain:
-            backup_checkpoint()
-            with objects.child(digest[:2]) as bucket, bucket.read(digest) as stream:
-                raw = stream.read(BLOCK_BYTES + 1)
-            if len(raw) != min(remaining, BLOCK_BYTES) or hashlib.sha256(raw).hexdigest() != digest:
-                raise ValueError("本轮恢复点的数据块校验失败，暂停清理")
-            remaining -= len(raw)
-            checksum.update(raw)
-            verified.add(digest)
-        if remaining or checksum.hexdigest() != expected["sha256"]:
-            raise ValueError("本轮恢复点的文件校验失败，暂停清理")
-    if not verified:
-        raise ValueError("本轮增量恢复点为空，暂停清理")
-    return verified
+def _plan(snapshots, objects, expired, kept, current):
+    """Resolve indirect references before withdrawing anything.
 
+    A reclaimed root has already released all its data. Its index shards
+    may be partially gone, so only the direct shard list is needed.
+    """
+    def read(digest):
+        with objects.child(digest[:2]) as bucket, bucket.read(digest) as stream:
+            return stream.read(BLOCK_BYTES + 1)
 
-def _plan(snapshots, objects, expired, kept, current, cutoff):
-    # Decode one bounded record at a time. Store only distinct block names
-    # and lengths. Never infer reachability from file ages or directory order.
-    candidates, live, replacement = set(), {}, set()
+    # Keeping a few decoded strings from every large JSON document pins many
+    # allocator arenas. Compact the long-lived keys and release each document.
+    candidates, catalogs, live, verified = set(), set(), {}, set()
     for name in sorted(expired) + sorted(kept):
         backup_checkpoint()
         with snapshots.read(name) as stream:
-            manifest, groups = decode_snapshot(stream, name)
+            if name.startswith(_RECLAIMED):
+                record = _read_record(stream, name)
+                catalogs.update(bytes.fromhex(key) for key, _ in catalog_refs(record))
+                del record
+                continue
+            manifest, groups = decode_snapshot(stream, name, read)
+        captured = datetime.fromisoformat(manifest["created_at"].replace("Z", "+00:00"))
+        if captured.tzinfo is None or captured.timestamp() > snapshot_time(_plain(name)):
+            raise ValueError("恢复点时间不一致，暂停清理")
+        files = manifest["files"]
         if name in expired:
-            # Seeding from an older ZIP can make created_at earlier than the
-            # publication time, but a recently captured point must never expire.
-            captured = datetime.fromisoformat(manifest["created_at"].replace("Z", "+00:00"))
-            if captured.tzinfo is None or captured.timestamp() >= cutoff:
-                raise ValueError("恢复点时间不一致，暂停清理")
-            for chain in groups.values():
-                candidates.update(chain)
+            catalogs.update(bytes.fromhex(key) for key, _ in groups.catalog)
+            candidates.update(bytes.fromhex(digest) for digest, _ in groups.objects(files))
         else:
+            for digest, length in groups.objects(files):
+                if live.setdefault(bytes.fromhex(digest), length) != length:
+                    raise ValueError("增量数据块长度记录冲突")
             if name == current:
-                replacement = _verify_current(objects, manifest, groups)
-            for member, chain in groups.items():
-                size = manifest["files"][member]["size"]
-                for digest in chain:
-                    length = min(size, BLOCK_BYTES)
-                    if live.setdefault(digest, length) != length:
-                        raise ValueError("增量数据块长度记录冲突")
-                    size -= length
-        del manifest, groups
-    candidates.difference_update(live)
-    for digest in replacement:
-        live.pop(digest)
-    return candidates, live
+                if manifest.get("assets_complete") is False:
+                    raise ValueError("缺图恢复点不能作为自动清理依据")
+                for member, entry in files.items():
+                    for _ in verified_chunks(groups, member, entry, read):
+                        pass
+                verified.update(bytes.fromhex(key) for key, _ in groups.objects(files))
+        del manifest, groups, files
+    if not verified:
+        raise ValueError("本轮增量恢复点为空，暂停清理")
+    # Hash each additional live physical object exactly once.
+    for digest, length in live.items():
+        if digest not in verified:
+            backup_checkpoint()
+            checked_object(read, digest.hex(), length)
+    candidates.difference_update(live, catalogs)
+    catalogs.difference_update(live)
+    return candidates, catalogs
 
 
 def _buckets(objects, names):
-    for prefix, group in groupby(sorted(names), key=lambda item: item[:2]):
+    for prefix, group in groupby(sorted(names), key=lambda item: item[:1]):
         backup_checkpoint()
-        with objects.child(prefix) as bucket:
-            yield bucket, group
+        with objects.child(prefix.hex()) as bucket:
+            yield bucket, (digest.hex() for digest in group)
 
 
-def prune_incremental(store, *, current, cutoff, confirm=lambda: None):
-    """Remove only blocks referenced by expired points and by no live point.
+def _reclaim(objects, candidates):
+    removed = 0
+    for bucket, group in _buckets(objects, candidates):
+        for digest in group:
+            backup_checkpoint()
+            try:
+                bucket.state(digest)
+                bucket.unlink(digest)
+            except FileNotFoundError:
+                continue
+            removed += 1
+        bucket.sync()
+    return removed
 
-    A crash between withdrawing a manifest and reclaiming its blocks leaves
-    an explicit retirement record. Another pass must recheck *all* live
-    references before finishing that cleanup.
-    """
+
+def prune_incremental(store, *, current, cutoff, confirm=None, protected=(), weekly=(),
+                      verified_daily=()):
+    """Retire only unreachable data. Recheck every live root after interruptions."""
+    if verified_daily and confirm is None:
+        raise ValueError("跨仓库轮转需要复查已核验的恢复点")
+    if confirm is None:
+        def confirm():
+            pass
     with _root(store) as root, root.child("snapshots") as snapshots:
         names = _names(snapshots)
-        expired = {n for n in names if snapshot_time(n.removeprefix(_RETIRING)) < cutoff}
+        expired = retirement_candidates(names, current=current, cutoff=cutoff,
+                                        protected=protected, weekly=weekly, verified_daily=verified_daily)
         if not expired:
             return 0, 0
         initial = _inventory(snapshots, names)
         kept = names - expired
-        if (current not in kept or any(n.startswith(_RETIRING) for n in kept)
-                or any(_RETIRING + n in initial for n in expired)):
+        if (current not in kept or not set(protected).issubset(kept)
+                or len({_plain(n) for n in names}) != len(names)):
             raise ValueError("缺少本轮有效的恢复点或清理记录冲突")
         with root.child("objects") as objects:
-            candidates, live = _plan(snapshots, objects, expired, kept, current, cutoff)
-            # Any missing or truncated live object, bad manifest, unavailable
-            # volume or concurrent publication aborts before any retirement.
-            for bucket, names in _buckets(objects, live):
-                for digest in names:
-                    if bucket.state(digest)[2] != live[digest]:
-                        raise ValueError("保留的恢复点缺少完整数据块")
+            candidates, catalogs = _plan(snapshots, objects, expired, kept, current)
             with repository_access(store, pruning=True):
                 confirm()
                 with _root(store) as now, now.child("snapshots") as check, now.child("objects") as blocks:
@@ -229,27 +297,29 @@ def prune_incremental(store, *, current, cutoff, confirm=lambda: None):
                     backup_checkpoint()
                     if snapshots.state(name) != initial[name]:
                         raise OSError("待清理恢复点已变化")
-                    if not name.startswith(_RETIRING):
-                        snapshots.retire(name)
+                    if name == _plain(name):
+                        snapshots.rename(name, _RETIRING + name)
                         name = _RETIRING + name
                     retiring[name] = snapshots.state(name)
                 snapshots.sync()
                 confirm()
-                removed = 0
-                for bucket, names in _buckets(objects, candidates):
-                    changed = False
-                    for digest in names:
-                        backup_checkpoint()
-                        try:
-                            bucket.state(digest)
-                            bucket.unlink(digest)
-                        except FileNotFoundError:
-                            continue  # Prior cleanup stopped after removing this object.
-                        changed = True
-                        removed += 1
-                    if changed:
-                        bucket.sync()
+                removed = _reclaim(objects, candidates)
                 confirm()
+                if catalogs:
+                    # Index shards are themselves needed to plan data GC.
+                    # Persist completion of that phase before releasing them.
+                    for name, expected in list(retiring.items()):
+                        if snapshots.state(name) != expected:
+                            raise OSError("增量清理记录已变化")
+                        if name.startswith(_RETIRING):
+                            marked = _RECLAIMED + _plain(name)
+                            snapshots.rename(name, marked)
+                            del retiring[name]
+                            retiring[marked] = snapshots.state(marked)
+                    snapshots.sync()
+                    confirm()
+                    removed += _reclaim(objects, catalogs)
+                    confirm()
                 for name, expected in retiring.items():
                     if snapshots.state(name) != expected:
                         raise OSError("增量清理记录已变化")

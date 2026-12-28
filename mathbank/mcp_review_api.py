@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 from mathbank import mcp_workspace as ws
 from mathbank.agent_reads import AgentReader
 from mathbank.asset_lifecycle import ASSET_LIFECYCLE_LOCK
-from mathbank.backup import backup_asset_warnings
 from mathbank.database import DocumentImportReceipt, PaperQuestion, Question, get_db
 from mathbank.mcp_cart import CartAction, cart_action
 from mathbank.mcp_corrections import (
@@ -149,10 +148,9 @@ def _decide(db, request, settings, service, assets, instance_id, background):
         if not index_status(db)["ready"]:
             raise ws.WorkspaceError("查重索引尚未就绪，请稍后再试。")
     try:
-        checkpoint = service.backup()
-        warnings = backup_asset_warnings(checkpoint)
+        checkpoint, warnings = service.backup()
     except Exception:
-        raise ws.WorkspaceError("无法建立并核验写入前的增量恢复点，本批未写入。") from None
+        raise ws.WorkspaceError("无法确认当日增量恢复点，本批未写入。") from None
     metadata = settings.get_metadata()
     for n in sorted(numbers):
         entry = entries[n-1]
@@ -165,7 +163,7 @@ def _decide(db, request, settings, service, assets, instance_id, background):
         raise ws.WorkspaceError("校订记录已变化，操作已撤销。")
     # Receipt and question always commit together. Never resubmit an ambiguous write.
     response = {"proposal_id": key, "action": request.action, "numbers": sorted(numbers),
-                "recovery_point": Path(checkpoint).name, "backup_warnings": warnings}
+                "recovery_point": Path(checkpoint).name, "recovery_scope": "daily", "backup_warnings": warnings}
     try:
         db.commit()
     except Exception:

@@ -164,9 +164,11 @@ MathBank 帮助中学数学教师把历年试卷整理成自己的题库。你�
 
 看到「完整备份已创建并验证」后，将 `data_backup/snapshots/` 中对应的 ZIP 另存一份。它包含数据库、题目引用的图片和自定义元数据。`questions_backup.json` 仅供同步，无法单独恢复题库。
 
-MathBank 按**最近 30 天**管理自动备份。每 24 小时保存增量恢复点，每 7 天创建独立完整 ZIP，窗口内最多保留 3 份已核验的自动完整备份。默认增量仓库中，导入前的恢复点也随时间到期。同一天导入多批资料时，可能有多个恢复点。手工完整 ZIP、独立历史归档和数据库升级快照单独管理。
+**自动备份最多保留 10 个时间点**。最近 7 个自然日每天保留一个增量恢复点，较早的记录每周保留一个，最多 3 个，优先保留已校验的独立完整 ZIP。自动备份的保留期为 30 天。手工完整 ZIP、单独归档和数据库升级快照另行管理。
 
-后台分批核对本机和已连接的登记外盘，清理到期恢复点。外盘断开时等重连处理，核验失败时暂停清理。自动备份会分段让出 CPU，在支持的 macOS 磁盘上压缩新增数据库块。增量恢复点共用数据块，请勿单独删除 `data_backup/incremental/objects` 中的文件。旧版校验工具可能拒绝清单超过 8 MiB 的大型备份，请用支持大清单的对应新版先做恢复校验。
+当天首次自动备份或批量写入建立恢复点。当天后续分享导入、助手入库与校订共用它。单题保存不触发增量备份。**恢复整库会回到当天首次备份时的状态**，此后当天录入和修改的内容也会一起回退。需要单独保留某次操作前的版本时，请先手动创建完整备份。
+
+新版按 SQLite 页面保存变化，配图和大清单分片按内容复用。周备份从较早的日恢复点重建。核验失败会暂停清理，登记外盘断开时等待重连。请保留整个 `data_backup/incremental/` 目录。单独复制一份清单无法恢复。使用本版工具可以读取旧格式的恢复点和新格式的页面备份。
 
 <details>
 <summary>恢复备份、换机或退回旧版</summary>
@@ -299,7 +301,7 @@ python -m scripts.serve
 
 - **参考旧卷选题**。试着问“参考最近一次函数周测的题型和分值，避开原题和已关联的变式，按考点另选有答案的题。先报题号、出处和缺口，够题后暂存到助手选题”。在「试卷记录」点「刷新记录」，选择「助手选题」后点「载入选题」。已有题目时只追加新题，保留原卷面与分值。点「保存试卷」才产生正式记录和使用次数。
 - **让助手复核选题篮**。在「智能组卷 → 助手复核」点「生成复核任务」，再点「复制复核任务」发给助手。按当前卷面核对分值、难度、考点和重复线索，保留本卷题文。每次生成独立快照，编号有效 24 小时，可随时撤销分享。不会保存正式试卷。
-- **校订题库原题**。可以说“逐题验算题库 #12、#34 的答案，确认有误的地方提交校订建议，不要另建题”。在「系统设置 → AI 助手接入 → 原题校订」对照前后内容，勾选后点「应用所选」。原题没有其他修改时，可勾选已应用项并「撤回所选」。每次应用或撤回前都会建立增量恢复点。已引用这些原题的试卷也会受影响。
+- **校订题库原题**。可以说“逐题验算题库 #12、#34 的答案，确认有误的地方提交校订建议，不要另建题”。在「系统设置 → AI 助手接入 → 原题校订」对照前后内容，勾选后点「应用所选」。原题没有其他修改时，可勾选已应用项并「撤回所选」。应用和撤回共用当日整库恢复点。已引用这些原题的试卷也会受影响。
 - **只看题干和图**。可以说“找 3 道带图的立体几何题，只给完整题干和原图”。助手可在同一次调用中拿到多道题的文字和实际图片。命令行仍适合批量只读检索、统计和逐行输出 JSONL。
 - **用助手录入**。在已连接的助手中发题，明确说“查重后正式入库”或“只提交待审”。也可打开「导入中心 → AI 助手录入」，选择材料，点「复制入库任务」或「复制待审任务」，粘贴到助手中发送。正式新增需保持本机题库服务运行。选项、填空标记、配图编号或分类有问题的题与疑似重复题会保留待审，同批合格题可先入库。请让助手只重提修正后的题，或点「取回校对」自行修改。助手只能为原题提交待审建议，不能自行改题或删除原题。
 - **使用订阅账号**。识图、拆题、解答和分类由当前对话模型完成，按助手的登录方式和套餐计量。MCP 不调用题库的付费模型 API，也不保证助手端免费。原「开始解析」及网页里的 AI 操作仍按题库 API 设置执行。使用云端助手时，所取材料、试卷信息、题目与配图可能发送给服务商。
@@ -337,7 +339,7 @@ python -m scripts.search_questions --seq-nums 12,34 --profile teaching --format 
 | 助手复核与校订 | [选题篮快照](mathbank/mcp_cart.py) · [校订建议与回执](mathbank/mcp_corrections.py) · [本机审核、应用与撤回](mathbank/mcp_review_api.py) |
 | 助手录入与导出 | [材料与裁图](mathbank/mcp_materials.py) · [题卡暂存](mathbank/mcp_intake.py) · [题卡格式](mathbank/mcp_question_format.py) · [本机文件](mathbank/mcp_workspace.py) · [网页交接](mathbank/mcp_workspace_api.py) · [入库请求](mathbank/mcp_commit_client.py) · [预检与事务](mathbank/mcp_import_api.py) · [试卷生成](mathbank/mcp_export.py) |
 | 组卷与导出 | [试卷记录](mathbank/paper_api.py) · [AI 选题](mathbank/paper_selection_ai.py) · [卷面与留白](mathbank/paper_layout.py) · [PDF 与 LaTeX](mathbank/paper_helper.py) · [网页数学字体生成](scripts/build_math_fonts.py) · [Word](mathbank/word_export_helper.py) |
-| 数据维护 | [备份与恢复](mathbank/backup.py) · [自动备份](mathbank/automatic_backup.py) · [增量恢复点](mathbank/incremental_backup.py) · [到期清理](mathbank/backup_retention.py) · [结构迁移](mathbank/db_migrations.py) · [题库分享](mathbank/library_transfer.py) · [外置存储](mathbank/tiered_storage.py) |
+| 数据维护 | [备份与恢复](mathbank/backup.py) · [自动备份](mathbank/automatic_backup.py) · [增量恢复点](mathbank/incremental_backup.py) · [页面与配图索引](mathbank/incremental_format.py) · [到期清理](mathbank/backup_retention.py) · [结构迁移](mathbank/db_migrations.py) · [题库分享](mathbank/library_transfer.py) · [外置存储](mathbank/tiered_storage.py) |
 
 ## 交流与许可
 

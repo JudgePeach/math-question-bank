@@ -231,7 +231,7 @@
     }
 
     function openCorrections() {
-        const ui = open('原题校订', '以下是助手提出的建议。请逐题核对，勾选后才会修改题库原题。每次应用和撤回前均建立恢复点。', 'correction');
+        const ui = open('原题校订', '以下是助手提出的建议。请逐题核对，勾选后才会修改题库原题。当天的应用和撤回共用一个整库恢复点。', 'correction');
         if (!ui) return;
         const {controls, list, run, report, active, actions} = ui;
         const select = node('select', '', 'glass-select');
@@ -339,7 +339,7 @@
             if (!confirm('确认' + verb + ' ' + numbers.length + ' 道原题的校订？\n' + listing +
                     '\n这会修改正式题库，影响所有引用原题的试卷。')) return;
             const key = current.proposal_id;
-            report('正在建立恢复点并' + verb + '校订，请稍候…');
+            report('正在核对当日恢复点并' + verb + '校订，请稍候…');
             let result;
             try {
                 result = await request('corrections', {action, proposal_id:key, numbers,
@@ -361,7 +361,7 @@
             }
             if (!active()) return;
             await inspect();
-            report('已' + verb + ' ' + result.numbers.length + ' 题。' + (result.warning || '已建立恢复点。'));
+            report('已' + verb + ' ' + result.numbers.length + ' 题。' + (result.warning || '已确认当日恢复点。'));
         }
         select.onchange = () => run(inspect);
         refresh.onclick = () => run(() => refreshList(null));

@@ -2064,7 +2064,7 @@
         let libraryTransferRefreshedTask = '';
         const libraryTransferTerminal = new Set(['completed', 'failed']);
         const libraryTransferStages = {
-            queued: '等待执行', uploading: '正在上传分享包', validating: '校验分享包', backup: '创建导入前备份',
+            queued: '等待执行', uploading: '正在上传分享包', validating: '校验分享包', backup: '检查当日恢复点',
             installing: '安装配图', writing: '写入题目与关系', fingerprinting: '生成查重指纹',
             committing: '提交事务', reading: '读取选中题目', packaging: '打包题目与配图', verifying: '核验分享包'
         };
@@ -2440,7 +2440,7 @@
             document.getElementById('libraryTransferMessage').textContent = message;
             document.getElementById('libraryTransferSpinner').classList.toggle('hidden', state !== 'busy');
             const backup = document.getElementById('libraryTransferBackup');
-            backup.textContent = backupPath ? '导入前备份：' + backupPath : '';
+            backup.textContent = backupPath ? '当日恢复点（当天各批次共用） ' + backupPath : '';
             backup.classList.toggle('hidden', !backupPath);
             const warnings = document.getElementById('libraryTransferWarnings');
             warnings.textContent = ''; warnings.classList.add('hidden');

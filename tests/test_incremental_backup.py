@@ -137,15 +137,16 @@ def test_daily_incremental_and_weekly_full_recovery(input_library, monkeypatch, 
     start = datetime(2026, 11, 27, 2, tzinfo=timezone.utc).timestamp()
     clock = [start]
     mounted = [None]
-    created = []
+    from mathbank import incremental_backup as inc
 
-    def create_full(output_dir, retention):
-        created.append(clock[0])
-        archive = create_full_backup(output_dir=output_dir, retention=retention, **options)
-        expected_time = datetime.fromtimestamp(clock[0], timezone.utc)
-        return archive.rename(output_dir / f"mathbank-backup-{expected_time:%Y%m%dT%H%M%S%fZ}.zip")
+    class ControlledClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(clock[0], tz)
 
-    monkeypatch.setattr(automatic, "create_full_backup", create_full)
+    monkeypatch.setattr(inc, "datetime", ControlledClock)
+    monkeypatch.setattr(automatic, "create_full_backup",
+                        lambda **kw: pytest.fail("weekly ZIP must use the actual historical point"))
     monkeypatch.setattr(automatic, "create_incremental_backup",
                         lambda **kwargs: create_incremental_backup(**options, **kwargs))
     local = tmp / "automatic"
@@ -158,7 +159,7 @@ def test_daily_incremental_and_weekly_full_recovery(input_library, monkeypatch, 
     checkpoint = local / automatic.DAILY_CHECKPOINT
     before = json.loads(checkpoint.read_text())
     assert before["pending_external"] == ([before["snapshot"]] if mirror else [])
-    assert len(list(local.glob("*.zip"))) == 1
+    assert not list(local.glob("*.zip"))
     assert len(list_incremental_backups(store)) == 1
     assert verify_full_backup(store / "snapshots" / before["snapshot"])["upload_file_count"] == 2
 
@@ -198,11 +199,163 @@ def test_daily_incremental_and_weekly_full_recovery(input_library, monkeypatch, 
     latest = json.loads(checkpoint.read_text())
     assert latest["snapshot"] != before["snapshot"]
     assert verify_full_backup(snapshot_store / "snapshots" / latest["snapshot"])["database"]["row_counts"]["questions"] == 4999
-    assert created == [start]
-    assert len(list(archive_dir.glob("*.zip"))) == 1
+    assert not list(archive_dir.glob("*.zip"))
 
     clock[0] = start + automatic.FULL_INTERVAL
     worker.run_once()
-    assert created == [start, clock[0]]
-    assert len(list(archive_dir.glob("*.zip"))) == 2
+    weekly, = archive_dir.glob("*.zip")
+    assert verify_full_backup(weekly)["database"]["row_counts"]["questions"] == 4999
+    with ZipFile(weekly) as package:
+        restored = tmp / "weekly.db"
+        restored.write_bytes(package.read(DATABASE_MEMBER))
+    with closing(sqlite3.connect(restored)) as db:
+        assert db.execute("SELECT content FROM questions WHERE id=1").fetchone() == ("old stem",)
+    assert before["snapshot"] not in list_incremental_backups(snapshot_store)
+    assert latest["snapshot"] in list_incremental_backups(snapshot_store)
+    assert before["snapshot"] not in list_incremental_backups(store)
     assert json.loads(checkpoint.read_text())["pending_external"] == []
+
+
+def _many_figures(options):
+    names = [f"figure-{i}.png" for i in range(160)]
+    for name in names:
+        (options["uploads_dir"] / name).write_bytes(name.encode())
+    (options["uploads_dir"] / names[0]).write_bytes(b"X" * (BLOCK_BYTES + 1))
+    with closing(sqlite3.connect(options["database_path"])) as db, db:
+        db.execute("UPDATE questions SET image_paths=? WHERE id=1",
+                   (json.dumps(["/static/uploads/" + name for name in names]),))
+    return names
+
+
+@pytest.mark.parametrize("size", [512, 4096, 8192, 65536])
+def test_sparse_page_changes_and_independent_restore_after_shrink(input_library, size):
+    from mathbank import incremental_backup as inc
+    tmp, opts, output = input_library
+    store = tmp / "points"
+    with closing(sqlite3.connect(opts["database_path"])) as db:
+        db.execute(f"PRAGMA page_size={size}")
+        db.execute("VACUUM")
+        assert db.execute("PRAGMA page_size").fetchone()[0] == size
+    base = create_incremental_backup(store=store, **opts)
+    with closing(sqlite3.connect(opts["database_path"])) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("UPDATE questions SET content='new stem' WHERE id=1")
+        db.commit()
+        second = create_incremental_backup(store=store, **opts)
+        db.execute("DELETE FROM questions WHERE id>15")
+        db.commit()
+        db.execute("VACUUM")
+        third = create_incremental_backup(store=store, **opts)
+    assert 0 < second["written_bytes"] <= size * 4
+    old, point, small = [Path(r["snapshot"]) for r in (base, second, third)]
+    _, before = inc.read_incremental_snapshot(old)
+    _, after = inc.read_incremental_snapshot(point)
+    assert after.pages["size"] == size
+    assert set(after[DATABASE_MEMBER]) & set(before[DATABASE_MEMBER])
+    old.unlink()
+    for root, expected in [(point, 4999), (small, 15)]:
+        dest = output / (root.name + ".zip")
+        materialize_incremental_backup(root.name, dest, store=store)
+        with ZipFile(dest) as z:
+            path = tmp / "check.db"
+            path.write_bytes(z.read(DATABASE_MEMBER))
+        with closing(sqlite3.connect(path)) as check:
+            assert check.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+            assert check.execute("SELECT count(*) FROM questions").fetchone() == (expected,)
+            assert check.execute("SELECT content FROM questions WHERE id = 1").fetchone() == ("new stem",)
+
+
+def test_shared_catalog_mirrors_and_restores_multiblock_images(input_library):
+    from mathbank import incremental_backup as inc, automatic_backup as auto
+    tmp, opts, _ = input_library
+    store = tmp / "points"
+    names = _many_figures(opts)
+    first = Path(create_incremental_backup(store=store, **opts)["snapshot"])
+    with closing(sqlite3.connect(opts["database_path"])) as db, db:
+        db.execute("UPDATE questions SET content='revised' WHERE id=2")
+    second = Path(create_incremental_backup(store=store, **opts)["snapshot"])
+    (opts["uploads_dir"] / names[3]).write_bytes(b"new")
+    third = Path(create_incremental_backup(store=store, **opts)["snapshot"])
+    roots = [json.loads(gzip.decompress(p.read_bytes())) for p in (first, second, third)]
+    a, b, c = roots
+    assert a["version"] == 2 and a["catalog"] == b["catalog"]
+    assert "referenced_uploads" not in a["full_manifest"]["database"]
+    assert not any(k.startswith("uploads/") for k in a["blocks"])
+    assert sum(x != y for x, y in zip(b["catalog"], c["catalog"])) == 1
+    assert verify_full_backup(third)["upload_file_count"] == len(names)
+    if os.name == "posix":
+        disk = tmp / "disk"
+        disk.mkdir()
+        worker = auto.AutomaticBackups(tmp / "automatic", volume_uuid="11111111-2222-4333-8444-555555555555",
+                                       incremental_store=store, volume_provider=lambda _: disk)
+        with worker.external() as archive:
+            assert worker._mirror_incremental(archive, third.name)
+        remote = disk / worker.directory / "incremental" / "snapshots" / third.name
+        assert verify_full_backup(remote)["files"] == inc.read_incremental_snapshot(third)[0]["files"]
+
+
+@pytest.mark.parametrize("target", ["page", "catalog", "overlap", "overflow", "missing_page"])
+def test_v2_corrupt_pack_map_or_catalog_cannot_install(input_library, target):
+    from mathbank import incremental_backup as inc
+    from mathbank.backup import restore_full_backup
+    from hashlib import sha256
+    import zlib
+    tmp, opts, output = input_library
+    store = tmp / "points"
+    _many_figures(opts)
+    point = Path(create_incremental_backup(store=store, **opts)["snapshot"])
+    root = json.loads(gzip.decompress(point.read_bytes()))
+    ref = root["pages"]["packs"][0]
+    if target in ("page", "catalog"):
+        key = ref[0] if target == "page" else root["catalog"][0][0][0]
+        obj = inc._object_path(store, key)
+        obj.write_bytes(b"!" * obj.stat().st_size)
+    else:
+        if target == "missing_page":
+            ref[-1] -= 1
+        else:
+            raw = bytearray(zlib.decompress(inc._object_path(store, ref[0]).read_bytes()))
+            if target == "overlap":
+                raw[:4] = (1).to_bytes(4, "big")
+            else:
+                raw.extend(b"extra")
+            data = zlib.compress(raw)
+            ref[0], ref[1] = sha256(data).hexdigest(), len(data)
+            inc._put_block(store, ref[0], data)
+        point.write_bytes(gzip.compress(json.dumps(root).encode()))
+    original = opts["database_path"].read_bytes()
+    with pytest.raises((ValueError, RuntimeError)):
+        restore_full_backup(point, **opts, safety_backup_dir=output, runtime_lock_path=tmp / "lock")
+    assert opts["database_path"].read_bytes() == original
+    assert not list(output.iterdir())
+
+
+def test_plain_and_gzip_v1_interoperate_with_v2(input_library):
+    import hashlib
+    from mathbank import incremental_backup as inc
+    tmp, opts, output = input_library
+    store = tmp / "points"
+    zip_file = create_full_backup(output_dir=output, retention=None, **opts)
+    with ZipFile(zip_file) as z:
+        manifest = json.loads(z.read("manifest.json"))
+        chains = {}
+        for name in manifest["files"]:
+            data = z.read(name)
+            chains[name] = []
+            for pos in range(0, len(data), BLOCK_BYTES):
+                block = data[pos:pos + BLOCK_BYTES]
+                digest = hashlib.sha256(block).hexdigest()
+                dest = inc._object_path(store, digest)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(block)
+                chains[name].append(digest)
+    (store / "snapshots").mkdir()
+    record = json.dumps({"format": inc.SNAPSHOT_FORMAT, "version": 1, "block_bytes": BLOCK_BYTES,
+                         "blocks": chains, "full_manifest": manifest}).encode()
+    for ext in ("json", "json.gz"):
+        path = store / "snapshots" / ("snapshot-20250101T000000000000Z-abcdef00." + ext)
+        path.write_bytes(gzip.compress(record) if ext.endswith("gz") else record)
+        assert verify_full_backup(path)["files"] == manifest["files"]
+    current = Path(create_incremental_backup(store=store, **opts)["snapshot"])
+    assert inc.read_incremental_snapshot(current)[1].pages
+    assert verify_full_backup(current)["files"] == manifest["files"]

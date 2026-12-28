@@ -50,12 +50,11 @@ def formal(tmp_path, monkeypatch):
 
     def backup():
         env.backups.append("backup")
-        return root / "verified-point"
+        return root / "verified-point", []
 
     service = SimpleNamespace(database_path=database, uploads_dir=uploads, backup=backup,
                               schedule_database_export=lambda tasks, operation: env.exports.append(operation))
     env.service = service
-    monkeypatch.setattr(api, "backup_asset_warnings", lambda snapshot: [])
     app = FastAPI()
     control = LocalServerControl(state_dir=root / ".system_generated", engine=engine)
     app.middleware("http")(control.security_and_heartbeat_middleware)
@@ -65,7 +64,6 @@ def formal(tmp_path, monkeypatch):
         instance_id=control.instance_id,
     ))
     from mathbank import mcp_review_api
-    monkeypatch.setattr(mcp_review_api, "backup_asset_warnings", lambda snapshot: [])
     app.include_router(mcp_review_api.create_mcp_review_router(
         settings=settings, service=service,
         get_assets=lambda: QuestionWriteAssets(uploads, "static/uploads", uploads / "tmp"),

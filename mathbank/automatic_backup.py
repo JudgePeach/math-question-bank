@@ -22,16 +22,17 @@ from .asset_security import write_private_text_atomic
 from .backup import (
     BackupStopped, background_backup, backup_checkpoint, create_full_backup, verify_full_backup,
 )
-from .backup_retention import WINDOW, prune_incremental
+from .backup_retention import DAILY_SLOTS, WEEKLY_SLOTS, WINDOW, prune_incremental, retention_set
 from .incremental_backup import (
     BLOCK_BYTES, SNAPSHOT_NAME as INCREMENTAL_SNAPSHOT_NAME, _object_path, _read_regular,
-    create_incremental_backup, read_incremental_snapshot, repository_access, snapshot_time,
+    calendar_day, create_incremental_backup, list_incremental_backups, materialize_incremental_backup,
+    read_incremental_snapshot, repository_access, snapshot_time,
 )
 from .paths import AUTOMATIC_BACKUP_DIR, AUTOMATIC_BACKUP_ID, INCREMENTAL_BACKUP_DIR
 from .tiered_storage import _mkdir_on_volume, _safe_path, mounted_volume
 
 
-RETENTION = 3
+RETENTION = WEEKLY_SLOTS
 DAILY_INTERVAL = 24 * 60 * 60
 FULL_INTERVAL = 7 * DAILY_INTERVAL
 DAILY_CHECKPOINT = "incremental-checkpoint.json"
@@ -162,6 +163,8 @@ class AutomaticBackups:
         self.incremental_error = None
         self.local_recovery_ready = False
         self._next_prune = {}
+        self._pending_external = ()
+        self._weekly_times = ()
 
     @classmethod
     def from_environment(cls):
@@ -325,15 +328,20 @@ class AutomaticBackups:
             self.remote_cache = {name: remote[name] for name in keep}
         if not self.stop.is_set():
             self._prune_local(local, keep)
+        return keep
 
     def _mirror_incremental(self, archive, name):
+        with repository_access(self.incremental_store, reading=True):
+            return self._copy_point(archive, name)
+
+    def _copy_point(self, archive, name):
         snapshot = _safe_path(self.incremental_store, f"snapshots/{name}")
         with _read_regular(snapshot) as source:
             manifest, blocks = read_incremental_snapshot(snapshot)
             encoded = source.read()
         if manifest.get("assets_complete") is False:
             raise ValueError("每日增量恢复点缺少图片")
-        block_ids = sorted({digest for file in blocks.values() for digest in file})
+        block_ids = sorted({digest for digest, _ in blocks.objects(manifest["files"])})
         with archive.subdirectory("incremental") as remote, repository_access(remote.fd):
             with remote.subdirectory("objects") as objects:
                 for prefix, digests in itertools.groupby(block_ids, key=lambda digest: digest[:2]):
@@ -373,12 +381,10 @@ class AutomaticBackups:
                           if state["snapshot"] else None)
         now = self.clock()
         cutoff = now - WINDOW
-        if (now - state["captured_at"] >= DAILY_INTERVAL
-                or not (local_snapshot and local_snapshot.is_file())
-                or snapshot_time(state["snapshot"]) < cutoff):
-            # An unchanged library can reuse its blocks indefinitely, but
-            # the recovery point itself must stay within the rolling window.
-            receipt = create_incremental_backup(store=self.incremental_store, reuse_after=cutoff)
+        if (not (local_snapshot and local_snapshot.is_file())
+                or calendar_day(state["captured_at"]) != calendar_day(now)
+                or calendar_day(snapshot_time(state["snapshot"])) != calendar_day(now)):
+            receipt = create_incremental_backup(store=self.incremental_store, daily=True, clock=self.clock)
             name = Path(receipt["snapshot"]).name
             if snapshot_time(name) < cutoff:
                 raise ValueError("增量备份未生成最近 30 天内的恢复点")
@@ -386,13 +392,16 @@ class AutomaticBackups:
             if self.volume_uuid and name not in state["pending_external"]:
                 state["pending_external"].append(name)
             write_private_text_atomic(checkpoint, json.dumps(state, ensure_ascii=False))
-            print(f"[Auto Backup] 已验证每日增量恢复点: {name}，新增 {receipt['written_bytes']} 字节")
+            print(f"[Auto Backup] 已验证每日增量恢复点: {name}，新增对象 {receipt['stored_bytes']} 字节")
         self.local_recovery_ready = True
         # Do not request a copy of a retired snapshot after a long disconnect.
-        recent = [name for name in state["pending_external"] if snapshot_time(name) >= cutoff]
+        eligible = retention_set(state["pending_external"], current=state["snapshot"],
+                                 now=now, weekly=self._weekly_times)
+        recent = [name for name in state["pending_external"] if name in eligible]
         if recent != state["pending_external"]:
             state["pending_external"] = recent
             write_private_text_atomic(checkpoint, json.dumps(state, ensure_ascii=False))
+        self._pending_external = tuple(recent)
         if archive:
             for name in tuple(state["pending_external"]):
                 if self.stop.is_set() or not self._mirror_incremental(archive, name):
@@ -401,22 +410,49 @@ class AutomaticBackups:
                 state["last_mirrored"] = name
                 write_private_text_atomic(checkpoint, json.dumps(state, ensure_ascii=False))
                 print(f"[Auto Backup] 已验证外盘增量恢复点: {name}")
+        self._pending_external = tuple(state["pending_external"])
         return state["snapshot"]
 
-    def _prune_points(self, current, archive):
-        """Collect each repository independently after a successful backup cycle."""
+    def _prune_points(self, current, archive, local, remote, keep):
+        """Count verified ZIPs only while their original files are accessible."""
         now = self.clock()
+        self._weekly_times = tuple(_snapshot_time(name) for name in keep)
+
+        def confirm():
+            if archive:
+                archive.confirm()
+            for name in keep:
+                if archive and name in remote:
+                    if archive.state(name) != remote[name][0]:
+                        raise OSError("外盘周备份已变化")
+                elif _state((self.local / name).lstat()) != local[name][0]:
+                    raise OSError("本机周备份已变化")
+
+        if self._pending_external:
+            eligible = retention_set(self._pending_external, current=current,
+                                     now=now, weekly=self._weekly_times)
+            pending = [name for name in self._pending_external if name in eligible]
+            if len(pending) != len(self._pending_external):
+                checkpoint = _safe_path(self.local, DAILY_CHECKPOINT)
+                with _read_regular(checkpoint) as source:
+                    state = json.load(source)
+                state["pending_external"] = pending
+                write_private_text_atomic(checkpoint, json.dumps(state, ensure_ascii=False))
+                self._pending_external = tuple(pending)
+
         for where in ("本机", "外盘"):
             if self.stop.is_set() or now < self._next_prune.get(where, 0):
                 continue
             try:
                 if where == "本机":
                     removed, blocks = prune_incremental(
-                        self.incremental_store, current=current, cutoff=now - WINDOW)
+                        self.incremental_store, current=current, cutoff=now - WINDOW,
+                        protected=self._pending_external, weekly=self._weekly_times, confirm=confirm)
                 elif archive:
-                    with archive.subdirectory("incremental", create=False) as remote:
+                    with archive.subdirectory("incremental", create=False) as repository:
                         removed, blocks = prune_incremental(
-                            remote.fd, current=current, cutoff=now - WINDOW, confirm=remote.confirm)
+                            repository.fd, current=current, cutoff=now - WINDOW,
+                            weekly=self._weekly_times, confirm=confirm)
                 else:
                     continue
             except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError,
@@ -425,10 +461,9 @@ class AutomaticBackups:
                 print(f"[Auto Backup] {where}增量清理暂停（{type(exc).__name__}），稍后重试。")
             else:
                 if removed:
-                    # A bulk import can create dozens of points in minutes.
-                    # Limit expensive reachability scans to one per day.
-                    self._next_prune[where] = now + DAILY_INTERVAL
-                    print(f"[Auto Backup] {where}已清理 {removed} 个过期恢复点、{blocks} 个独占块。")
+                    # A change of calendar day must not leave an eleventh point.
+                    self._next_prune[where] = 0
+                    print(f"[Auto Backup] {where}已清理 {removed} 个轮转恢复点、{blocks} 个独占块。")
 
     def run_once(self):
         with self._work, background_backup(self.stop):
@@ -461,6 +496,7 @@ class AutomaticBackups:
                 self._report_external_error(exc)
                 archive, remote = None, {}
             current = None
+            self._weekly_times = tuple(_snapshot_time(name) for name in local.keys() | remote.keys())
             try:
                 current = self._run_incremental(archive)
             except (OSError, RuntimeError, ValueError, TypeError, KeyError, EOFError, sqlite3.Error, CompressionError) as exc:
@@ -472,14 +508,19 @@ class AutomaticBackups:
                 self.incremental_error = None
             # A faulty weekly archive must not keep compressing the whole
             # library every minute. Daily recovery and mirroring still run.
-            recent = max((_snapshot_time(name) for name in local.keys() | remote.keys()), default=0)
-            if self.clock() - recent >= FULL_INTERVAL:
+            recent = max(self._weekly_times, default=0)
+            promotion = self._weekly_source(recent) if current else None
+            if promotion or (not current and not self.local_recovery_ready and self.clock() - recent >= FULL_INTERVAL):
                 if self.clock() < self._full_retry_at:
                     return False
                 try:
                     if self.stop.is_set():
                         return False
-                    self._create_full(local)
+                    if promotion:
+                        self._promote_weekly(local, promotion)
+                    else:
+                        # Emergency fallback if the incremental store is unavailable.
+                        self._create_full(local)
                 except BackupStopped:
                     raise
                 except Exception:
@@ -493,7 +534,7 @@ class AutomaticBackups:
             if self.stop.is_set():
                 return False
             try:
-                self._rotate(archive, local, remote)
+                keep = self._rotate(archive, local, remote)
             except errors as exc:
                 if not archive:
                     raise
@@ -503,7 +544,7 @@ class AutomaticBackups:
                 if archive or not self.volume_uuid:
                     self.last_error = None
                 if current and self.local_recovery_ready:
-                    self._prune_points(current, archive)
+                    self._prune_points(current, archive, local, remote, keep or set())
         return self.local_recovery_ready
 
     def _report_external_error(self, exc):
@@ -512,8 +553,34 @@ class AutomaticBackups:
             self.last_error = error
             print(f"[Auto Backup] 外置备份暂不可用，保留本机副本（{error}）。")
 
+    def _weekly_source(self, recent):
+        """Promote a point leaving the daily window without rereading the live bank."""
+        now = self.clock()
+        today = calendar_day(now)
+        if recent and (today - calendar_day(recent)).days < DAILY_SLOTS + 7:
+            return None
+        for name in list_incremental_backups(self.incremental_store):
+            published = snapshot_time(name)
+            if published < now - WINDOW:
+                break
+            date = calendar_day(published)
+            if (today - date).days >= DAILY_SLOTS:
+                if not recent or (date - calendar_day(recent)).days >= 7:
+                    return name
+                break
+        return None
+
+    def _promote_weekly(self, local, source):
+        stamp = source.split("-")[1]
+        path = self.local / f"mathbank-backup-{stamp}.zip"
+        materialize_incremental_backup(source, path, store=self.incremental_store, require_complete=True)
+        self._record_full(local, path)
+
     def _create_full(self, local):
         path = create_full_backup(output_dir=self.local, retention=None)
+        self._record_full(local, path)
+
+    def _record_full(self, local, path):
         original = _state(path.lstat())
         with os.fdopen(os.open(path, READ_FLAGS), "rb") as stream:
             sha = _digest(stream)

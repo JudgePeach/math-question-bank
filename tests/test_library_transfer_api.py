@@ -371,6 +371,7 @@ def test_import_appends_new_ids_repeatedly_preserves_content_and_verifiable_back
     source_bytes = (api.uploads / "figure.png").read_bytes()
     original_reference = "/static/uploads/figure.png"
     imported_references = set()
+    first_point = None
     for previous_count in (1, 2):
         confirmation = None
         if previous_count == 2:
@@ -387,10 +388,13 @@ def test_import_appends_new_ids_repeatedly_preserves_content_and_verifiable_back
         assert backup_path.parent == api.backups / "incremental" / "snapshots"
         assert backup_path.name.endswith(".json.gz")
         manifest = verify_full_backup(backup_path)
-        assert manifest["database"]["row_counts"]["questions"] == previous_count
-        assert manifest["database"]["row_counts"]["library_import_receipts"] == previous_count - 1
+        if first_point is None:
+            first_point = backup_path
+        assert backup_path == first_point
+        assert manifest["database"]["row_counts"]["questions"] == 1
+        assert manifest["database"]["row_counts"]["library_import_receipts"] == 0
         assert manifest["metadata_included"] is True
-        assert manifest["upload_file_count"] == previous_count
+        assert manifest["upload_file_count"] == 1
         with api.sessions() as session:
             assert session.query(Question).count() == previous_count + 1
             original = session.get(Question, original_id)
@@ -409,7 +413,7 @@ def test_import_appends_new_ids_repeatedly_preserves_content_and_verifiable_back
             assert original.image_paths == [original_reference]
             assert (api.uploads / Path(newest.image_paths[0]).name).read_bytes() == source_bytes
         assert (api.uploads / "figure.png").read_bytes() == source_bytes
-    assert len(list((api.backups / "incremental" / "snapshots").glob("*.json.gz"))) == 2
+    assert len(list((api.backups / "incremental" / "snapshots").glob("*.json.gz"))) == 1
     assert not list((api.generated / "library_transfer").iterdir())
 
 

@@ -37,7 +37,8 @@ def capture(options, store):
 
 
 def blocks(path):
-    return {h for chain in inc.read_incremental_snapshot(path)[1].values() for h in chain}
+    manifest, groups = inc.read_incremental_snapshot(path)
+    return {h for h, _ in groups.objects(manifest["files"])}
 
 
 def inventory(store):
@@ -56,10 +57,10 @@ def test_rolling_window_preserves_boundary_and_all_shared_blocks(input_library, 
     legacy = old.with_suffix("")
     legacy.write_bytes(gzip.decompress(old.read_bytes()))
     old.unlink()
-    clock[0] += DAY
-    (opts["uploads_dir"] / "unused.jpg").write_bytes(b"changed on day 2")
+    clock[0] += 8 * DAY
+    (opts["uploads_dir"] / "unused.jpg").write_bytes(b"changed on day 9")
     second = capture(opts, repo)
-    clock[0] += 29 * DAY
+    clock[0] += 22 * DAY
     (opts["uploads_dir"] / "carry.jpg").write_bytes(b"changed on day 31")
     latest = capture(opts, repo)
     assert retire(repo, latest, clock) == (0, 0)  # exactly 30 days
@@ -172,7 +173,7 @@ def test_interrupted_cleanup_rechecks_newly_reused_blocks(input_library, clock):
         retire(store, latest, clock, confirm=stop_after_retiring)
     assert not old.exists() and list(old.parent.glob(".retiring-*"))
     assert old_blocks.issubset(inventory(store))
-    clock[0] += 2
+    clock[0] += DAY
     (opts["uploads_dir"] / "carry.jpg").write_bytes(b"old-image")
     third = capture(opts, store)
     assert retire(store, third, clock) == (1,0)
@@ -225,8 +226,12 @@ def test_current_instance_rotates_on_both_volumes_and_handles_offline_queue(inpu
         assert verify_full_backup(store/"snapshots"/state["snapshot"])["upload_file_count"]==2
     assert json.loads(checkpoint.read_bytes())["pending_external"]==[]
     assert inc.list_incremental_backups(other/"incremental")==[first]
-    assert len(list(remote.glob("*.zip")))==len(list(remote.glob("*.zip.sha256")))==1
-    assert not list(remote.glob("*20260101*")) and len(list(other.glob("*.zip")))==1
+    assert not list(remote.glob("*.zip*")) and not list(other.glob("*.zip*"))
+    clock[0] += 7 * DAY
+    assert worker.run_once()
+    assert len(list(remote.glob("*.zip"))) == len(list(remote.glob("*.zip.sha256"))) == 1
+    assert verify_full_backup(next(remote.glob("*.zip")))["upload_file_count"] == 2
+    assert not list(remote.glob("*20260101*")) and inc.list_incremental_backups(other/"incremental") == [first]
 
 
 def test_no_full_replacement_never_prunes_last_archive(tmp_path):
@@ -271,7 +276,7 @@ def test_cleanup_recovers_from_failure_during_object_removal(input_library, cloc
     assert verify_full_backup(latest)["upload_file_count"] == 2
 
 
-def test_more_than_thirty_points_survive_inside_the_window(input_library, clock, monkeypatch):
+def test_seven_daily_points_three_verified_weekly_archives_in_six_weeks(input_library, clock, monkeypatch):
     """Simulate six weeks with a daily point and an extra pre-import capture."""
     tmp, opts, _ = input_library
     store = tmp / "repo"
@@ -279,14 +284,6 @@ def test_more_than_thirty_points_survive_inside_the_window(input_library, clock,
     monkeypatch.setattr(auto, "create_incremental_backup",
                         lambda **kwargs: inc.create_incremental_backup(**opts, **kwargs))
     # Keep the original SQLite fixture and use a changing figure for the deltas.
-    # A small substitute for the already tested weekly ZIP avoids repeated compression.
-    def create_zip(output_dir, retention):
-        stamp = datetime.fromtimestamp(clock[0], timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        path = output_dir / f"mathbank-backup-{stamp}.zip"
-        path.write_bytes(b"verified placeholder")
-        return path
-    monkeypatch.setattr(auto, "create_full_backup", create_zip)
-    monkeypatch.setattr(auto, "verify_full_backup", lambda path: {})
     points = []
     for day in range(43):
         clock[0] = START + day * (DAY + 1)
@@ -297,13 +294,231 @@ def test_more_than_thirty_points_survive_inside_the_window(input_library, clock,
         if day in (3, 15, 27, 36, 42):
             clock[0] += 100
             (opts["uploads_dir"] / "carry.jpg").write_bytes(f"import {day}".encode())
-            points.append(capture(opts, store).name)
-    cutoff = clock[0] - retention.WINDOW
+            receipt = inc.create_incremental_backup(store=store, daily=True, clock=lambda: clock[0], **opts)
+            assert receipt["shared_daily"] and Path(receipt["snapshot"]).name == points[-1]
+        assert len(inc.list_incremental_backups(store)) + len(list(worker.local.glob("*.zip"))) <= 10
     active = inc.list_incremental_backups(store)
-    assert set(active) == {name for name in points if inc.snapshot_time(name) >= cutoff}
-    assert len(active) == 34
-    assert len(list(worker.local.glob("*.zip"))) == 3
+    assert active == points[:-8:-1]
+    archives = sorted(worker.local.glob("*.zip"))
+    assert len(archives) == 3
+    for previous, archive in zip((21, 28, 35), archives):
+        assert auto._snapshot_time(archive.name) == inc.snapshot_time(points[previous])
+        assert verify_full_backup(archive)["database"]["row_counts"]["questions"] == 4999
+        from zipfile import ZipFile
+        with ZipFile(archive) as package:
+            assert package.read("uploads/carry.jpg") == f"day {previous}".encode()
     refs = set().union(*(blocks(store / "snapshots" / name) for name in active))
     assert refs == inventory(store)
-    for name in [active[0], active[-1]]:
+    for name in active:
         assert verify_full_backup(store / "snapshots" / name)["database"]["row_counts"]["questions"] == 4999
+
+
+def test_day_is_shared_across_restarts_imports_and_scheduled_runs(input_library, clock, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import timedelta
+    from threading import Barrier
+
+    tmp, opts, _ = input_library
+    store = tmp / "repo"
+    captures = []
+    actual = inc._snapshot_database
+
+    def snapshot(*args):
+        captures.append(clock[0])
+        return actual(*args)
+
+    monkeypatch.setattr(inc, "_snapshot_database", snapshot)
+    monkeypatch.setattr(auto, "create_incremental_backup",
+                        lambda **kwargs: inc.create_incremental_backup(**opts, **kwargs))
+
+    def daily():
+        return inc.create_incremental_backup(store=store, **opts, daily=True, clock=lambda: clock[0])
+
+    clock[0] = datetime.fromtimestamp(START).replace(hour=23, minute=59).timestamp()
+    barrier = Barrier(2)
+
+    def caller():
+        barrier.wait()
+        return daily()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a, b = list(pool.map(lambda _: caller(), range(2)))
+    assert len(captures) == 1 and a["shared_daily"] != b["shared_daily"]
+    assert a["snapshot"] == b["snapshot"]
+    (opts["uploads_dir"] / "carry.jpg").write_bytes(b"second")
+    for _ in range(2):
+        worker = auto.AutomaticBackups(tmp / "automatic", incremental_store=store, clock=lambda: clock[0])
+        assert worker.run_once()
+        assert daily()["snapshot"] == a["snapshot"]
+    assert len(captures) == 1
+    clock[0] += timedelta(minutes=2).total_seconds()
+    assert worker.run_once()
+    point = daily()
+    assert point["shared_daily"] and point["snapshot"] != a["snapshot"]
+    assert len(captures) == len(inc.list_incremental_backups(store)) == 2
+    assert verify_full_backup(point["snapshot"])["files"]["uploads/carry.jpg"]["size"] == 6
+
+
+def test_stale_daily_receipt_cannot_skip_missing_block_or_promote_missing_assets(input_library, clock):
+    tmp, opts, _ = input_library
+    store = tmp / "points"
+
+    def daily(**kwargs):
+        return inc.create_incremental_backup(store=store, **opts, daily=True, clock=lambda: clock[0], **kwargs)
+
+    (opts["uploads_dir"] / "unused.jpg").unlink()
+    point = daily(allow_missing_uploads=True)
+    assert point["warnings"][0]["missing_count"] == 1
+    assert daily(allow_missing_uploads=True)["warnings"] == point["warnings"]
+    with pytest.raises(FileNotFoundError):
+        daily()
+    (opts["uploads_dir"] / "unused.jpg").write_bytes(b"fixed")
+    strict = daily()
+    assert strict["snapshot"] != point["snapshot"]
+    key, = inc.read_incremental_snapshot(strict["snapshot"])[1]["uploads/carry.jpg"]
+    inc._object_path(store, key).unlink()
+    with pytest.raises(FileNotFoundError):
+        daily()
+
+
+def test_weekly_failure_keeps_source_and_retry_does_not_resnapshot(input_library, clock, monkeypatch):
+    tmp, opts, _ = input_library
+    store = tmp / "repo"
+    monkeypatch.setattr(auto, "create_incremental_backup",
+                        lambda **kwargs: inc.create_incremental_backup(**opts, **kwargs))
+    worker = auto.AutomaticBackups(tmp / "automatic", incremental_store=store, clock=lambda: clock[0])
+    assert worker.run_once()
+    first, = inc.list_incremental_backups(store)
+    clock[0] += 7 * DAY
+    (opts["uploads_dir"] / "carry.jpg").write_bytes(b"today")
+    with monkeypatch.context() as context:
+        def unavailable(*args, **kw):
+            raise OSError("full")
+        context.setattr(auto, "materialize_incremental_backup", unavailable)
+        with pytest.raises(OSError, match="full"):
+            worker.run_once()
+    assert first in inc.list_incremental_backups(store)
+    assert not list(worker.local.glob("*.zip"))
+    clock[0] += 301
+    monkeypatch.setattr(inc, "_snapshot_database", lambda *_: pytest.fail("duplicate daily capture"))
+    assert worker.run_once()
+    assert first not in inc.list_incremental_backups(store)
+    weekly, = worker.local.glob("*.zip")
+    assert verify_full_backup(weekly)["files"]["uploads/carry.jpg"]["size"] == len(b"old-image")
+
+
+def test_weekly_fallback_and_utc_name_use_calendar_days_and_one_combined_limit():
+    def name(stamp):
+        return datetime.fromtimestamp(stamp, timezone.utc).strftime("snapshot-%Y%m%dT%H%M%S%fZ-12345678.json.gz")
+    now = datetime(2026, 12, 27, 16).timestamp()
+    points = [name(now-d*DAY-extra) for d in range(34) for extra in (0, 1800)]
+    daily = {name(now-d*DAY) for d in range(7)}
+    for count in range(4):
+        weekly = [now - n*7*DAY for n in range(1, count+1)]
+        keep = retention.retention_set(points, current=points[0], now=now, weekly=weekly)
+        assert daily.issubset(keep)
+        assert len(keep)+count == 10
+        assert all(inc.snapshot_time(p) >= now-30*DAY for p in keep)
+        assert len({inc.calendar_day(inc.snapshot_time(p)).isocalendar()[:2] for p in keep - daily}) == 3-count
+
+
+def test_interrupted_catalog_removal_resumes_and_preserves_live_shards(input_library, clock, monkeypatch):
+    from test_incremental_backup import _many_figures
+
+    tmp, opts, _ = input_library
+    store = tmp / "points"
+    names = _many_figures(opts)
+    old = capture(opts, store)
+    clock[0] += 31 * DAY
+    for n in names[:8]:
+        (opts["uploads_dir"] / n).write_bytes(b"new")
+    live = capture(opts, store)
+    old_indexes = set(inc.read_incremental_snapshot(old)[1].catalog)
+    live_indexes = set(inc.read_incremental_snapshot(live)[1].catalog)
+    removed = {digest for digest, _ in old_indexes - live_indexes}
+    assert len(removed) > 1 and old_indexes & live_indexes
+    unlink = retention._Folder.unlink
+
+    def crash(folder, name):
+        unlink(folder, name)
+        if name in removed:
+            raise OSError("shutdown")
+
+    with monkeypatch.context() as context:
+        context.setattr(retention._Folder, "unlink", crash)
+        with pytest.raises(OSError, match="shutdown"):
+            retire(store, live, clock)
+    assert list(old.parent.glob(".reclaimed-*"))
+    assert verify_full_backup(live)["upload_file_count"] == len(names)
+    assert retire(store, live, clock) == (1, len(removed)-1)
+    assert inventory(store) == blocks(live)
+    assert not list(old.parent.glob(".reclaimed-*"))
+
+
+def test_incomplete_daily_cannot_displace_verified_weekly_archive(input_library, clock):
+    tmp, opts, _ = input_library
+    store = tmp / "points"
+    (opts["uploads_dir"] / "unused.jpg").unlink()
+    point = Path(inc.create_incremental_backup(store=store, allow_missing_uploads=True, **opts)["snapshot"])
+    clock[0] += 7 * DAY
+    worker = auto.AutomaticBackups(tmp / "automatic", incremental_store=store, clock=lambda: clock[0])
+    worker.local.mkdir()
+    with pytest.raises(ValueError, match="缺图"):
+        worker._promote_weekly({}, point.name)
+    assert point.exists() and not list(worker.local.iterdir())
+
+
+def test_same_size_corruption_in_a_noncurrent_survivor_stops_reclamation(input_library, clock):
+    tmp, opts, _ = input_library
+    repo = tmp / "points"
+    old = capture(opts, repo)
+    clock[0] += 31 * DAY
+    (opts["uploads_dir"] / "carry.jpg").write_bytes(b"yesterday")
+    middle = capture(opts, repo)
+    clock[0] += DAY
+    (opts["uploads_dir"] / "carry.jpg").write_bytes(b"today")
+    new = capture(opts, repo)
+    key, = inc.read_incremental_snapshot(middle)[1]["uploads/carry.jpg"]
+    inc._object_path(repo, key).write_bytes(b"X" * len(b"yesterday"))
+    before = inventory(repo)
+    with pytest.raises(RuntimeError, match="校验失败"):
+        retire(repo, new, clock)
+    assert old.exists() and inventory(repo) == before
+
+
+def test_future_dates_prevent_accidental_rotation_after_clock_change(input_library, clock):
+    tmp, opts, _ = input_library
+    repo = tmp / "points"
+    old = capture(opts, repo)
+    clock[0] += 32 * DAY
+    (opts["uploads_dir"] / "carry.jpg").write_bytes(b"future")
+    new = capture(opts, repo)
+    clock[0] -= DAY
+    with pytest.raises(ValueError, match="未来日期"):
+        retire(repo, new, clock)
+    assert old.exists() and new.exists()
+
+
+def test_already_verified_newer_daily_version_can_retire_an_older_mirror(input_library, clock):
+    tmp, opts, _ = input_library
+    store = tmp / "points"
+    yesterday = capture(opts, store)
+    clock[0] += DAY
+    (opts["uploads_dir"] / "unused.jpg").write_bytes(b"first")
+    morning = capture(opts, store)
+    clock[0] += 30
+    (opts["uploads_dir"] / "unused.jpg").write_bytes(b"second")
+    newer = capture(opts, tmp / "second")
+    assert verify_full_backup(newer)["database"]["row_counts"]["questions"] == 4999
+    with pytest.raises(ValueError):
+        retire(store, morning, clock, verified_daily=[newer.name], confirm=lambda: newer.stat())
+    assert morning.exists()
+    def changed():
+        raise OSError("newer copy changed")
+    with pytest.raises(OSError, match="newer copy"):
+        retire(store, yesterday, clock, verified_daily=[newer.name], confirm=changed)
+    assert morning.exists()
+    assert retire(store, yesterday, clock, verified_daily=[newer.name],
+                  confirm=lambda: newer.stat())[0] == 1
+    assert inc.list_incremental_backups(store) == [yesterday.name]
+    assert verify_full_backup(yesterday)["upload_file_count"] == 2

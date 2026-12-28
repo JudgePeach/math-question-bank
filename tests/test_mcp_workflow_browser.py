@@ -539,7 +539,8 @@ def test_cart_from_web_and_teacher_correction_undo(assistant_app, tmp_path, monk
             receipt = restored.value.json()
             assert restored.value.status == 200,receipt
             assert list((root/"data_backup/incremental").rglob(receipt['recovery_point']))
-            assert receipt["recovery_point"] != data["recovery_point"]
+            assert receipt["recovery_scope"] == data["recovery_scope"] == "daily"
+            assert receipt["recovery_point"] == data["recovery_point"]
             expect(first_card.locator('.mb-review-badge')).to_have_text('已撤回')
             assert tool('get_questions',seq_nums=[1,2])['items'] == original
             page.keyboard.press('Escape')
