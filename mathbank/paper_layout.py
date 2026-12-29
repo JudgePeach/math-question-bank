@@ -20,6 +20,34 @@ PAPER_TYPOGRAPHY_BP = {
 }
 
 
+def _paper_integer(value, minimum, maximum, label):
+    if isinstance(value, str):
+        value = value.strip()
+        if value.isdecimal() and len(value) <= 19:
+            value = int(value)
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise ValueError(f"试卷中包含无效的{label}。")
+    return value
+
+
+def normalized_paper_items(items) -> dict[int, tuple[dict, int]]:
+    """Validate the entire cart before saving or exporting. Keep input order and explicit zeros."""
+    if not isinstance(items, list) or not items:
+        raise ValueError("卷面为空，试卷中至少需要包含一道题目。")
+    if len(items) > 200:
+        raise ValueError("单份试卷不能超过 200 道题。")
+    result = {}
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("试卷题目数据格式不正确。")
+        question_id = _paper_integer(item.get("id"), 1, 2**63 - 1, "题目 ID")
+        if question_id in result:
+            raise ValueError("同一道题不能在一份试卷中重复出现。")
+        score = _paper_integer(item.get("score", 5), 0, 100, "题目分值")
+        result[question_id] = (item, score)
+    return result
+
+
 def paper_answer_mode(value) -> str:
     """The teacher copy can omit stems. The student copy never uses this setting."""
     if value is None:

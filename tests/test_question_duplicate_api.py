@@ -268,7 +268,7 @@ def test_fingerprint_generation_failure_does_not_block_question_save(
     client, db_session, monkeypatch
 ):
     monkeypatch.setattr(
-        "mathbank.question_write_api.build_prepared_question_fingerprint",
+        "mathbank.question_write_api.fingerprint_for_question",
         lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("simulated")),
     )
 
@@ -976,3 +976,17 @@ def test_two_stage_candidate_rebuilds_share_one_bounded_budget(
     assert diagnostics["text_fallback_used"] is True
     assert calls["count"] <= 40
     assert compare_calls["count"] <= 40
+
+
+@pytest.mark.parametrize("fields", [
+    {"max_candidates": "不是数字"}, {"max_candidates": [4]}, {"max_candidates": True},
+    {"exclude_id": 2**63}, {"exclude_id": True}, {"exclude_id": 1.9},
+])
+def test_invalid_duplicate_bounds_are_validation_errors(client, fields):
+    payload = {"items": [{"content": "请输入正整数"}]}
+    if "exclude_id" in fields:
+        payload["items"][0].update(fields)
+    else:
+        payload.update(fields)
+    response = client.post("/api/questions/check-duplicates", json=payload, headers=_headers())
+    assert response.status_code == 400, response.text

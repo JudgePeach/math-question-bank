@@ -139,3 +139,109 @@ def test_batch_rejects_duplicate_ids_without_committing(fingerprint_database):
         upsert_question_fingerprints(db, [(question, fingerprint), (question, fingerprint)], batch_size=1)
     db.rollback()
     assert db.query(QuestionFingerprint).count() == 0
+
+
+def test_backfill_batches_writes_without_rereading_the_cursor(fingerprint_database, tmp_path):
+    from mathbank.question_duplicate_service import backfill_missing_fingerprints
+
+    db, engine = fingerprint_database
+    db.add_all(Question(content=f"第 {i} 题") for i in range(257))
+    db.commit()
+    statements = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def track(_, __, statement, ___, context, many):
+        statements.append(statement)
+
+    result = backfill_missing_fingerprints(
+        db, uploads_dir=tmp_path, url_prefix="static/uploads", limit=257, return_cursor=True,
+    )
+    assert result == (257, 257)
+    writes = [s for s in statements if s.startswith(("DELETE FROM question_fingerprints",
+                                                     "INSERT INTO question_fingerprints"))]
+    assert len(writes) <= 6
+    assert not any("question_knowledge_points" in s for s in statements)
+    assert not any("WHERE questions.id = ?" in s for s in statements if s.startswith("SELECT"))
+    with engine.connect() as independent:
+        assert independent.exec_driver_sql("SELECT count(*) FROM question_fingerprints").scalar() == 257
+
+
+@pytest.mark.parametrize("operation", ["edit", "edit_unindexed", "delete"])
+def test_backfill_cannot_publish_a_stale_fingerprint(fingerprint_database, tmp_path, monkeypatch, operation):
+    from mathbank import question_duplicate_service as service
+
+    db, engine = fingerprint_database
+    db.add_all([Question(content="旧题"), Question(content="另题")])
+    db.commit()
+    original = service.fingerprint_for_question
+
+    def edit_during_hash(question, **kwargs):
+        before = original(question, **kwargs)
+        if question.id == 1:
+            with sessionmaker(bind=engine)() as writer:
+                current = writer.get(Question, 1)
+                if operation == "delete":
+                    writer.delete(current)
+                else:
+                    current.content = "新题"
+                    writer.flush()
+                    if operation == "edit":
+                        upsert_question_fingerprint(writer, current, original(current, **kwargs))
+                writer.commit()
+        return before
+
+    monkeypatch.setattr(service, "fingerprint_for_question", edit_during_hash)
+    kwargs = dict(uploads_dir=tmp_path, url_prefix="static/uploads")
+    assert service.backfill_missing_fingerprints(db, **kwargs, return_cursor=True) == (1, 2)
+    with sessionmaker(bind=engine)() as reader:
+        assert reader.query(QuestionFingerprint).filter_by(question_id=2).count() == 1
+        updated = reader.query(QuestionFingerprint).filter_by(question_id=1).one_or_none()
+        if operation == "edit":
+            assert updated.content_revision_hash == original(reader.get(Question, 1), **kwargs).content_revision_hash
+        else:
+            assert updated is None
+
+
+def test_rebuild_continues_after_skipped_batch_and_can_stop_between_batches(
+    fingerprint_database, tmp_path, monkeypatch,
+):
+    import threading
+    from mathbank import question_duplicate_service as service
+
+    db, engine = fingerprint_database
+    db.add_all(Question(content=str(i)) for i in range(3))
+    db.commit()
+    sessions = sessionmaker(bind=engine)
+    original = service.fingerprint_for_question
+    stop = threading.Event()
+    seen = []
+
+    def during_hash(question, **kwargs):
+        seen.append(question.id)
+        if question.id == 1:
+            with sessions() as writer:
+                writer.delete(writer.get(Question, 1))
+                writer.commit()
+        if question.id == 2:
+            stop.set()
+        return original(question, **kwargs)
+
+    monkeypatch.setattr(service, "fingerprint_for_question", during_hash)
+    options = dict(uploads_dir=tmp_path, url_prefix="static/uploads", batch_size=1)
+    result = service.rebuild_all_missing_fingerprints(sessions, **options, stop=stop)
+    assert seen == [1, 2]
+    assert result["backfilled"] == 1 and result["indexed"] == 1 and not result["ready"]
+    stop.clear()
+    result = service.rebuild_all_missing_fingerprints(sessions, **options, stop=stop)
+    assert seen == [1, 2, 3]
+    assert result["backfilled"] == 1 and result["indexed"] == 2 and result["ready"]
+
+
+@pytest.mark.parametrize("size", [0, -1, 2001, True, 1.5])
+def test_rebuild_rejects_invalid_batch_size_before_opening_a_session(tmp_path, size):
+    from mathbank.question_duplicate_service import rebuild_all_missing_fingerprints
+    with pytest.raises(ValueError, match="batch_size"):
+        rebuild_all_missing_fingerprints(
+            lambda: pytest.fail("invalid size must not start a batch"),
+            uploads_dir=tmp_path, url_prefix="static/uploads", batch_size=size,
+        )

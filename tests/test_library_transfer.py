@@ -1098,3 +1098,16 @@ def test_vector_preview_and_paths_survive_library_round_trip(tmp_path):
         assert q.image_paths[0] in q.content
         imported = (target/Path(q.image_paths[0]).name).read_bytes()
         assert imported == raw and vector_svg(imported) == vector_svg(raw)
+
+
+def test_share_preview_and_select_all_search_visible_text_only(selectable_library):
+    db = selectable_library
+    db.get(Question, 5).content = r"![可见图名](/static/uploads/target-7.png)"
+    db.get(Question, 9).answer_markdown = r"代码示范 `![](/static/uploads/target-7.png)`"
+    db.get(Question, 12).review = r'<img src="/static/uploads/target-7.png">'
+    db.commit()
+    for search, expected in (("target-7", [9]), ("可见图名", [5])):
+        filters = {"search": search}
+        assert transfer.select_library_question_ids(db, filters=filters) == expected
+        page = transfer.preview_library_questions(db, filters=filters)
+        assert [item["id"] for item in page["items"]] == expected

@@ -18,7 +18,7 @@ from mathbank.ai_http import post_chat_completion
 from mathbank.ai_json import parse_ai_json
 from mathbank.ai_providers import apply_model_thinking_policy, resolve_text_provider
 from mathbank.ai_timeouts import AI_REQUEST_TIMEOUT_SECONDS
-from mathbank.database import FIGURE_SIZE_VALUES, Question, get_db
+from mathbank.database import FIGURE_SIZE_VALUES, get_db
 from mathbank.export_preflight import ExportPreflightError, preflight_paper_export, read_export_preflight
 from mathbank.latex_diagnostics import build_local_latex_diagnostic, merge_ai_latex_diagnostic
 from mathbank.paper_helper import (
@@ -28,8 +28,9 @@ from mathbank.paper_helper import (
     create_full_bundle_zip_package,
     create_tex_zip_package,
 )
-from mathbank.paper_layout import paper_answer_mode, paper_question_overrides
+from mathbank.paper_layout import normalized_paper_items, paper_answer_mode, paper_question_overrides
 from mathbank.prompts import build_latex_error_explanation_prompts
+from mathbank.question_reads import paper_questions_by_id
 from mathbank.question_references import export_reference_text, reference_payloads
 from mathbank.runtime_components import PANDOC_INSTALL_MANAGER, pandoc_status
 from mathbank.word_export_helper import answer_docx_suffix, build_word_document, create_word_bundle_zip
@@ -53,43 +54,19 @@ def prepare_paper_export_questions(
     questions_input, db: Session, *, get_active_version_code: Callable[[], str],
 ) -> list[dict]:
     """Validate an export cart and hydrate every referenced question in order."""
-    if not isinstance(questions_input, list) or not questions_input:
-        raise PaperExportValidationError("卷面为空，试卷中至少需要包含一道题目。")
-    if len(questions_input) > 200:
-        raise PaperExportValidationError("单份试卷不能超过 200 道题。")
-
-    normalized_items = []
-    seen_question_ids = set()
-    for item in questions_input:
-        if not isinstance(item, dict):
-            raise PaperExportValidationError("试卷题目数据格式不正确。")
-        raw_question_id = item.get("id")
-        if isinstance(raw_question_id, bool):
-            raise PaperExportValidationError("试卷中包含无效的题目 ID。")
-        if isinstance(raw_question_id, int):
-            question_id = raw_question_id
-        elif isinstance(raw_question_id, str) and raw_question_id.strip().isdigit():
-            question_id = int(raw_question_id.strip())
-        else:
-            raise PaperExportValidationError("试卷中包含无效的题目 ID。")
-        if question_id <= 0:
-            raise PaperExportValidationError("试卷中包含无效的题目 ID。")
-        if question_id in seen_question_ids:
-            raise PaperExportValidationError("同一道题不能在一份试卷中重复出现。")
-        seen_question_ids.add(question_id)
-        normalized_items.append((item, question_id))
-
-    questions_db = db.query(Question).filter(
-        Question.id.in_(seen_question_ids)
-    ).all()
-    question_map = {question.id: question.to_dict(get_active_version_code()) for question in questions_db}
-    refs_by_id = reference_payloads(db, questions_db)
-    if seen_question_ids - set(question_map):
+    try:
+        items = normalized_paper_items(questions_input)
+    except ValueError as exc:
+        raise PaperExportValidationError(str(exc)) from exc
+    version = get_active_version_code()
+    question_map = paper_questions_by_id(db, items)
+    if len(question_map) != len(items):
         raise PaperExportValidationError("试卷中包含已删除或不存在的题目。")
+    refs_by_id = reference_payloads(db, question_map.values())
 
     questions_data = []
-    for item, question_id in normalized_items:
-        question_data = dict(question_map[question_id])
+    for question_id, (item, score) in items.items():
+        question_data = question_map[question_id].to_dict(version)
         try:
             overrides = paper_question_overrides(item)
         except ValueError as exc:
@@ -107,10 +84,6 @@ def prepare_paper_export_questions(
             and item.get("figure_size") in FIGURE_SIZE_VALUES
         ):
             question_data["figure_size"] = item.get("figure_size")
-        try:
-            score = int(item.get("score", 5))
-        except (TypeError, ValueError) as exc:
-            raise PaperExportValidationError("试卷中包含无效的题目分值。") from exc
         export_item = {"question": question_data, "score": score}
         if "solution_space" in overrides:
             export_item["solution_space"] = overrides["solution_space"]

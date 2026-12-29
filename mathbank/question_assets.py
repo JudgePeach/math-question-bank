@@ -309,6 +309,28 @@ def image_search_spans(text: str):
     yield from sorted(spans)
 
 
+def asset_reference_key(path):
+    """Leading slash variants of a local URL refer to the same asset."""
+    return str(path or "").strip().lstrip("/")
+
+
+def display_question_assets(references, content, answer_markdown, review, content_assets, answer_assets,
+                            legacy_reference=""):
+    """Keep AI-only reference files registered but out of question projections."""
+    if not references:
+        return []
+    hidden = {asset_reference_key(legacy_reference)}
+    for assets in (content_assets, answer_assets):
+        if isinstance(assets, list):
+            hidden.update(asset_reference_key(item.get("reference_image_path"))
+                          for item in assets if isinstance(item, dict))
+    hidden.discard("")
+    return without_review_only_assets(
+        [path for path in references if asset_reference_key(path) not in hidden],
+        content, answer_markdown, review,
+    )
+
+
 def without_review_only_assets(references, content: str, answer_markdown: str, review: str) -> list[str]:
     """Keep ordinary/legacy figures, excluding only images owned by commentary.
 
@@ -318,14 +340,11 @@ def without_review_only_assets(references, content: str, answer_markdown: str, r
     if not references or not review:
         return list(references)
 
-    def key(path):
-        return str(path or "").strip().lstrip("/")
-
-    review_paths = {key(path) for path in embedded_question_assets(review)}
+    review_paths = {asset_reference_key(path) for path in embedded_question_assets(review)}
     if not review_paths:
         return list(references)
-    review_only = review_paths - {key(path) for path in embedded_question_assets(content, answer_markdown)}
-    return [path for path in references if key(path) not in review_only]
+    review_only = review_paths - {asset_reference_key(path) for path in embedded_question_assets(content, answer_markdown)}
+    return [path for path in references if asset_reference_key(path) not in review_only]
 
 
 def structured_question_assets(*values, legacy_reference: str = "") -> list[str]:
@@ -344,6 +363,17 @@ def structured_question_assets(*values, legacy_reference: str = "") -> list[str]
                 if asset.get(key):
                     paths.append(asset[key])
     return paths
+
+
+def question_asset_references(image_paths, content, answer_markdown, *, review="", content_assets=None,
+                              answer_assets=None, legacy_reference=""):
+    """Collect in write order, retaining all spellings for URL replacement."""
+    return [
+        *(path for path in image_paths if path),
+        *embedded_question_assets(review),
+        *structured_question_assets(content_assets, answer_assets, legacy_reference=legacy_reference),
+        *embedded_question_assets(content, answer_markdown),
+    ]
 
 
 def rewrite_question_asset_paths(text: str, replacements: dict[str, str]) -> str:

@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 from mathbank.database import Question, Paper, PaperQuestion, QuestionCurriculum
 from mathbank.paths import TEMPLATES_DIR
 from mathbank.question_types import (
-    EXAM_19_STARTS, PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type, paper_type_order,
+    PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type, numbered_paper_sections,
 )
 from mathbank.latex_diagnostics import build_local_latex_diagnostic, extract_missing_glyphs, first_latex_error_offset
 from mathbank.asset_security import AssetSecurityError, resolve_upload_asset
@@ -1180,35 +1180,22 @@ def build_latex_document(
             lines.append(r"% \end{notice}")
         lines.append("")
 
-    # Group questions by question_type
-    grouped = {}
-    for item in questions_data:
-        q = item.get("question", {})
-        q_type = q.get("question_type", "single_choice")
-        if q_type not in grouped:
-            grouped[q_type] = []
-        grouped[q_type].append(item)
-        
+    typed_items = ((item.get("question", {}).get("question_type", "single_choice"), item) for item in questions_data)
     labels = custom_type_labels(question_types)
-    question_number = 1
     break_before_next = False
-    for q_type in paper_type_order(grouped, paper_type, question_types, section_order):
-        if q_type not in grouped or not grouped[q_type]:
-            continue
+    for q_type, items, first_number in numbered_paper_sections(typed_items, paper_type, question_types, section_order):
         if break_before_next:
             lines.append(r"\newpage")
             break_before_next = False
-        items = grouped[q_type]
         written_type = is_written_question_type(q_type)
         type_label = _escape_paper_type_label(labels.get(q_type, q_type))
         count = len(items)
         sec_score = sum(it.get("score", 5) for it in items)
         unit_score = items[0].get("score", 5) if count > 0 else 5
-        
-        if paper_type == "exam_19" and q_type in EXAM_19_STARTS:
-            question_number = EXAM_19_STARTS[q_type]
+
+        if paper_type == "exam_19":
             lines.append(
-                rf"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {{{question_number}}} \ExplSyntaxOff"
+                rf"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {{{first_number}}} \ExplSyntaxOff"
             )
 
         if paper_type == "quiz" or answers_only:
@@ -1232,8 +1219,8 @@ def build_latex_document(
             
         lines.append(f"\\section{{\n  {section_header}\n}}")
         lines.append("")
-        
-        for item in items:
+
+        for question_number, item in enumerate(items, first_number):
             if break_before_next:
                 lines.append(r"\newpage")
             break_before_next = not answers_only and item.get("page_break_after") is True
@@ -1244,7 +1231,6 @@ def build_latex_document(
             lines.append(f"% MathBank-Question-Number: {question_number}")
             if answers_only:
                 _finish_latex_question(lines, q, question_number, include_answers=True, answers_only=True)
-                question_number += 1
                 continue
             raw_content = q.get("content", "")
             q_score = item.get("score", 5)
@@ -1482,7 +1468,6 @@ def build_latex_document(
                 lines.append(f"\\end{{{env_name}}}")
 
             _finish_latex_question(lines, q, question_number, include_answers=include_answers)
-            question_number += 1
 
     lines.append(r"\end{document}")
     return _with_content_source_tex_notice("\n".join(lines))

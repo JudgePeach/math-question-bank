@@ -349,3 +349,13 @@ def test_standard_template_rejects_extra_custom_type(library):
     assert ok(library, "stage_paper", **args, ids=list(range(20, 39)))["count"] == 19
     assert call(library, "export_paper", **args, ids=list(range(20, 40)))["isError"]
     assert call(library, "stage_paper", **args, ids=list(range(20, 40)))["isError"]
+
+
+def test_saved_partial_exam_19_reports_the_printed_number_even_on_later_pages(history):
+    update(history, "UPDATE papers SET paper_type='exam_19' WHERE id=1")
+    update(history, "UPDATE questions SET question_type='fill_in_blank' WHERE id=3")
+    update(history, "UPDATE questions SET question_type='detailed_answer' WHERE id=12")
+    first = ok(history, "get_paper", paper_id=1, page_size=1)
+    last = ok(history, "get_paper", paper_id=1, page_size=1, page=2)
+    assert [p["items"][0]["paper_number"] for p in (first, last)] == [12, 15]
+    assert [p["items"][0]["seq_num"] for p in (first, last)] == [1, 3]

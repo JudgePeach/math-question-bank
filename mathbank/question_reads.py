@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from sqlalchemy import false, func, or_
+from sqlalchemy import false, func
 from sqlalchemy.orm import selectinload
 
 from mathbank.database import (
@@ -12,6 +12,8 @@ from mathbank.database import (
     QuestionCurriculum,
     QuestionKnowledgePoint,
 )
+from mathbank.question_references import reference_payloads
+from mathbank.question_search import literal_question_match
 from mathbank.source_comments import strip_source_attribution_comment
 
 
@@ -28,6 +30,42 @@ def edit_revision(question) -> str:
                               for m in question.curriculum_mappings)
     encoded = json.dumps(data, default=str, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def question_detail_payload(db, question, version_code, *, seq_num=None, read_snapshot=None):
+    """Share edit data and evidence between reads and durable write receipts."""
+    result = question.to_dict(version_code)
+    result["edit_revision"] = edit_revision(question)
+    result["question_references"] = reference_payloads(
+        db, [question], read_snapshot=read_snapshot,
+    ).get(question.id, [])
+    result["version_code"] = version_code
+    result["active_version_code"] = version_code
+    if read_snapshot is not None:
+        result["curriculum_mappings"] = [mapping.to_dict() for mapping in question.curriculum_mappings]
+        if seq_num is None:
+            seq_num = read_snapshot.sequences([question.id]).get(question.id)
+    result["seq_num"] = seq_num
+    return result
+
+
+def question_detail_load_options():
+    """Fetch full annotations and textbook mappings in batches for a page or a paper."""
+    return (
+        selectinload(Question.curriculum_mappings).selectinload(QuestionCurriculum.sub_knowledge_rows),
+        selectinload(Question.knowledge_points),
+    )
+
+
+def paper_questions_by_id(db, ids):
+    """Fetch each full question once. Callers retain their own missing-ID and ordering rules."""
+    ids = list(dict.fromkeys(ids))
+    query = db.query(Question).options(*question_detail_load_options())
+    return {
+        question.id: question
+        for start in range(0, len(ids), 500)
+        for question in query.filter(Question.id.in_(ids[start:start + 500]))
+    }
 
 
 def question_summary_load_options():
@@ -80,10 +118,7 @@ def find_association_candidates(
         query = query.filter(Question.id != exclude_id)
     keyword = str(q or "").strip()
     if keyword:
-        query = query.filter(or_(
-            Question.content.contains(keyword, autoescape=True),
-            Question.source.contains(keyword, autoescape=True),
-        ))
+        query = query.filter(literal_question_match(keyword, ("content", "source")))
     total = query.count()
     total_pages = max(1, (total + page_size - 1) // page_size)
     page = max(1, min(int(page), total_pages))

@@ -20,18 +20,18 @@ _TEXT_FIELDS = ("content", "answer_markdown", "review", "source", "tags")
 IMAGE_SEARCH_FIELDS = frozenset(("content", "answer_markdown", "review"))
 # Every field the projection can change contains at least one of these.
 # Check both HTML initials so plain inequalities don't trigger image parsing.
-IMAGE_MARKERS = ("![", "\\includegraphics", "<i", "<I")
+IMAGE_MARKERS = ("![", "\\i", "\\I", "<i", "<I")
 
 
 def searchable_question_text(value: str | None, keyword: str | None = None) -> str:
     """Mask image URI targets, or keep a proven visible match for one keyword."""
     source = str(value or "")
-    if ("![" not in source and "\\includegraphics" not in source
-            and ("<" not in source or "<img" not in source.lower())):
+    marker = _IMAGE_START.search(source)
+    if marker is None:
         return source
     if keyword:
         start = source.find(keyword)
-        if start >= 0 and _IMAGE_START.search(source, 0, start + len(keyword)) is None:
+        if start >= 0 and start + len(keyword) <= marker.start():
             # An exact match before any image syntax remains visible. SQLite
             # still applies the same LIKE and escaping rules to this string.
             return source
@@ -94,6 +94,12 @@ def _text_conditions(keyword, fields=_TEXT_FIELDS):
     ]
 
 
+def literal_question_match(keyword, fields=_TEXT_FIELDS):
+    """One literal phrase, without quick-search numbering or term splitting."""
+    from sqlalchemy import or_
+    return or_(*_text_conditions(keyword, fields))
+
+
 def decode_question_search_rule(raw: str):
     if len(raw) > 1024:
         raise ValueError("关键词条件格式过长")
@@ -128,10 +134,8 @@ def normalize_question_search_rules(rules):
 
 def apply_question_search_rules(query, rules):
     """Apply all field-specific literal rules before counting or paginating."""
-    from sqlalchemy import or_
-
     for fields, operator, keyword in normalize_question_search_rules(rules):
-        match = or_(*_text_conditions(keyword, fields))
+        match = literal_question_match(keyword, fields)
         # SQL NULL in an optional field counts as no match, even under exclusion.
         query = query.filter(match if operator == "include" else match.is_not(True))
     return query
@@ -166,7 +170,7 @@ def apply_question_search(query, keyword: str | None, *, order_plan=None):
 
     terms = list(dict.fromkeys(keyword.split()))
     for term in terms[:MAX_SEARCH_RULES]:
-        query = query.filter(or_(*_text_conditions(term)))
+        query = query.filter(literal_question_match(term))
     if len(terms) > MAX_SEARCH_RULES:
         # Pasted text may contain hundreds of terms. Keep the SQL expression
         # and bind count bounded, testing the tail only on surviving records.

@@ -22,7 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 from mathbank.paths import DATABASE_FILE, sqlite_url
 from mathbank.question_types import normalize_section_order
-from mathbank.question_assets import without_review_only_assets
+from mathbank.question_assets import display_question_assets
 from mathbank.question_search import register_search_functions
 from mathbank.sub_knowledge import normalize_sub_knowledge, resolve_active_version
 
@@ -252,27 +252,28 @@ class Question(Base):
         else:
             self._content_tikz_assets = "[]"
 
+    def _display_paths(self, content_assets, answer_assets):
+        return display_question_assets(
+            self.image_paths, self.content, self.answer_markdown, self.review,
+            content_assets, answer_assets, self.tikz_reference_image_path,
+        )
+
     @property
     def display_image_paths(self):
         """Return ordinary figures, hiding AI references and review-only images."""
-
-        hidden_references = {
-            str(self.tikz_reference_image_path or "").strip()
-        }
-        for asset in [*self.content_tikz_assets, *self.answer_tikz_assets]:
-            if not isinstance(asset, dict):
-                continue
-            reference = str(asset.get("reference_image_path") or "").strip()
-            if reference:
-                hidden_references.add(reference)
-        hidden_references.discard("")
-        return without_review_only_assets(
-            [path for path in self.image_paths if path not in hidden_references],
-            self.content or "", self.answer_markdown or "", self.review or "",
-        )
+        return self._display_paths(self.content_tikz_assets, self.answer_tikz_assets)
 
     def to_dict(self, version_code: str | None = None, *, sub_knowledge=None):
-        return {
+        return self._serialize(version_code, detail=True, sub_knowledge=sub_knowledge)
+
+    def to_summary_dict(
+        self, version_code: str | None = None, *, compact_knowledge_points: bool = False
+    ):
+        return self._serialize(version_code, detail=False, compact_knowledge_points=compact_knowledge_points)
+
+    def _serialize(self, version_code, *, detail, sub_knowledge=None, compact_knowledge_points=False):
+        content_assets, answer_assets = self.content_tikz_assets, self.answer_tikz_assets
+        result = {
             "id": self.id,
             "content": self.content,
             "question_type": self.question_type,
@@ -280,38 +281,6 @@ class Question(Base):
             "category_chapter": self.category_chapter,
             "category_knowledge": self.category_knowledge,
             "sub_knowledge": self.sub_knowledge_for_version(version_code) if sub_knowledge is None else sub_knowledge,
-            "knowledge_points": [row.to_dict() for row in self.knowledge_points],
-            "difficulty": self.difficulty,
-            "source": self.source,
-            "answer_markdown": self.answer_markdown,
-            "has_answer": bool((self.answer_markdown or "").strip()),
-            "review": self.review,
-            "association_group_id": self.association_group_id,
-            "image_paths": self.display_image_paths,
-            "tikz_code": self.tikz_code,
-            "tikz_reference_image_path": self.tikz_reference_image_path or "",
-            "content_tikz_assets": self.content_tikz_assets,
-            "answer_tikz_assets": self.answer_tikz_assets,
-            "figure_align": self.figure_align or "right",
-            "figure_align_custom": bool(self.figure_align_custom),
-            "figure_size": normalize_figure_size(self.figure_size),
-            "image_layouts": self.image_layouts,
-            "tags": self.tags,
-            "usage_count": self.usage_count or 0,
-            "created_at": (self.created_at.isoformat() + "Z") if self.created_at else None
-        }
-
-    def to_summary_dict(
-        self, version_code: str | None = None, *, compact_knowledge_points: bool = False
-    ):
-        return {
-            "id": self.id,
-            "content": self.content,
-            "question_type": self.question_type,
-            "category_compulsory": self.category_compulsory,
-            "category_chapter": self.category_chapter,
-            "category_knowledge": self.category_knowledge,
-            "sub_knowledge": self.sub_knowledge_for_version(version_code),
             "knowledge_points": [
                 row.to_summary_dict() if compact_knowledge_points else row.to_dict()
                 for row in self.knowledge_points
@@ -320,7 +289,7 @@ class Question(Base):
             "source": self.source,
             "has_answer": bool((self.answer_markdown or "").strip()),
             "association_group_id": self.association_group_id,
-            "image_paths": self.display_image_paths,
+            "image_paths": self._display_paths(content_assets, answer_assets),
             "tikz_code": self.tikz_code,
             "figure_align": self.figure_align or "right",
             "figure_align_custom": bool(self.figure_align_custom),
@@ -330,6 +299,14 @@ class Question(Base):
             "usage_count": self.usage_count or 0,
             "created_at": (self.created_at.isoformat() + "Z") if self.created_at else None
         }
+        if detail:
+            result.update(
+                answer_markdown=self.answer_markdown, review=self.review,
+                tikz_reference_image_path=self.tikz_reference_image_path or "",
+                content_tikz_assets=content_assets, answer_tikz_assets=answer_assets,
+            )
+        return result
+
 
 @event.listens_for(Question, "before_insert")
 def _append_question_to_display_order(_mapper, connection, question):
@@ -750,17 +727,18 @@ class Paper(Base):
     metadata_json = Column(Text, default="{}")
     created_at = Column(DateTime, default=_utcnow_naive)
 
-    def to_dict(self):
-        meta = {}
+    def read_metadata(self):
         try:
-            parsed_meta = json.loads(self.metadata_json or "{}")
-            meta = parsed_meta if isinstance(parsed_meta, dict) else {}
-        except Exception:
-            meta = {}
+            meta = json.loads(self.metadata_json or "{}")
+        except (TypeError, ValueError, RecursionError):
+            return {}
+        return meta if isinstance(meta, dict) else {}
+
+    def to_dict(self, *, metadata=None):
+        meta = self.read_metadata() if metadata is None else metadata
         metadata_json = self.metadata_json
         if "question_overrides" in meta:
-            meta.pop("question_overrides")
-            metadata_json = json.dumps(meta)
+            metadata_json = json.dumps({key: value for key, value in meta.items() if key != "question_overrides"})
         return {
             "id": self.id,
             "title": self.title,

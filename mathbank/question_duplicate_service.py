@@ -22,11 +22,13 @@ from PIL import Image, ImageOps
 from sqlalchemy import and_, func, literal, select, union_all
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session, noload
+from sqlalchemy.orm import Session, lazyload, load_only
 
 from mathbank.asset_security import resolve_upload_asset
 from mathbank.database import Question, QuestionFingerprint as StoredFingerprint
+from mathbank.question_assets import asset_reference_key, display_question_assets, embedded_question_assets
 from mathbank.question_duplicates import (
+    DUPLICATE_PRIORITY,
     EMPTY_TEXT_BAND,
     FINGERPRINT_VERSION,
     QuestionDuplicateInput,
@@ -39,6 +41,14 @@ from mathbank.question_duplicates import (
 
 MAX_RECALL_CANDIDATES = 300
 SYNC_BACKFILL_LIMIT = 500
+_MAX_BACKFILL_BATCH = 2000
+# Content and asset columns consumed by fingerprint_for_question. A reused ID
+# or an edit during image decoding must not receive a previous row's index.
+_FINGERPRINT_COLUMNS = (
+    Question.id, Question.created_at, Question.content, Question.answer_markdown,
+    Question.review, Question.question_type, Question._image_paths, Question.tikz_code,
+    Question.tikz_reference_image_path, Question._content_tikz_assets, Question._answer_tikz_assets,
+)
 
 
 @dataclass(frozen=True)
@@ -96,6 +106,35 @@ def tikz_signatures(assets: object, legacy_tikz_code: str = "") -> tuple[str, ..
     return tuple(signatures)
 
 
+def _image_roles(content, answer_markdown, image_paths, content_assets, answer_assets, review, legacy_reference):
+    """Resolve the actual uses once. Unanchored legacy files still belong to the prompt."""
+    if not image_paths:
+        return [], []
+    paths = display_question_assets(
+        image_paths, content, answer_markdown, review, content_assets, answer_assets, legacy_reference,
+    )
+
+    def anchors(text, assets):
+        keys = {asset_reference_key(path) for path in embedded_question_assets(text)}
+        if isinstance(assets, list):
+            keys.update(asset_reference_key(asset.get("image_path"))
+                        for asset in assets if isinstance(asset, Mapping))
+        return keys
+
+    answer = anchors(answer_markdown, answer_assets)
+    prompt = anchors(content, content_assets) if answer else set()
+    prompt_paths, answer_paths = [], []
+    for path in paths:
+        key = asset_reference_key(path)
+        if not key:
+            continue
+        if key in answer:
+            answer_paths.append(path)
+        if key not in answer or key in prompt:
+            prompt_paths.append(path)
+    return prompt_paths, answer_paths
+
+
 def select_visible_question_images(
     content: str,
     answer_markdown: str,
@@ -104,62 +143,22 @@ def select_visible_question_images(
     *,
     review: str = "",
 ) -> list[str]:
-    """Keep prompt/legacy figures, excluding answer, review and AI-only assets."""
+    """Select prompt figures when only the prompt's TikZ records are available."""
+    paths = [str(path or "").strip() for path in image_paths]
+    return _image_roles(content, answer_markdown, paths, content_tikz_assets, [], review, "")[0]
 
-    from mathbank.question_assets import without_review_only_assets
 
-    paths = without_review_only_assets(
-        [str(path or "").strip() for path in image_paths if str(path or "").strip()],
-        content, answer_markdown, review,
-    )
-    hidden_references: set[str] = set()
-    assets = content_tikz_assets if isinstance(content_tikz_assets, list) else []
-    for asset in assets:
-        if not isinstance(asset, Mapping):
-            continue
-        reference = str(asset.get("reference_image_path") or "").strip()
-        if reference:
-            hidden_references.add(reference)
-    visible_candidates = [path for path in paths if path not in hidden_references]
-    answer_only = {path for path in visible_candidates if path in str(answer_markdown or "")}
-    # Legacy questions sometimes stored a prompt image only in image_paths.
-    return [path for path in visible_candidates if path not in answer_only]
+def select_answer_images(answer_markdown: str, image_paths: Iterable[str], answer_tikz_assets: object) -> list[str]:
+    """Select answer evidence for callers that only have the answer's structured records."""
+    paths = [str(path or "").strip() for path in image_paths]
+    return _image_roles("", answer_markdown, paths, [], answer_tikz_assets, "", "")[1]
 
 
 def prompt_visible_image_paths(question: Question) -> list[str]:
-    return select_visible_question_images(
-        question.content or "",
-        question.answer_markdown or "",
-        question.display_image_paths,
-        question.content_tikz_assets,
-        review=question.review or "",
-    )
-
-
-def select_answer_images(
-    answer_markdown: str,
-    image_paths: Iterable[str],
-    answer_tikz_assets: object,
-) -> list[str]:
-    paths = [str(path or "").strip() for path in image_paths if str(path or "").strip()]
-    assets = answer_tikz_assets if isinstance(answer_tikz_assets, list) else []
-    rendered_paths: set[str] = set()
-    hidden_references: set[str] = set()
-    for asset in assets:
-        if not isinstance(asset, Mapping):
-            continue
-        rendered = str(asset.get("image_path") or "").strip()
-        reference = str(asset.get("reference_image_path") or "").strip()
-        if rendered:
-            rendered_paths.add(rendered)
-        if reference:
-            hidden_references.add(reference)
-    return [
-        path
-        for path in paths
-        if path not in hidden_references
-        and (path in str(answer_markdown or "") or path in rendered_paths)
-    ]
+    return _image_roles(
+        question.content, question.answer_markdown, question.image_paths, question.content_tikz_assets,
+        question.answer_tikz_assets, question.review, question.tikz_reference_image_path,
+    )[0]
 
 
 @lru_cache(maxsize=512)
@@ -217,6 +216,32 @@ def visible_image_signatures(
     return tuple(signatures)
 
 
+def duplicate_input_from_fields(
+    *, uploads_dir: str | Path, url_prefix: str, content: str, answer_markdown: str,
+    question_type: str, image_paths: list[str], content_tikz_assets: list, answer_tikz_assets: list,
+    tikz_code: str, tikz_reference_image_path: str, review: str = "", readable_asset=None,
+) -> QuestionDuplicateInput:
+    """Use the same evidence for a preview, a promoted write and a stored candidate."""
+    prompt_paths, answer_paths = _image_roles(
+        content, answer_markdown, image_paths, content_tikz_assets, answer_tikz_assets,
+        review, tikz_reference_image_path,
+    )
+
+    def signatures(paths):
+        return visible_image_signatures(
+            paths, uploads_dir=uploads_dir, url_prefix=url_prefix, readable_asset=readable_asset,
+        )
+
+    return QuestionDuplicateInput(
+        content=content,
+        answer_markdown=answer_markdown,
+        question_type=question_type,
+        visible_image_signatures=signatures(prompt_paths),
+        tikz_signatures=tikz_signatures(content_tikz_assets, tikz_code),
+        answer_asset_signatures=signatures(answer_paths) + tikz_signatures(answer_tikz_assets),
+    )
+
+
 def duplicate_input_for_question(
     question: Question,
     *,
@@ -224,101 +249,21 @@ def duplicate_input_for_question(
     url_prefix: str,
     readable_asset=None,
 ) -> QuestionDuplicateInput:
-    display_paths = question.display_image_paths
-    return QuestionDuplicateInput(
-        content=question.content or "",
-        answer_markdown=question.answer_markdown or "",
-        question_type=question.question_type or "",
-        visible_image_signatures=visible_image_signatures(
-            select_visible_question_images(
-                question.content or "",
-                question.answer_markdown or "",
-                display_paths,
-                question.content_tikz_assets,
-                review=question.review or "",
-            ),
-            uploads_dir=uploads_dir,
-            url_prefix=url_prefix,
-            readable_asset=readable_asset,
-        ),
-        tikz_signatures=tikz_signatures(
-            question.content_tikz_assets,
-            question.tikz_code or "",
-        ),
-        answer_asset_signatures=(
-            visible_image_signatures(
-                select_answer_images(
-                    question.answer_markdown or "",
-                    display_paths,
-                    question.answer_tikz_assets,
-                ),
-                uploads_dir=uploads_dir,
-                url_prefix=url_prefix,
-                readable_asset=readable_asset,
-            )
-            + tikz_signatures(question.answer_tikz_assets)
-        ),
+    return duplicate_input_from_fields(
+        uploads_dir=uploads_dir, url_prefix=url_prefix, readable_asset=readable_asset,
+        content=question.content or "", answer_markdown=question.answer_markdown or "",
+        question_type=question.question_type or "", image_paths=question.image_paths,
+        content_tikz_assets=question.content_tikz_assets, answer_tikz_assets=question.answer_tikz_assets,
+        tikz_code=question.tikz_code or "", tikz_reference_image_path=question.tikz_reference_image_path or "",
+        review=question.review or "",
     )
 
 
-def build_prepared_question_fingerprint(
-    *,
-    uploads_dir: str | Path,
-    url_prefix: str,
-    content: str,
-    answer_markdown: str,
-    question_type: str,
-    image_paths: list[str],
-    content_tikz_assets: list[dict[str, str]],
-    answer_tikz_assets: list[dict[str, str]],
-    tikz_code: str,
-    tikz_reference_image_path: str,
-    review: str = "",
-) -> QuestionFingerprint:
-    """Fingerprint a prepared write, after its temporary images have been promoted."""
-    hidden_references = {str(tikz_reference_image_path or "").strip()}
-    for asset in [*content_tikz_assets, *answer_tikz_assets]:
-        if isinstance(asset, dict):
-            hidden_references.add(str(asset.get("reference_image_path") or "").strip())
-    hidden_references.discard("")
-    registered_visible_paths = [
-        path for path in image_paths if path not in hidden_references
-    ]
-    visible_paths = select_visible_question_images(
-        content,
-        answer_markdown,
-        registered_visible_paths,
-        content_tikz_assets,
-        review=review,
-    )
-    return build_question_fingerprint(
-        QuestionDuplicateInput(
-            content=content,
-            answer_markdown=answer_markdown,
-            question_type=question_type,
-            visible_image_signatures=visible_image_signatures(
-                visible_paths,
-                uploads_dir=uploads_dir,
-                url_prefix=url_prefix,
-            ),
-            tikz_signatures=tikz_signatures(
-                content_tikz_assets,
-                tikz_code,
-            ),
-            answer_asset_signatures=(
-                visible_image_signatures(
-                    select_answer_images(
-                        answer_markdown,
-                        image_paths,
-                        answer_tikz_assets,
-                    ),
-                    uploads_dir=uploads_dir,
-                    url_prefix=url_prefix,
-                )
-                + tikz_signatures(answer_tikz_assets)
-            ),
-        )
-    )
+def build_prepared_question_fingerprint(*, uploads_dir, url_prefix, **fields) -> QuestionFingerprint:
+    """Accept promoted fields directly for callers without an ORM question."""
+    return build_question_fingerprint(duplicate_input_from_fields(
+        uploads_dir=uploads_dir, url_prefix=url_prefix, **fields,
+    ))
 
 
 def prepare_fingerprint_values(fingerprint: QuestionFingerprint) -> dict[str, object]:
@@ -351,29 +296,8 @@ def upsert_question_fingerprint(
     question: Question,
     fingerprint: QuestionFingerprint,
 ) -> None:
-    # A row from an older algorithm may describe pre-edit content.  Keeping it
-    # would make a code rollback trust a stale ready fingerprint, so every
-    # content write retires other versions before storing the current one.
-    db.query(StoredFingerprint).filter(
-        StoredFingerprint.question_id == question.id,
-        StoredFingerprint.fingerprint_version != fingerprint.fingerprint_version,
-    ).delete(synchronize_session=False)
-    values = {
-        "question_id": question.id,
-        **prepare_fingerprint_values(fingerprint),
-        "updated_at": dt.datetime.now(dt.timezone.utc).replace(tzinfo=None),
-    }
-    update_values = {
-        field: value
-        for field, value in values.items()
-        if field not in {"question_id", "fingerprint_version"}
-    }
-    statement = sqlite_insert(StoredFingerprint).values(**values)
-    statement = statement.on_conflict_do_update(
-        index_elements=["question_id", "fingerprint_version"],
-        set_=update_values,
-    )
-    db.execute(statement)
+    """Use the same version retirement and conflict update for all writes."""
+    upsert_question_fingerprints(db, [(question, fingerprint)])
 
 
 def upsert_question_fingerprints(
@@ -455,6 +379,46 @@ def fingerprint_for_question(
     )
 
 
+def fingerprint_band_conditions(fingerprint, *, text):
+    """Use the same indexed token-length window for regular and supplementary recall."""
+    low = max(1, int(fingerprint.token_count * 0.55))
+    high = max(low, int(fingerprint.token_count * 1.8) + 4)
+    prefix = "text_band" if text else "band"
+    for index, value in enumerate(fingerprint.text_bands if text else fingerprint.bands):
+        if text and (not value or value == EMPTY_TEXT_BAND):
+            continue
+        yield index, (
+            StoredFingerprint.fingerprint_version == FINGERPRINT_VERSION,
+            getattr(StoredFingerprint, f"{prefix}{index}") == value,
+            StoredFingerprint.token_count.between(low, high),
+        )
+
+
+def _band_hits(db, fingerprint, *, text, filters, limit):
+    """Fetch one extra row per band to signal truncation, never score the extra row."""
+    branches = []
+    for index, conditions in fingerprint_band_conditions(fingerprint, text=text):
+        bounded = (
+            select(StoredFingerprint.question_id, literal(index).label("band_no"))
+            .where(*conditions, *filters)
+            .limit(limit + 1)
+            .subquery()
+        )
+        branches.append(select(bounded.c.question_id, bounded.c.band_no))
+    counts, hits = Counter(), Counter()
+    if branches:
+        for question_id, band_no in db.execute(union_all(*branches)):
+            counts[band_no] += 1
+            if counts[band_no] <= limit:
+                hits[question_id] += 1
+    return hits, sum(count > limit for count in counts.values())
+
+
+def _rank_band_hits(hits, limit):
+    ranked = sorted(hits, key=lambda qid: (-hits[qid], qid))
+    return ranked[:limit], max(0, len(ranked) - limit)
+
+
 def recall_question_ids(
     db: Session,
     fingerprint: QuestionFingerprint,
@@ -465,97 +429,30 @@ def recall_question_ids(
 ) -> list[int]:
     """Use the exact and eight band indexes; never scan question text."""
 
-    length_floor = max(1, int(fingerprint.token_count * 0.55))
-    length_ceiling = max(length_floor, int(fingerprint.token_count * 1.8) + 4)
-    exact_query = db.query(StoredFingerprint.question_id).filter(
-        StoredFingerprint.fingerprint_version == FINGERPRINT_VERSION,
-        StoredFingerprint.exact_hash == fingerprint.exact_hash,
-    )
-    if exclude_id is not None:
-        exact_query = exact_query.filter(
-            StoredFingerprint.question_id != int(exclude_id)
-        )
     safe_limit = max(1, min(int(limit), 1000))
-    exact_rows = exact_query.limit(safe_limit + 1).all()
-    exact_truncated = len(exact_rows) > safe_limit
-    exact_ids = [row[0] for row in exact_rows[:safe_limit]]
-    if len(exact_ids) >= safe_limit:
-        if diagnostics is not None:
-            diagnostics.update(
-                {
-                    "truncated_band_count": int(exact_truncated),
-                    "exact_truncated": exact_truncated,
-                    "dropped_by_global_budget": int(exact_truncated),
-                    "index_complete": not exact_truncated,
-                }
-            )
-        return exact_ids
-
-    band_selects = []
-    for band_no, band_value in enumerate(fingerprint.bands):
-        conditions = [
-            StoredFingerprint.fingerprint_version == FINGERPRINT_VERSION,
-            getattr(StoredFingerprint, f"band{band_no}") == band_value,
-            StoredFingerprint.token_count.between(length_floor, length_ceiling),
-        ]
-        if exclude_id is not None:
-            conditions.append(StoredFingerprint.question_id != int(exclude_id))
-        bounded_band = (
-            select(
-                StoredFingerprint.question_id.label("question_id"),
-                literal(band_no).label("band_no"),
-            )
-            .where(*conditions)
-            .limit(safe_limit + 1)
-            .subquery(f"duplicate_band_{band_no}")
-        )
-        band_selects.append(
-            select(bounded_band.c.question_id, bounded_band.c.band_no)
-        )
-    union_rows = db.execute(union_all(*band_selects)).all()
-    per_band_count: Counter[int] = Counter()
-    hit_count: Counter[int] = Counter()
-    for question_id, band_no in union_rows:
-        per_band_count[int(band_no)] += 1
-        if per_band_count[int(band_no)] <= safe_limit:
-            hit_count[int(question_id)] += 1
-    truncated_band_count = sum(
-        count > safe_limit for count in per_band_count.values()
-    )
-    exact_id_set = set(exact_ids)
-    ranked_new_hits = [
-        item
-        for item in sorted(hit_count.items(), key=lambda item: (-item[1], item[0]))
-        if item[0] not in exact_id_set
-    ]
-    available_slots = max(0, safe_limit - len(exact_ids))
-    dropped_by_global_budget = max(0, len(ranked_new_hits) - available_slots)
-    near_rows = ranked_new_hits[:available_slots]
-    incomplete_signal_count = (
-        truncated_band_count
-        + int(exact_truncated)
-        + int(dropped_by_global_budget > 0)
-    )
+    filters = []
+    if exclude_id is not None:
+        filters.append(StoredFingerprint.question_id != int(exclude_id))
+    exact = db.query(StoredFingerprint.question_id).filter(
+        StoredFingerprint.fingerprint_version == FINGERPRINT_VERSION,
+        StoredFingerprint.exact_hash == fingerprint.exact_hash, *filters,
+    ).limit(safe_limit + 1).all()
+    exact_ids = [row[0] for row in exact[:safe_limit]]
+    exact_truncated = len(exact) > safe_limit
+    if len(exact_ids) == safe_limit:
+        near, truncated, dropped = [], 0, int(exact_truncated)
+    else:
+        hits, truncated = _band_hits(db, fingerprint, text=False, filters=filters, limit=safe_limit)
+        for qid in exact_ids:
+            hits.pop(qid, None)
+        near, dropped = _rank_band_hits(hits, safe_limit - len(exact_ids))
     if diagnostics is not None:
+        incomplete = truncated + int(dropped > 0)
         diagnostics.update(
-            {
-                "truncated_band_count": incomplete_signal_count,
-                "exact_truncated": exact_truncated,
-                "dropped_by_global_budget": dropped_by_global_budget,
-                "index_complete": incomplete_signal_count == 0,
-            }
+            truncated_band_count=incomplete, exact_truncated=exact_truncated,
+            dropped_by_global_budget=dropped, index_complete=incomplete == 0,
         )
-
-    # Preserve every exact hit first, then add the strongest LSH candidates.
-    result = list(exact_ids)
-    seen = set(result)
-    for question_id, _hit_count in near_rows:
-        if question_id not in seen:
-            seen.add(question_id)
-            result.append(question_id)
-        if len(result) >= safe_limit:
-            break
-    return result
+    return exact_ids + near
 
 
 def recall_text_fragment_question_ids(
@@ -573,66 +470,43 @@ def recall_text_fragment_question_ids(
     excluded = {int(value) for value in exclude_ids}
     if exclude_id is not None:
         excluded.add(int(exclude_id))
-    length_floor = max(1, int(fingerprint.token_count * 0.55))
-    length_ceiling = max(length_floor, int(fingerprint.token_count * 1.8) + 4)
-    band_selects = []
-    for band_no, band_value in enumerate(fingerprint.text_bands):
-        if not band_value or band_value == EMPTY_TEXT_BAND:
-            continue
-        conditions = [
-            StoredFingerprint.fingerprint_version == FINGERPRINT_VERSION,
-            getattr(StoredFingerprint, f"text_band{band_no}") == band_value,
-            StoredFingerprint.token_count.between(length_floor, length_ceiling),
-        ]
-        if excluded:
-            conditions.append(StoredFingerprint.question_id.notin_(excluded))
-        bounded_band = (
-            select(
-                StoredFingerprint.question_id.label("question_id"),
-                literal(band_no).label("band_no"),
-            )
-            .where(*conditions)
-            .limit(safe_limit + 1)
-            .subquery(f"duplicate_text_band_{band_no}")
-        )
-        band_selects.append(
-            select(bounded_band.c.question_id, bounded_band.c.band_no)
-        )
-
-    if not band_selects:
-        if diagnostics is not None:
-            diagnostics.update(
-                {"text_truncated_band_count": 0, "text_index_complete": True}
-            )
-        return []
-
-    union_rows = db.execute(union_all(*band_selects)).all()
-    per_band_count: Counter[int] = Counter()
-    hit_count: Counter[int] = Counter()
-    for question_id, band_no in union_rows:
-        per_band_count[int(band_no)] += 1
-        if per_band_count[int(band_no)] <= safe_limit:
-            hit_count[int(question_id)] += 1
-    truncated_band_count = sum(
-        count > safe_limit for count in per_band_count.values()
-    )
-    ranked_hits = sorted(hit_count.items(), key=lambda item: (-item[1], item[0]))
-    dropped_by_global_budget = max(0, len(ranked_hits) - safe_limit)
-    incomplete_signal_count = truncated_band_count + int(
-        dropped_by_global_budget > 0
-    )
+    filters = []
+    if excluded:
+        filters.append(StoredFingerprint.question_id.notin_(excluded))
+    hits, truncated = _band_hits(db, fingerprint, text=True, filters=filters, limit=safe_limit)
+    ranked, dropped = _rank_band_hits(hits, safe_limit)
     if diagnostics is not None:
+        incomplete = truncated + int(dropped > 0)
         diagnostics.update(
-            {
-                "text_truncated_band_count": incomplete_signal_count,
-                "text_dropped_by_global_budget": dropped_by_global_budget,
-                "text_index_complete": incomplete_signal_count == 0,
-            }
+            text_truncated_band_count=incomplete, text_dropped_by_global_budget=dropped,
+            text_index_complete=incomplete == 0,
         )
-    return [
-        question_id
-        for question_id, _hit_count in ranked_hits[:safe_limit]
-    ]
+    return ranked
+
+
+def duplicate_candidate_questions(db, question_ids):
+    """Neither comparison nor a save conflict needs knowledge-point audit evidence."""
+    if not question_ids:
+        return []
+    return db.query(Question).options(
+        lazyload(Question.knowledge_points),
+        load_only(*_FINGERPRINT_COLUMNS, Question.source),
+    ).filter(Question.id.in_(question_ids)).all()
+
+
+def duplicate_candidate_preview(question, seq_num, *, include_counts=False):
+    """Preserve the compact conflict response and the extended precheck response."""
+    content = str(question.content or "")
+    images = prompt_visible_image_paths(question)
+    preview = {
+        "id": question.id, "seq_num": seq_num,
+        "content": content[:500], "content_truncated": len(content) > 500,
+        "source": question.source or "", "question_type": question.question_type or "",
+        "image_paths": images[:4],
+    }
+    if include_counts:
+        preview.update(has_answer=bool((question.answer_markdown or "").strip()), image_count=len(images))
+    return preview
 
 
 def _rank_indexed_candidate_ids(
@@ -646,11 +520,8 @@ def _rank_indexed_candidate_ids(
     fingerprint_cache: dict[int, QuestionFingerprint] | None,
     readable_asset=None,
 ) -> list[IndexedCandidate]:
-    if not question_ids:
-        return []
-    questions = db.query(Question).filter(Question.id.in_(question_ids)).all()
+    questions = duplicate_candidate_questions(db, question_ids)
     ranked: list[IndexedCandidate] = []
-    rank = {"exact": 3, "probable": 2, "possible_variant": 1, "none": 0}
     for question in questions:
         candidate_fingerprint = (
             fingerprint_cache.get(question.id) if fingerprint_cache is not None else None
@@ -670,7 +541,7 @@ def _rank_indexed_candidate_ids(
         ranked.append(IndexedCandidate(question, candidate_fingerprint, comparison))
     ranked.sort(
         key=lambda item: (
-            -rank[item.comparison.classification],
+            -DUPLICATE_PRIORITY[item.comparison.classification],
             -item.comparison.score,
             item.question.id,
         )
@@ -811,39 +682,50 @@ def backfill_missing_fingerprints(
     limit: int = SYNC_BACKFILL_LIMIT,
     after_id: int = 0,
     return_cursor: bool = False,
+    question_id: int | None = None,
 ) -> int | tuple[int, int]:
-    missing = (
-        db.query(Question)
-        # Fingerprints depend on question text and assets, never on annotation
-        # evidence.  Override the model's selectin default for startup batches.
-        .options(noload(Question.knowledge_points))
-        .outerjoin(
-            StoredFingerprint,
-            and_(
-                StoredFingerprint.question_id == Question.id,
-                StoredFingerprint.fingerprint_version == FINGERPRINT_VERSION,
-            ),
-        )
-        .filter(
-            Question.id > max(0, int(after_id)),
-            StoredFingerprint.question_id.is_(None),
-        )
-        .order_by(Question.id.asc())
-        .limit(max(1, min(int(limit), 2000)))
-        .all()
-    )
-    for question in missing:
-        fingerprint = fingerprint_for_question(
-            question,
-            uploads_dir=uploads_dir,
-            url_prefix=url_prefix,
-        )
-        upsert_question_fingerprint(db, question, fingerprint)
-    if missing:
-        db.commit()
-    last_id = missing[-1].id if missing else max(0, int(after_id))
-    result = (len(missing), last_id)
-    return result if return_cursor else result[0]
+    """Compute outside the write lock, then publish only unchanged, still-missing rows."""
+    after_id = max(0, int(after_id))
+    missing = db.query(Question).outerjoin(
+        StoredFingerprint,
+        and_(
+            StoredFingerprint.question_id == Question.id,
+            StoredFingerprint.fingerprint_version == FINGERPRINT_VERSION,
+        ),
+    ).filter(Question.id > after_id, StoredFingerprint.question_id.is_(None))
+    if question_id is not None:
+        missing = missing.filter(Question.id == question_id)
+    questions = missing.options(
+        lazyload(Question.knowledge_points), load_only(*_FINGERPRINT_COLUMNS),
+    ).order_by(Question.id).limit(max(1, min(int(limit), _MAX_BACKFILL_BATCH))).all()
+    if not questions:
+        return (0, after_id) if return_cursor else 0
+
+    # Keep only the small persistence values, not the token graphs for a whole batch.
+    last_id = questions[-1].id
+    prepared = {}
+    for question in questions:
+        original = tuple(getattr(question, column.key) for column in _FINGERPRINT_COLUMNS)
+        fingerprint = fingerprint_for_question(question, uploads_dir=uploads_dir, url_prefix=url_prefix)
+        prepared[question.id] = (original, prepare_fingerprint_values(fingerprint))
+
+    # SQLite's default SELECT does not acquire a real transaction. Reserve the
+    # writer before re-reading scalar columns outside the ORM identity map.
+    connection = db.connection()
+    if not connection.connection.dbapi_connection.in_transaction:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+    ids = list(prepared)
+    rows = []
+    for start in range(0, len(ids), 500):
+        current = missing.with_entities(*_FINGERPRINT_COLUMNS).filter(Question.id.in_(ids[start:start + 500]))
+        for row in current:
+            original, values = prepared[row[0]]
+            if tuple(row) == original:
+                rows.append((row[0], values))
+    if rows:
+        upsert_prepared_fingerprints(db, rows)
+    db.commit()
+    return (len(rows), last_id) if return_cursor else len(rows)
 
 
 def rebuild_all_missing_fingerprints(
@@ -852,12 +734,15 @@ def rebuild_all_missing_fingerprints(
     uploads_dir: str | Path,
     url_prefix: str,
     batch_size: int = 250,
+    stop=None,
 ) -> dict[str, object]:
     """Low-priority, resumable startup backfill with short write transactions."""
 
+    if type(batch_size) is not int or not 1 <= batch_size <= _MAX_BACKFILL_BATCH:
+        raise ValueError(f"batch_size must be between 1 and {_MAX_BACKFILL_BATCH}")
     indexed = 0
     last_question_id = 0
-    while True:
+    while stop is None or not stop.is_set():
         count = 0
         next_question_id = last_question_id
         for retry in range(3):
@@ -876,13 +761,19 @@ def rebuild_all_missing_fingerprints(
                 db.rollback()
                 if retry == 2:
                     raise
-                time.sleep(0.1 * (retry + 1))
+                delay = 0.1 * (retry + 1)
+                if stop is None:
+                    time.sleep(delay)
+                elif stop.wait(delay):
+                    break
             finally:
                 db.close()
         indexed += count
-        last_question_id = next_question_id
-        if count < batch_size:
+        # A concurrent save can leave a partially or completely skipped batch.
+        # Progress is the last ID examined, not the number of inserts.
+        if next_question_id <= last_question_id:
             break
+        last_question_id = next_question_id
         time.sleep(0.01)
     db = session_factory()
     try:

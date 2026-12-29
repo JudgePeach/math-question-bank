@@ -4,34 +4,23 @@ import json
 from typing import Callable, ContextManager, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
-from mathbank.database import Question, QuestionCurriculum, get_db
+from mathbank.database import Question, get_db
 from mathbank.knowledge_points import apply_knowledge_point_filters
 from mathbank.question_ordering import library_list_order, question_id_at_sequence
 from mathbank.question_queries import QuestionReadSnapshot, apply_curriculum_filters, page_questions
-from mathbank.question_reads import edit_revision, find_association_candidates, question_summary_load_options
+from mathbank.question_reads import (
+    edit_revision, find_association_candidates, question_detail_load_options, question_detail_payload, question_summary_load_options,
+)
 from mathbank.question_references import reference_payloads
 from mathbank.question_search import (
     MAX_SEARCH_RULES,
     apply_question_search,
     apply_question_search_rules,
     decode_question_search_rule,
+    literal_text_match,
 )
-
-
-def _question_detail_payload(db, question, version_code, read_snapshot, *, seq_num=None):
-    result = question.to_dict(version_code)
-    result["edit_revision"] = edit_revision(question)
-    result["question_references"] = reference_payloads(
-        db, [question], read_snapshot=read_snapshot,
-    ).get(question.id, [])
-    result["version_code"] = version_code
-    result["active_version_code"] = version_code
-    result["curriculum_mappings"] = [mapping.to_dict() for mapping in question.curriculum_mappings]
-    result["seq_num"] = (seq_num if seq_num is not None
-                         else read_snapshot.sequences([question.id]).get(question.id))
-    return result
 
 
 def create_question_read_routers(
@@ -100,16 +89,11 @@ def create_question_read_routers(
                 query = query.options(*question_summary_load_options())
             else:
                 # Legacy consumers of the unpaginated API retain full evidence.
-                query = query.options(
-                    selectinload(Question.curriculum_mappings).selectinload(
-                        QuestionCurriculum.sub_knowledge_rows
-                    ),
-                    selectinload(Question.knowledge_points),
-                )
+                query = query.options(*question_detail_load_options())
 
             # Narrow the scan before testing the longer question and answer fields.
             if source:
-                query = query.filter(Question.source.like(f"%{source}%"))
+                query = query.filter(literal_text_match(Question.source, source))
             if type_val:
                 query = query.filter(Question.question_type == type_val)
             if difficulty:
@@ -202,7 +186,7 @@ def create_question_read_routers(
             question = db.get(Question, question_id) if question_id is not None else None
             if not question:
                 raise HTTPException(status_code=404, detail=f"题库中没有第 {seq_num} 题")
-            return _question_detail_payload(db, question, version_code, read_snapshot, seq_num=seq_num)
+            return question_detail_payload(db, question, version_code, read_snapshot=read_snapshot, seq_num=seq_num)
         finally:
             read_snapshot.close()
 
@@ -215,7 +199,7 @@ def create_question_read_routers(
             question = db.get(Question, question_id)
             if not question:
                 raise HTTPException(status_code=404, detail="未找到对应的题目")
-            return _question_detail_payload(db, question, version_code, read_snapshot)
+            return question_detail_payload(db, question, version_code, read_snapshot=read_snapshot)
         finally:
             read_snapshot.close()
 

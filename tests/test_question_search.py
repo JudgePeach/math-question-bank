@@ -274,3 +274,29 @@ def test_search_rules_filter_before_pagination_and_compose_with_quick_search(iso
             response = client.get('/api/questions', params={'search_rule': invalid})
             assert response.status_code == 400, response.text
     ''')
+
+
+def test_source_filter_and_association_search_use_literal_visible_text(isolated_app):
+    isolated_app(r"""
+        a = seed_question(10, source="卷_甲 100%")
+        b = seed_question(20, source="卷乙甲 100分")
+        a.content = "题目 ![图上文字](/static/uploads/hidden-name.png)"
+        b.content = "另一题 hidden-name"
+        db.commit()
+        for text in ("卷_甲", "100%"):
+            assert [q["id"] for q in get("/api/questions", source=text)] == [10]
+            assert get("/api/questions", source=text, page=1)["total"] == 1
+        for text, expected in [("hidden-name", 20), ("图上文字", 10), ("卷_甲", 10)]:
+            result = get("/api/questions/association-candidates", q=text)
+            assert result["total"] == 1
+            assert result["items"][0]["id"] == expected
+    """)
+
+def test_mixed_case_tex_image_path_alone_is_masked_before_matching(search_db):
+    from mathbank.database import Question
+    text = r"题图 \IncludeGraphics[width=4cm]{/static/uploads/hidden-417.png}"
+    search_db.add(Question(id=600, content=text))
+    search_db.flush()
+    assert "hidden-417" not in searchable_question_text(text)
+    assert ids(search_db, "hidden-417") == set()
+    assert ids(search_db, "题图") == {600}

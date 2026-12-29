@@ -5,13 +5,14 @@ import time
 from pathlib import Path
 
 from fastapi import BackgroundTasks
+from sqlalchemy import func
 
 from mathbank.asset_lifecycle import quarantine_asset, serialize_asset_lifecycle
 from mathbank.asset_security import resolve_upload_asset
 from mathbank.curriculum_api import heal_database_curriculum_names
-from mathbank.database import Question
+from mathbank.database import PaperQuestion, Question
 from mathbank.question_duplicate_service import (
-    fingerprint_for_question, rebuild_all_missing_fingerprints, upsert_question_fingerprint,
+    backfill_missing_fingerprints, rebuild_all_missing_fingerprints,
 )
 from mathbank.question_write_assets import QuestionWriteAssets
 
@@ -63,25 +64,26 @@ def clean_orphaned_images(assets: QuestionWriteAssets, projects):
         print(f"[Storage Cleanup Error] 执行静默图片净化时发生异常: {exc}")
 
 
+def sync_usage_counts(db, question_ids=None):
+    """Count links in the caller's transaction, including repeated slots in legacy papers."""
+    actual_ref = db.query(func.count(PaperQuestion.id)).filter(
+        PaperQuestion.question_id == Question.id
+    ).correlate(Question).scalar_subquery()
+    query = db.query(Question)
+    if question_ids is not None:
+        query = query.filter(Question.id.in_(question_ids))
+    return query.filter(func.coalesce(Question.usage_count, 0) != actual_ref).update(
+        {Question.usage_count: actual_ref}, synchronize_session=False,
+    )
+
+
 def recalibrate_usage_counts():
-    """自动校准全库题目的引用频次 usage_count，修正由于历史删除试卷遗留的计数差异"""
+    """Repair historical counts without loading question text or annotation evidence."""
     try:
-        from mathbank.database import SessionLocal, Question, PaperQuestion
-        from sqlalchemy import func
-        db = SessionLocal()
-        try:
-            actual_ref = db.query(func.count(PaperQuestion.id)).filter(
-                PaperQuestion.question_id == Question.id
-            ).correlate(Question).scalar_subquery()
-            # One SQL statement sees current paper references and never loads
-            # question text or the implicitly eager knowledge-point evidence.
-            changed = db.query(Question).filter(
-                func.coalesce(Question.usage_count, 0) != actual_ref
-            ).update({Question.usage_count: actual_ref}, synchronize_session=False)
-            if changed:
+        from mathbank.database import SessionLocal
+        with SessionLocal() as db:
+            if sync_usage_counts(db):
                 db.commit()
-        finally:
-            db.close()
     except Exception as e:
         print(f"[Usage Calibration Error] {e}")
 
@@ -99,16 +101,10 @@ def schedule_question_fingerprint_retry(
 
         retry_db = SessionLocal()
         try:
-            question = retry_db.query(Question).filter(Question.id == question_id).first()
-            if question is None:
-                return
-            fingerprint = fingerprint_for_question(
-                question,
-                uploads_dir=uploads_dir,
-                url_prefix=upload_url_prefix,
+            backfill_missing_fingerprints(
+                retry_db, uploads_dir=uploads_dir, url_prefix=upload_url_prefix,
+                question_id=question_id, limit=1,
             )
-            upsert_question_fingerprint(retry_db, question, fingerprint)
-            retry_db.commit()
         except Exception as exc:
             retry_db.rollback()
             print(
@@ -154,7 +150,7 @@ def start_startup_cleanup(automatic_backups, *, get_assets, get_document_project
             SessionLocal,
             uploads_dir=assets.uploads_dir,
             url_prefix=assets.upload_url_prefix,
-            batch_size=250,
+            batch_size=250, stop=automatic_backups.stop,
         )
         if fingerprint_result.get("backfilled"):
             print(

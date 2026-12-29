@@ -20,7 +20,8 @@ from mathbank.asset_security import (
 )
 from mathbank.database import Question
 from mathbank.question_assets import (
-    embedded_question_assets, rewrite_question_asset_paths, rewrite_structured_asset_paths, structured_question_assets,
+    embedded_question_assets, question_asset_references, rewrite_question_asset_paths,
+    rewrite_structured_asset_paths, structured_question_assets,
 )
 
 
@@ -132,6 +133,7 @@ class QuestionWriteAssets:
         answer_markdown: str,
         image_paths_list: list,
         *,
+        review="", content_assets=None, answer_assets=None, legacy_reference="",
         promotion_log: list[tuple[Path, Path]] | None = None,
         path_map: dict[str, str] | None = None,
     ) -> tuple:
@@ -140,28 +142,28 @@ class QuestionWriteAssets:
         if not isinstance(image_paths_list, list):
             raise AssetSecurityError("image_paths 必须是插图路径数组。")
 
-        embedded_paths = embedded_question_assets(content, answer_markdown)
-        all_references = [value for value in image_paths_list if value] + embedded_paths
+        all_references = question_asset_references(
+            image_paths_list, content, answer_markdown, review=review,
+            content_assets=content_assets, answer_assets=answer_assets, legacy_reference=legacy_reference,
+        )
 
         # Validate the complete set before moving anything.  A bad second path must
         # not leave the first path half-promoted.
         canonical_by_input: dict[str, str] = {}
         resolved_by_canonical: dict[str, Path] = {}
         for reference in all_references:
+            if isinstance(reference, str) and reference in canonical_by_input:
+                continue
             canonical = normalize_upload_asset_reference(
                 reference,
                 uploads_dir=self.uploads_dir,
                 url_prefix=self.upload_url_prefix,
             )
             canonical_by_input[reference] = canonical
-            resolved_by_canonical.setdefault(
-                canonical,
-                resolve_upload_asset(
-                    canonical,
-                    uploads_dir=self.uploads_dir,
-                    url_prefix=self.upload_url_prefix,
-                ),
-            )
+            if canonical not in resolved_by_canonical:
+                resolved_by_canonical[canonical] = resolve_upload_asset(
+                    canonical, uploads_dir=self.uploads_dir, url_prefix=self.upload_url_prefix,
+                )
 
         upload_root = Path(self.uploads_dir).resolve()
         temp_root = Path(self.temp_upload_dir).resolve()
@@ -221,19 +223,7 @@ class QuestionWriteAssets:
         if path_map is not None:
             path_map.update({old: new for old, new in replacements.items() if old != new})
 
-        updated_paths: list[str] = []
-        for original in image_paths_list:
-            if not original:
-                continue
-            promoted = promoted_by_canonical[canonical_by_input[original]]
-            if promoted not in updated_paths:
-                updated_paths.append(promoted)
-
-        for embedded in embedded_paths:
-            promoted = promoted_by_canonical[canonical_by_input[embedded]]
-            if promoted not in updated_paths:
-                updated_paths.append(promoted)
-
+        updated_paths = list(dict.fromkeys(promoted_by_canonical.values()))
         return new_content, new_answer, updated_paths
 
     def prepare_question_assets(
@@ -261,18 +251,13 @@ class QuestionWriteAssets:
         """Promote and validate all visible and AI-only assets in one policy path."""
 
         parsed_img_paths = json.loads(image_paths) if image_paths else []
-        if not isinstance(parsed_img_paths, list):
-            raise AssetSecurityError("image_paths 必须是插图路径数组。")
-        parsed_img_paths.extend(embedded_question_assets(review))
-        parsed_img_paths.extend(structured_question_assets(
-            content_tikz_assets, answer_tikz_assets,
-            legacy_reference=tikz_reference_image_path,
-        ))
         replacements: dict[str, str] = {}
         content, answer_markdown, parsed_img_paths = self.promote_question_temp_assets(
             content,
             answer_markdown,
             parsed_img_paths,
+            review=review, content_assets=content_tikz_assets, answer_assets=answer_tikz_assets,
+            legacy_reference=tikz_reference_image_path,
             promotion_log=promotion_log,
             path_map=replacements,
         )

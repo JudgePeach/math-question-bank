@@ -9,8 +9,12 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from mathbank.database import Paper, PaperQuestion, Question, get_db
-from mathbank.paper_layout import ANSWER_MODES, normalize_solution_space_cm, paper_answer_mode, paper_question_overrides
+from mathbank.library_maintenance import sync_usage_counts
+from mathbank.paper_layout import (
+    ANSWER_MODES, normalize_solution_space_cm, normalized_paper_items, paper_answer_mode, paper_question_overrides,
+)
 from mathbank.question_ordering import sequence_mapping
+from mathbank.question_reads import paper_questions_by_id, question_detail_load_options
 from mathbank.question_references import reference_payloads
 from mathbank.question_types import normalize_section_order
 
@@ -29,18 +33,20 @@ def create_paper_router(
         if not ids:
             return {"status": "success", "data": []}
         try:
-            id_list = [int(i.strip()) for i in ids.split(",") if i.strip().isdigit()]
+            parts = (part.strip() for part in ids.split(","))
+            numeric_ids = (int(part) for part in parts if part.isdecimal() and len(part) <= 19)
+            id_list = [qid for qid in numeric_ids if 0 < qid < 2**63]
             if not id_list:
                 return {"status": "success", "data": []}
-            questions = db.query(Question).filter(Question.id.in_(id_list)).all()
-            q_map = {q.id: q.to_dict(get_active_version_code()) for q in questions}
-            refs_by_id = reference_payloads(db, questions)
-            seq_map = sequence_mapping(db, id_list)
-            result = [
-                {**q_map[qid], "question_references": refs_by_id.get(qid, []), "seq_num": seq_map.get(qid)}
-                for qid in id_list
-                if qid in q_map
-            ]
+            version = get_active_version_code()
+            questions = paper_questions_by_id(db, id_list)
+            refs_by_id = reference_payloads(db, questions.values())
+            seq_map = sequence_mapping(db, questions)
+            q_map = {
+                qid: {**q.to_dict(version), "question_references": refs_by_id.get(qid, []), "seq_num": seq_map.get(qid)}
+                for qid, q in questions.items()
+            }
+            result = [q_map[qid] for qid in id_list if qid in q_map]
             return {"status": "success", "data": result}
         except Exception as e:
             return JSONResponse(content={"status": "error", "message": str(e)}, status_code=500)
@@ -58,44 +64,21 @@ def create_paper_router(
 
             if not title or len(title) > 200 or len(subtitle) > 200:
                 raise ValueError("试卷标题不能为空，且标题与副标题均不能超过 200 字。")
-            if paper_type not in {"exam", "quiz", "exam_19"}:
+            if paper_type not in ("exam", "quiz", "exam_19"):
                 raise ValueError("不支持的试卷模板。")
-            if not isinstance(questions_payload, list) or not questions_payload:
-                raise ValueError("试卷中至少需要包含一道题目。")
-            if len(questions_payload) > 200:
-                raise ValueError("单份试卷不能超过 200 道题。")
-
-            normalized_items = []
+            items = normalized_paper_items(questions_payload)
+            existing = {qid for qid, in db.query(Question.id).filter(Question.id.in_(items))}
+            if len(existing) != len(items):
+                raise ValueError("试卷中包含已删除或不存在的题目。")
             question_overrides = {}
-            seen_question_ids = set()
-            for item in questions_payload:
-                if not isinstance(item, dict):
-                    raise ValueError("试卷题目数据格式不正确。")
-                question_id = int(item.get("id"))
-                score = int(item.get("score", 5))
-                if question_id <= 0 or score < 0 or score > 100:
-                    raise ValueError("题目 ID 或分值不在有效范围内。")
-                if question_id in seen_question_ids:
-                    raise ValueError("同一道题不能在一份试卷中重复出现。")
-                seen_question_ids.add(question_id)
-                normalized_items.append((question_id, score))
+            for question_id, (item, _) in items.items():
                 overrides = paper_question_overrides(item)
                 if overrides:
                     question_overrides[str(question_id)] = overrides
 
-            questions = db.query(Question).filter(
-                Question.id.in_(seen_question_ids)
-            ).all()
-            question_map = {question.id: question for question in questions}
-            missing_ids = sorted(seen_question_ids - set(question_map))
-            if missing_ids:
-                raise ValueError("试卷中包含已删除或不存在的题目。")
+            total_score = sum(score for _, score in items.values())
 
-            total_score = sum(score for _question_id, score in normalized_items)
-
-            meta = payload.get("metadata", {})
-            if not isinstance(meta, dict):
-                meta = {}
+            meta = dict(payload["metadata"]) if isinstance(payload.get("metadata"), dict) else {}
             meta["show_secret"] = payload.get("show_secret", True)
             meta["show_notice"] = payload.get("show_notice", True)
             meta["section_order"] = normalize_section_order(payload.get("section_order", meta.get("section_order")))
@@ -118,20 +101,16 @@ def create_paper_router(
             db.add(paper)
             db.flush()
 
-            for idx, (qid, score) in enumerate(normalized_items):
-                pq = PaperQuestion(
-                    paper_id=paper.id,
-                    question_id=qid,
-                    order_index=idx + 1,
-                    score=score
-                )
-                db.add(pq)
-                question = question_map[qid]
-                question.usage_count = (question.usage_count or 0) + 1
-
+            paper_id = paper.id
+            db.add_all(
+                PaperQuestion(paper_id=paper_id, question_id=qid, order_index=index, score=score)
+                for index, (qid, (_, score)) in enumerate(items.items(), start=1)
+            )
+            db.flush()
+            sync_usage_counts(db, items)
             db.commit()
             schedule_database_export(background_tasks, operation="save_paper")
-            return {"status": "success", "message": "试卷保存成功！", "paper_id": paper.id}
+            return {"status": "success", "message": "试卷保存成功！", "paper_id": paper_id}
         except (TypeError, ValueError) as e:
             db.rollback()
             return JSONResponse(
@@ -171,22 +150,18 @@ def create_paper_router(
 
             rows = (
                 db.query(PaperQuestion, Question)
+                .options(*question_detail_load_options())
                 .join(Question, Question.id == PaperQuestion.question_id)
                 .filter(PaperQuestion.paper_id == paper_id)
                 .order_by(PaperQuestion.order_index.asc())
                 .all()
             )
 
-            try:
-                stored_meta = json.loads(paper.metadata_json or "{}")
-            except (TypeError, ValueError):
-                stored_meta = {}
-            if not isinstance(stored_meta, dict):
-                stored_meta = {}
+            stored_meta = paper.read_metadata()
             stored_overrides = stored_meta.get("question_overrides")
             if not isinstance(stored_overrides, dict):
                 stored_overrides = {}
-            result = paper.to_dict()
+            result = paper.to_dict(metadata=stored_meta)
             mode = stored_meta.get("answer_mode")
             result["answer_mode"] = mode if mode in ANSWER_MODES else "with_questions"
             if "solution_space_default" in stored_meta:
@@ -203,12 +178,13 @@ def create_paper_router(
                         pass
                 return {}
 
+            version = get_active_version_code()
             questions_list = [
                 {
                     **saved_overrides(question.id),
                     "id": question.id,
                     "score": paper_question.score,
-                    "question": question.to_dict(get_active_version_code()),
+                    "question": question.to_dict(version),
                 }
                 for paper_question, question in rows
             ]
@@ -226,23 +202,11 @@ def create_paper_router(
             if not paper:
                 return JSONResponse(content={"status": "error", "message": "试卷不存在"}, status_code=404)
 
-            pqs = db.query(PaperQuestion).filter(PaperQuestion.paper_id == paper_id).all()
-            reference_counts = {}
-            for paper_question in pqs:
-                reference_counts[paper_question.question_id] = (
-                    reference_counts.get(paper_question.question_id, 0) + 1
-                )
-            questions = db.query(Question).filter(
-                Question.id.in_(reference_counts)
-            ).all()
-            for question in questions:
-                if question.usage_count:
-                    question.usage_count = max(
-                        0,
-                        question.usage_count - reference_counts.get(question.id, 0),
-                    )
-
-            db.query(PaperQuestion).filter(PaperQuestion.paper_id == paper_id).delete()
+            links = db.query(PaperQuestion).filter(PaperQuestion.paper_id == paper_id)
+            question_ids = {qid for qid, in links.with_entities(PaperQuestion.question_id)}
+            links.delete(synchronize_session=False)
+            if question_ids:
+                sync_usage_counts(db, question_ids)
             db.delete(paper)
             db.commit()
             schedule_database_export(background_tasks, operation="delete_paper")

@@ -49,6 +49,7 @@ from mathbank.question_assets import (
     rewrite_question_asset_paths, rewrite_structured_asset_paths,
     structured_question_assets,
 )
+from mathbank.question_search import literal_question_match
 from mathbank.question_references import normalize_book_key, normalize_label_key, text_sha256
 from mathbank.paths import SYSTEM_GENERATED_DIR
 from mathbank.sub_knowledge import normalize_sub_knowledge
@@ -767,8 +768,7 @@ def _library_filtered_query(db, filters):
     if search:
         # All searches are literal text, including numbers; an ID/sequence must
         # never silently broaden the result of a source/content search.
-        query = query.filter(or_(*(field.contains(search, autoescape=True) for field in (
-            Question.content, Question.source, Question.answer_markdown, Question.review, Question.tags))))
+        query = query.filter(literal_question_match(search))
     keywords = _source_keywords(filters.get("source_keywords", []))
     if keywords:
         query = query.filter(or_(*(Question.source.contains(value, autoescape=True) for value in keywords)))

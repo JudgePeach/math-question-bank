@@ -593,3 +593,76 @@ def test_tikz_assets_references_and_inline_layouts_follow_promoted_urls(client, 
     assert set(stored.image_paths) == {mapping[path] for path in urls.values()}
     assert mapping[urls["content-reference"]] not in question["image_paths"]
     assert mapping[urls["answer-reference"]] not in question["image_paths"]
+
+
+@pytest.mark.parametrize("manifest", ["omitted", "repeated", "structured"])
+def test_precheck_save_and_rebuild_use_the_same_figure_evidence(
+    client, headers, assets, db_session, manifest,
+):
+    import main
+    from mathbank.database import QuestionFingerprint
+    from mathbank.question_duplicate_service import fingerprint_for_question, visible_image_signatures
+
+    _, stem = assets("stem", temporary=True, color="red")
+    _, answer = assets("answer", temporary=True, color="blue")
+    _, review = assets("review", temporary=True, color="green")
+    _, reference = assets("reference", temporary=True, color="orange")
+    fields = _payload(
+        content=f"求面积 ![题图]({stem})",
+        answer_markdown=f"如图 ![解答]({answer})",
+        review=f"易错点 ![]({review})",
+    )
+    if manifest == "repeated":
+        fields["image_paths"] = json.dumps([stem, stem.lstrip("/"), answer, answer])
+    if manifest == "structured":
+        code = r"\begin{tikzpicture}\draw (0,0)--(1,1);\end{tikzpicture}"
+        fields["content_tikz_assets"] = json.dumps([
+            {"id": "stem_test", "image_path": stem, "reference_image_path": reference, "tikz_code": code},
+        ])
+        fields["answer_tikz_assets"] = json.dumps([
+            {"id": "answer_test", "image_path": answer, "tikz_code": code},
+        ])
+    preview = client.post("/api/questions/check-duplicates", json={"items": [fields]}, headers=headers)
+    assert preview.status_code == 200, preview.text
+    snapshot = preview.json()["items"][0]["snapshot_hash"]
+    fields["duplicate_snapshot_hash"] = snapshot
+    created = _created(client.post("/api/questions", data=fields, headers=headers))
+    qid = created["question"]["id"]
+    paths = created["asset_path_map"]
+    assert set(created["question"]["image_paths"]) == {paths[stem], paths[answer]}
+    db_session.expire_all()
+    stored = db_session.get(Question, qid)
+    kwargs = dict(uploads_dir=main.UPLOAD_DIR, url_prefix=main.UPLOAD_DIR_REL)
+    rebuilt = fingerprint_for_question(stored, **kwargs)
+    row = db_session.query(QuestionFingerprint).filter_by(question_id=qid).one()
+    assert rebuilt.content_revision_hash == row.content_revision_hash == snapshot
+    assert rebuilt.answer_hash == row.answer_hash
+    assert rebuilt.visible_image_signatures == visible_image_signatures([paths[stem]], **kwargs)
+    # A real change to the answer image must still invalidate the checked form.
+    fields["answer_markdown"] = f"如图 ![解答]({review})"
+    stale = client.put(f"/api/questions/{qid}", data=fields, headers=headers)
+    assert stale.status_code == 409 and stale.json()["code"] == "duplicate_snapshot_stale"
+    db_session.expire_all()
+    assert db_session.get(Question, qid).answer_markdown == f"如图 ![解答]({paths[answer]})"
+
+
+def test_shared_diagram_and_answer_only_tikz_have_separate_duplicate_roles(assets):
+    import main
+    from mathbank.question_duplicate_service import (
+        duplicate_input_for_question, prompt_visible_image_paths, visible_image_signatures,
+    )
+
+    _, shared = assets("shared-figure", color="green")
+    _, rendered = assets("rendered-answer", color="blue")
+    _, reference = assets("private-reference", color="red")
+    _, legacy = assets("legacy-stem", color="purple")
+    q = Question(content=f"如图 ![]({shared})", answer_markdown=f"同图 ![]({shared.lstrip('/')})",
+                 review=f"仅作示例 `![]({legacy})`", question_type="detailed_answer")
+    q.image_paths = [shared, rendered, reference, legacy]
+    q.answer_tikz_assets = [{"image_path": rendered, "reference_image_path": reference.lstrip("/")}]
+    kwargs = dict(uploads_dir=main.UPLOAD_DIR, url_prefix=main.UPLOAD_DIR_REL)
+    assert q.display_image_paths == [shared, rendered, legacy]
+    assert prompt_visible_image_paths(q) == [shared, legacy]
+    evidence = duplicate_input_for_question(q, **kwargs)
+    assert evidence.visible_image_signatures == visible_image_signatures([shared, legacy], **kwargs)
+    assert evidence.answer_asset_signatures == visible_image_signatures([shared, rendered], **kwargs)

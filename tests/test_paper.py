@@ -830,3 +830,92 @@ def test_bundle_compilers_overlap_keep_order_and_drain_errors(monkeypatch):
             assert compiled is None and error == ("参考答案与解析", "key", "error in key")
         else:
             assert error is None and list(compiled.values()) == [b"student", b"key", b"sheet"]
+
+
+@pytest.mark.parametrize("invalid", [
+    {"id": True}, {"id": 1.9}, {"id": 2**63}, {"id": "9" * 5000},
+    {"score": True}, {"score": 3.5}, {"score": 101}, {"score": -1},
+], ids=["bool-id", "fraction-id", "overflow-id", "long-id", "bool-score", "fraction-score", "large-score", "negative-score"])
+def test_save_and_export_reject_the_same_invalid_items(client, db_session, invalid):
+    question = Question(id=1, content="题目甲", question_type="single_choice")
+    db_session.add(question)
+    db_session.commit()
+    item = {"id": 1, "score": 5, **invalid}
+    for route in ("/api/paper/save", "/api/paper/export/tex", "/api/paper/export/word"):
+        response = client.post(route, json={"title": "校验", "questions": [item]}, headers={"X-Local-Token": LOCAL_TOKEN})
+        assert response.status_code == 400, (route, response.status_code)
+    assert db_session.query(Paper).count() == db_session.query(PaperQuestion).count() == 0
+    db_session.refresh(question)
+    assert question.usage_count == 0
+
+
+def test_cart_history_and_export_batch_curricula_and_preserve_question_order(client, db_session):
+    from sqlalchemy import event
+    from mathbank.database import QuestionCurriculum
+    from mathbank.paper_export_api import prepare_paper_export_questions
+
+    for qid in range(1, 17):
+        q = Question(id=qid, content=f"题干 {qid}", answer_markdown=f"解答 {qid}")
+        mapping = QuestionCurriculum(version_code="A", compulsory="必修", chapter="集合", knowledge="子集")
+        mapping.sub_knowledge = [{"compulsory": "必修", "chapter": "集合", "knowledge": f"小节 {qid}"}]
+        q.curriculum_mappings.append(mapping)
+        db_session.add(q)
+    db_session.commit()
+    ids = list(range(16, 0, -1))
+    items = [{"id": str(qid), "score": "0" if qid == 16 else 5} for qid in ids]
+    headers = {"X-Local-Token": LOCAL_TOKEN}
+    created = client.post("/api/paper/save", json={"title": "分组读取", "questions": items}, headers=headers)
+    assert created.status_code == 200, created.text
+    pid = created.json()["paper_id"]
+    statements = []
+
+    def track(_, __, statement, *args):
+        statements.append(statement.lower())
+
+    event.listen(db_session.bind, "before_cursor_execute", track)
+    try:
+        for route in ("cart", "history", "export"):
+            db_session.expunge_all()
+            statements.clear()
+            if route == "cart":
+                result = client.get("/api/paper/questions", params={"ids": ",".join(map(str, ids))}).json()["data"]
+            else:
+                if route == "history":
+                    rows = client.get(f"/api/papers/{pid}").json()["data"]["questions"]
+                else:
+                    rows = prepare_paper_export_questions(items, db_session, get_active_version_code=lambda: "A")
+                assert [row["score"] for row in rows] == [0] + [5] * 15
+                result = [row["question"] for row in rows]
+            assert [q["id"] for q in result] == ids
+            assert [q["sub_knowledge"][0]["knowledge"] for q in result] == [f"小节 {qid}" for qid in ids]
+            for table in ("question_curriculums", "question_sub_knowledge"):
+                assert len([sql for sql in statements if "from " + table in sql]) <= 1, (route, table)
+    finally:
+        event.remove(db_session.bind, "before_cursor_execute", track)
+
+
+def test_usage_counts_follow_committed_links_without_loading_annotations(client, db_session):
+    from sqlalchemy import event
+
+    db_session.add_all([Question(id=1, content="同题共用"), Question(id=2, content="不相关题目", usage_count=7)])
+    db_session.commit()
+    headers = {"X-Local-Token": LOCAL_TOKEN}
+    payload = {"title": "共用题测试", "questions": [{"id": 1, "score": 0}]}
+    statements = []
+
+    def track(_, __, statement, *args):
+        statements.append(statement.lower())
+
+    # Isolate the write transaction from the separate full-library JSON export.
+    with patch("main.export_database_to_files"):
+        event.listen(db_session.bind, "before_cursor_execute", track)
+        try:
+            papers = [client.post("/api/paper/save", json=payload, headers=headers).json()["paper_id"] for _ in range(2)]
+            assert db_session.query(Question.usage_count).filter_by(id=1).scalar() == 2
+            for removed, paper_id in enumerate(papers, 1):
+                assert client.delete(f"/api/papers/{paper_id}", headers=headers).status_code == 200
+                assert db_session.query(Question.usage_count).filter_by(id=1).scalar() == 2 - removed
+        finally:
+            event.remove(db_session.bind, "before_cursor_execute", track)
+    assert db_session.query(Question.usage_count).filter_by(id=2).scalar() == 7
+    assert not any("question_knowledge_points" in sql or "questions.content" in sql for sql in statements)

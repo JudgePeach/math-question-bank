@@ -27,6 +27,7 @@ from mathbank.source_comments import strip_source_attribution_comment
 
 
 FINGERPRINT_VERSION = 3
+DUPLICATE_PRIORITY = {"exact": 3, "probable": 2, "possible_variant": 1, "none": 0}
 SIMHASH_BITS = 128
 SIMHASH_BAND_COUNT = 8
 SIMHASH_BAND_BITS = 16
@@ -1371,12 +1372,6 @@ def rank_duplicate_candidates(
 
     if limit < 1:
         return ()
-    ranking = {
-        "exact": 3,
-        "probable": 2,
-        "possible_variant": 1,
-        "none": 0,
-    }
     results: list[RankedDuplicateCandidate] = []
     for index, candidate in enumerate(candidates):
         comparison = compare_question_fingerprints(query, candidate)
@@ -1384,7 +1379,7 @@ def rank_duplicate_candidates(
             results.append(RankedDuplicateCandidate(index, comparison))
     results.sort(
         key=lambda result: (
-            -ranking[result.comparison.classification],
+            -DUPLICATE_PRIORITY[result.comparison.classification],
             -result.comparison.score,
             result.candidate_index,
         )
@@ -1554,14 +1549,13 @@ def find_batch_duplicate_groups(
         )
         comparisons_by_root[root].append(comparison)
 
-    rank = {"exact": 3, "probable": 2, "possible_variant": 1, "none": 0}
     groups: list[BatchDuplicateGroup] = []
     for root, raw_members in members_by_root.items():
         members = tuple(sorted(set(raw_members)))
         group_comparisons = tuple(comparisons_by_root[root])
         strongest = max(
             (item.comparison.classification for item in group_comparisons),
-            key=lambda classification: rank[classification],
+            key=DUPLICATE_PRIORITY.__getitem__,
         )
         groups.append(
             BatchDuplicateGroup(members, strongest, group_comparisons)
@@ -1585,6 +1579,7 @@ __all__ = [
     "BatchDuplicateScan",
     "BatchPairComparison",
     "DuplicateComparison",
+    "DUPLICATE_PRIORITY",
     "FINGERPRINT_VERSION",
     "QuestionDuplicateInput",
     "QuestionFingerprint",

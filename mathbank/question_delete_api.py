@@ -17,7 +17,7 @@ from mathbank.asset_lifecycle import serialize_asset_lifecycle
 from mathbank.database import Paper, PaperQuestion, Question, QuestionReference, QuestionSourceLabel, get_db
 from mathbank.question_queries import QuestionReadSnapshot
 from mathbank.question_references import refresh_reference_targets_for_labels
-from mathbank.question_types import EXAM_19_STARTS, paper_type_order
+from mathbank.question_types import numbered_paper_sections
 
 
 def _question_or_404(db, question_id):
@@ -43,23 +43,13 @@ def _affected_paper_totals(db, question_id):
 
 
 def _paper_question_numbers(paper, items, question_types):
-    sections = defaultdict(list)
-    for slot, question_type, has_stem in items:
-        if has_stem:
-            sections[question_type or "single_choice"].append(slot.id)
-
-    order = paper_type_order(
-        sections, paper.paper_type, question_types, paper.to_dict()["section_order"],
-    )
-    numbers = {}
-    next_number = 1
-    for question_type in order:
-        if paper.paper_type == "exam_19":
-            next_number = EXAM_19_STARTS[question_type]
-        for slot_id in sections.get(question_type, ()):
-            numbers[slot_id] = next_number
-            next_number += 1
-    return numbers
+    slots = ((kind or "single_choice", slot.id) for slot, kind, has_stem in items if has_stem)
+    sections = numbered_paper_sections(slots, paper.paper_type, question_types, paper.to_dict()["section_order"])
+    return {
+        slot_id: number
+        for _, section, first in sections
+        for number, slot_id in enumerate(section, first)
+    }
 
 
 def _paper_impacts(db, question_id, paper_totals, question_types):

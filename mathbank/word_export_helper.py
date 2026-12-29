@@ -33,7 +33,7 @@ from docx.shared import Cm, Emu, Inches, Pt, RGBColor, Twips
 
 from mathbank.runtime_components import find_usable_pandoc
 from mathbank.question_types import (
-    EXAM_19_STARTS, PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type, paper_type_order,
+    PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type, numbered_paper_sections,
 )
 from mathbank.geometry_symbols import normalize_school_math_symbols
 from mathbank.markdown_tables import find_markdown_tables, normalize_table_cell_math
@@ -2516,44 +2516,31 @@ def build_word_document(
         show_notice,
     )
 
-    grouped: dict[str, list[PreparedQuestion]] = {}
-    for item in prepared:
-        q_type = item.question.get("question_type", "single_choice")
-        grouped.setdefault(q_type, []).append(item)
-
+    typed_items = ((item.question.get("question_type", "single_choice"), item) for item in prepared)
+    sections = numbered_paper_sections(typed_items, paper_type, question_types, section_order)
     ordered_items: list[PreparedQuestion] = []
     ordered_numbers: list[int] = []
-    next_number = 1
-    section_index = 0
     labels = custom_type_labels(question_types)
     break_before_next = False
-    for q_type in paper_type_order(grouped, paper_type, question_types, section_order):
-        items = grouped.get(q_type, [])
-        if not items:
-            continue
-        section_index += 1
+    for section_index, (q_type, items, first_number) in enumerate(sections, 1):
         builder.add_section_heading(
             q_type, items, layout, section_index, labels, page_break_before=break_before_next,
         )
         break_before_next = False
-        current = EXAM_19_STARTS[q_type] if paper_type == "exam_19" else next_number
-        for index, item in enumerate(items):
+        for current, item in enumerate(items, first_number):
             if answers_only:
                 builder.add_answer(item, current)
             else:
                 if inline_answers:
                     item.solution_space = 0
                 builder.add_question(item, current, page_break_before=break_before_next,
-                                     after_answer=inline_answers and index > 0)
+                                     after_answer=inline_answers and current > first_number)
                 break_before_next = item.page_break_after
                 if inline_answers:
                     builder.add_answer(item)
                 elif include_answers:
                     ordered_items.append(item)
                     ordered_numbers.append(current)
-            current += 1
-        if paper_type != "exam_19":
-            next_number = current
 
     if ordered_items:
         builder.add_answers(ordered_items, ordered_numbers, title)

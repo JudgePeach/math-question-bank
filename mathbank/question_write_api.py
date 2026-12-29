@@ -20,13 +20,12 @@ from mathbank.fillin import normalize_fillin_macro
 from mathbank.knowledge_points import normalize_question_points, replace_question_points
 from mathbank.question_assets import rewrite_image_layout_paths, rewrite_question_asset_paths
 from mathbank.question_duplicate_service import (
-    build_prepared_question_fingerprint, exact_duplicate_ids, prompt_visible_image_paths, upsert_question_fingerprint,
+    duplicate_candidate_preview, duplicate_candidate_questions, exact_duplicate_ids,
+    fingerprint_for_question, upsert_question_fingerprint,
 )
 from mathbank.question_ordering import sequence_mapping
-from mathbank.question_reads import edit_revision
-from mathbank.question_references import (
-    reference_payloads, sync_question_references, sync_question_source_labels,
-)
+from mathbank.question_reads import edit_revision, question_detail_payload
+from mathbank.question_references import sync_question_references, sync_question_source_labels
 from mathbank.question_write_assets import rollback_question_asset_promotions
 from mathbank.sub_knowledge import normalize_sub_knowledge
 
@@ -44,12 +43,9 @@ def committed_question_response(
     try:
         db.refresh(db_question)
         seq_map = sequence_mapping(db, [question_id])
-        question = db_question.to_dict(get_active_version_code())
-        question["edit_revision"] = edit_revision(db_question)
-        question["question_references"] = reference_payloads(db, [db_question]).get(question_id, [])
-        question["version_code"] = get_active_version_code()
-        question["active_version_code"] = get_active_version_code()
-        question["seq_num"] = seq_map.get(question_id)
+        question = question_detail_payload(
+            db, db_question, get_active_version_code(), seq_num=seq_map.get(question_id),
+        )
         return {"status": "success", "question": question}
     except Exception as exc:
         # The durable transaction is already complete.  End any failed read
@@ -74,7 +70,7 @@ def duplicate_review_required_response(
     message: str,
     code: str = "duplicate_review_required",
 ):
-    questions = db.query(Question).filter(Question.id.in_(question_ids)).all()
+    questions = duplicate_candidate_questions(db, question_ids)
     seq_map = sequence_mapping(db, question_ids)
     return JSONResponse(
         status_code=409,
@@ -84,15 +80,7 @@ def duplicate_review_required_response(
             "message": message,
             "snapshot_hash": fingerprint.content_revision_hash,
             "candidates": [
-                {
-                    "id": question.id,
-                    "seq_num": seq_map.get(question.id),
-                    "content": str(question.content or "")[:500],
-                    "content_truncated": len(str(question.content or "")) > 500,
-                    "source": question.source or "",
-                    "question_type": question.question_type or "",
-                    "image_paths": prompt_visible_image_paths(question)[:4],
-                }
+                duplicate_candidate_preview(question, seq_map.get(question.id))
                 for question in questions
             ],
         },
@@ -144,128 +132,116 @@ def _merge_association_groups(db, question, target):
         question.association_group_id = target_group
 
 
-def stage_question_creation(
-    db, *, assets, asset_promotions, asset_path_map, active_version, content, question_type,
+def stage_question_creation(db, *, knowledge_points, sub_knowledge="[]", **fields):
+    """Create a new row for web or assistant intake. Never accept a target row from the caller."""
+    question = Question(figure_align="right", figure_align_custom=False, figure_size="auto")
+    return _stage_question_write(
+        db, question, knowledge_points="[]" if knowledge_points is None else knowledge_points,
+        sub_knowledge=sub_knowledge, **fields,
+    )
+
+
+def _stage_question_write(
+    db, question, *, assets, asset_promotions, asset_path_map, active_version, content, question_type,
     category_compulsory, category_chapter, category_knowledge, difficulty, source,
-    answer_markdown, review, image_paths, knowledge_points, duplicate_snapshot_hash,
-    sub_knowledge="[]", tikz_code="", content_tikz_assets=None, tikz_reference_image_path="",
-    answer_tikz_assets="[]", figure_align="right", figure_align_custom=False, figure_size="auto",
-    image_layouts="{}", tags="", related_question_id="", duplicate_override="", strict_fingerprint=False,
+    answer_markdown, review, image_paths, knowledge_points, duplicate_snapshot_hash, sub_knowledge,
+    tikz_code="", content_tikz_assets=None, tikz_reference_image_path="", answer_tikz_assets="[]",
+    figure_align="right", figure_align_custom=False, figure_size="auto", image_layouts="{}", tags="",
+    related_question_id="", duplicate_override="", strict_fingerprint=False,
 ):
-    """Stage one normal creation. The caller owns both commit and file compensation."""
-    duplicate_warning = ""
-    parsed_sub_knowledge = normalize_sub_knowledge(sub_knowledge)
-    parsed_knowledge_points = normalize_question_points(
-        json.loads(knowledge_points) if knowledge_points is not None else [], db,
-    )
-    duplicate_snapshot_hash, duplicate_override = _duplicate_confirmation(
-        duplicate_snapshot_hash, duplicate_override,
-    )
-    figure_size = str(figure_size or "").strip()
-    if figure_size not in FIGURE_SIZE_VALUES:
-        raise ValueError("无效的插图尺寸")
-    # 规范化填空题下划线为 \fillin 宏
-    content = normalize_fillin_macro(content)
+    """Stage one write. The caller owns commit, rollback and file compensation."""
+    creating = question.id is None
+    # On an edit, omitted selections and layout settings retain the saved value.
+    paths = normalize_sub_knowledge(sub_knowledge) if sub_knowledge is not None else None
+    points = normalize_question_points(json.loads(knowledge_points), db) if knowledge_points is not None else None
+    snapshot, override = _duplicate_confirmation(duplicate_snapshot_hash, duplicate_override)
+    if figure_size is not None:
+        figure_size = str(figure_size).strip()
+        if figure_size not in FIGURE_SIZE_VALUES:
+            raise ValueError("无效的插图尺寸")
+        question.figure_size = figure_size
+    if figure_align in FIGURE_ALIGN_VALUES:
+        question.figure_align = figure_align
+    if figure_align_custom is not None:
+        question.figure_align_custom = bool(figure_align_custom)
 
     (
-        content,
-        answer_markdown,
-        parsed_img_paths,
-        parsed_tikz_code,
-        parsed_tikz_reference_image_path,
-        parsed_content_tikz_assets,
-        parsed_answer_tikz_assets,
+        question.content, question.answer_markdown, question.image_paths, question.tikz_code,
+        question.tikz_reference_image_path, question.content_tikz_assets, question.answer_tikz_assets,
     ) = assets.prepare_question_assets(
-        content,
-        answer_markdown,
-        image_paths,
-        content_tikz_assets,
-        tikz_reference_image_path,
-        answer_tikz_assets,
-        tikz_code,
-        review=review,
-        promotion_log=asset_promotions,
-        path_map=asset_path_map,
+        normalize_fillin_macro(content), answer_markdown, image_paths, content_tikz_assets,
+        tikz_reference_image_path, answer_tikz_assets, tikz_code, review=review,
+        promotion_log=asset_promotions, path_map=asset_path_map,
     )
-    review = rewrite_question_asset_paths(review, asset_path_map)
-
-    db_question = Question(
-        content=content,
-        question_type=question_type,
-        category_compulsory=category_compulsory,
-        category_chapter=category_chapter,
-        category_knowledge=category_knowledge,
-        difficulty=difficulty,
-        source=source,
-        answer_markdown=answer_markdown,
-        review=review,
-        tikz_code=parsed_tikz_code,
-        tikz_reference_image_path=parsed_tikz_reference_image_path,
-        figure_align=figure_align if figure_align in FIGURE_ALIGN_VALUES else "right",
-        figure_align_custom=bool(figure_align_custom),
-        figure_size=figure_size,
-        tags=tags
+    question.review = rewrite_question_asset_paths(review, asset_path_map)
+    question.image_layouts = rewrite_image_layout_paths(
+        image_layouts if image_layouts is not None else question.image_layouts, asset_path_map,
     )
-    db_question.image_layouts = rewrite_image_layout_paths(image_layouts, asset_path_map)
-    db_question.image_paths = parsed_img_paths
-    db_question.content_tikz_assets = parsed_content_tikz_assets
-    db_question.answer_tikz_assets = parsed_answer_tikz_assets
+    question.question_type = question_type
+    question.category_compulsory = category_compulsory
+    question.category_chapter = category_chapter
+    question.category_knowledge = category_knowledge
+    if difficulty is not None:
+        question.difficulty = difficulty
+    question.source = source
+    question.tags = tags
 
-    # Handle related question association (transitive relation)
-    related_id_int = int(related_question_id) if related_question_id and related_question_id.strip() else None
-    if related_id_int:
-        q_related = db.query(Question).filter(Question.id == related_id_int).first()
-        if q_related:
-            _merge_association_groups(db, db_question, q_related)
+    if related_question_id and related_question_id.strip():
+        target_id = int(related_question_id)
+        if target_id and target_id != question.id:
+            target = db.get(Question, target_id)
+            if target is not None:
+                _merge_association_groups(db, question, target)
 
-    db.add(db_question)
+    if creating:
+        db.add(question)
     db.flush()
-
-    try:
-        question_fingerprint = build_prepared_question_fingerprint(
-            uploads_dir=assets.uploads_dir, url_prefix=assets.upload_url_prefix,
-            content=content,
-            answer_markdown=answer_markdown,
-            question_type=question_type,
-            image_paths=parsed_img_paths,
-            content_tikz_assets=parsed_content_tikz_assets,
-            answer_tikz_assets=parsed_answer_tikz_assets,
-            tikz_code=parsed_tikz_code,
-            tikz_reference_image_path=parsed_tikz_reference_image_path,
-            review=review,
-        )
-    except Exception as fingerprint_exc:
-        if strict_fingerprint:
-            raise
-        question_fingerprint = None
-        duplicate_warning = "题目已保存，但本次查重指纹未生成；后台将尝试补建，失败时下次启动继续。"
-        print(
-            "[Duplicate Index] Create fingerprint failed open "
-            f"(type={type(fingerprint_exc).__name__}); background backfill will retry."
-        )
-    conflict = _duplicate_conflict(
-        db, db_question.id, question_fingerprint, duplicate_snapshot_hash, duplicate_override,
-        message="入库前发现新的疑似已收录题，请核对后再决定。",
+    warning, conflict = _index_question_write(
+        db, question, assets, snapshot, override, creating=creating, strict=strict_fingerprint,
     )
     if conflict is not None:
-        return db_question, duplicate_warning, conflict
-    if question_fingerprint is not None:
-        upsert_question_fingerprint(db, db_question, question_fingerprint)
+        return question, warning, conflict
 
-    # Save the question and its active curriculum mirror atomically.
-    curriculum_map = QuestionCurriculum(
-        question_id=db_question.id,
-        version_code=active_version,
-        compulsory=category_compulsory,
-        chapter=category_chapter,
-        knowledge=category_knowledge
+    mapping = None if creating else db.query(QuestionCurriculum).filter_by(
+        question_id=question.id, version_code=active_version,
+    ).first()
+    if mapping is None:
+        mapping = QuestionCurriculum(question_id=question.id, version_code=active_version)
+        db.add(mapping)
+    mapping.compulsory = category_compulsory
+    mapping.chapter = category_chapter
+    mapping.knowledge = category_knowledge
+    if paths is not None:
+        mapping.sub_knowledge = paths
+    if points is not None:
+        replace_question_points(question, points, db)
+    sync_question_source_labels(db, question)
+    sync_question_references(db, question)
+    return question, warning, None
+
+
+def _index_question_write(db, question, assets, snapshot, override, *, creating, strict):
+    """Only fingerprint generation can fail open. Conflicts and SQL failures abort the write."""
+    try:
+        fingerprint = fingerprint_for_question(
+            question=question, uploads_dir=assets.uploads_dir, url_prefix=assets.upload_url_prefix,
+        )
+    except Exception as exc:
+        if strict:
+            raise
+        if not creating:
+            # No previously-ready index may survive a change to its source.
+            db.query(StoredQuestionFingerprint).filter_by(question_id=question.id).delete(synchronize_session=False)
+        action = "保存" if creating else "更新"
+        print(f"[Duplicate Index] Fingerprint failed open (type={type(exc).__name__}); background backfill will retry.")
+        return f"题目已{action}，但本次查重指纹未生成；后台将尝试补建，失败时下次启动继续。", None
+    conflict = _duplicate_conflict(
+        db, question.id, fingerprint, snapshot, override,
+        message="入库前发现新的疑似已收录题，请核对后再决定。" if creating else "更新后的题目与题库已有题相同，请核对后再决定。",
     )
-    curriculum_map.sub_knowledge = parsed_sub_knowledge
-    db.add(curriculum_map)
-    replace_question_points(db_question, parsed_knowledge_points, db)
-    sync_question_source_labels(db, db_question)
-    sync_question_references(db, db_question)
-    return db_question, duplicate_warning, None
+    if conflict is None:
+        upsert_question_fingerprint(db, question, fingerprint)
+    return "", conflict
 
 
 def create_question_write_routers(
@@ -329,19 +305,21 @@ def create_question_write_routers(
         assets = get_assets()
         asset_promotions: list[tuple[Path, Path]] = []
         asset_path_map: dict[str, str] = {}
-        duplicate_warning = ""
-        project_digest = None
+        # The project receipt and the staged question must cover the same submitted fields.
+        fields = dict(
+            content=content, question_type=question_type, category_compulsory=category_compulsory,
+            category_chapter=category_chapter, category_knowledge=category_knowledge, difficulty=difficulty,
+            source=source, answer_markdown=answer_markdown, review=review, image_paths=image_paths,
+            knowledge_points=knowledge_points, sub_knowledge=sub_knowledge,
+            tikz_code=tikz_code, content_tikz_assets=content_tikz_assets,
+            tikz_reference_image_path=tikz_reference_image_path, answer_tikz_assets=answer_tikz_assets,
+            figure_align=figure_align, figure_align_custom=figure_align_custom, figure_size=figure_size,
+            image_layouts=image_layouts, tags=tags, related_question_id=related_question_id,
+        )
         try:
-            project_digest, existing_question_id = prepare_project_import(db, get_document_projects(),
-                import_project_id, import_card_id, import_draft_revision, {
-                    "content":content,"answer_markdown":answer_markdown,"question_type":question_type,
-                    "difficulty":difficulty,"source":source,"review":review,"image_paths":image_paths,
-                    "category_compulsory":category_compulsory,"category_chapter":category_chapter,
-                    "category_knowledge":category_knowledge,"tikz_code":tikz_code,
-                    "tikz_reference_image_path":tikz_reference_image_path,"content_tikz_assets":content_tikz_assets,
-                    "answer_tikz_assets":answer_tikz_assets,"figure_align":figure_align,"figure_size":figure_size,
-                    "figure_align_custom":figure_align_custom,"image_layouts":image_layouts,"tags":tags,
-                    "related_question_id":related_question_id,"sub_knowledge":sub_knowledge,"knowledge_points":knowledge_points})
+            project_digest, existing_question_id = prepare_project_import(
+                db, get_document_projects(), import_project_id, import_card_id, import_draft_revision, fields,
+            )
             if existing_question_id is not None:
                 return committed_question_response(
                     db, db.get(Question, existing_question_id), existing_question_id,
@@ -349,16 +327,8 @@ def create_question_write_routers(
                 )
             db_question, duplicate_warning, conflict = stage_question_creation(
                 db, assets=assets, asset_promotions=asset_promotions, asset_path_map=asset_path_map,
-                active_version=get_active_version_code(), content=content, question_type=question_type,
-                category_compulsory=category_compulsory, category_chapter=category_chapter,
-                category_knowledge=category_knowledge, difficulty=difficulty, source=source,
-                answer_markdown=answer_markdown, review=review, image_paths=image_paths,
-                knowledge_points=knowledge_points, duplicate_snapshot_hash=duplicate_snapshot_hash,
-                sub_knowledge=sub_knowledge, tikz_code=tikz_code, content_tikz_assets=content_tikz_assets,
-                tikz_reference_image_path=tikz_reference_image_path, answer_tikz_assets=answer_tikz_assets,
-                figure_align=figure_align, figure_align_custom=figure_align_custom, figure_size=figure_size,
-                image_layouts=image_layouts, tags=tags, related_question_id=related_question_id,
-                duplicate_override=duplicate_override,
+                active_version=get_active_version_code(), duplicate_snapshot_hash=duplicate_snapshot_hash,
+                duplicate_override=duplicate_override, **fields,
             )
             if conflict is not None:
                 db.rollback()
@@ -428,140 +398,25 @@ def create_question_write_routers(
         assets = get_assets()
         asset_promotions: list[tuple[Path, Path]] = []
         asset_path_map: dict[str, str] = {}
-        duplicate_warning = ""
-        old_images = list(db_question.image_paths)
         try:
-            parsed_sub_knowledge = normalize_sub_knowledge(sub_knowledge) if sub_knowledge is not None else None
-            parsed_knowledge_points = (
-                normalize_question_points(json.loads(knowledge_points), db)
-                if knowledge_points is not None else None
-            )
-            duplicate_snapshot_hash, duplicate_override = _duplicate_confirmation(
-                duplicate_snapshot_hash, duplicate_override,
-            )
-            if figure_size is not None:
-                figure_size = str(figure_size).strip()
-                if figure_size not in FIGURE_SIZE_VALUES:
-                    raise ValueError("无效的插图尺寸")
-            # 规范化填空题下划线为 \fillin 宏
-            content = normalize_fillin_macro(content)
-
-            (
-                content,
-                answer_markdown,
-                parsed_img_paths,
-                parsed_tikz_code,
-                parsed_tikz_reference_image_path,
-                parsed_content_tikz_assets,
-                parsed_answer_tikz_assets,
-            ) = assets.prepare_question_assets(
-                content,
-                answer_markdown,
-                image_paths,
-                content_tikz_assets,
-                tikz_reference_image_path,
-                answer_tikz_assets,
-                tikz_code,
-                review=review,
-                promotion_log=asset_promotions,
-                path_map=asset_path_map,
-            )
-            review = rewrite_question_asset_paths(review, asset_path_map)
-
-            db_question.content = content
-            db_question.question_type = question_type
-            db_question.category_compulsory = category_compulsory
-            db_question.category_chapter = category_chapter
-            db_question.category_knowledge = category_knowledge
-            if difficulty is not None:
-                db_question.difficulty = difficulty
-            db_question.source = source
-            db_question.answer_markdown = answer_markdown
-            db_question.review = review
-            db_question.tikz_code = parsed_tikz_code
-            db_question.tikz_reference_image_path = parsed_tikz_reference_image_path
-            if figure_align in FIGURE_ALIGN_VALUES:
-                db_question.figure_align = figure_align
-            if figure_align_custom is not None:
-                db_question.figure_align_custom = bool(figure_align_custom)
-            if figure_size is not None:
-                db_question.figure_size = figure_size
-            db_question.tags = tags
-            # Physical cleanup happens only after the database commit succeeds.
-            removed_images = set(old_images) - set(parsed_img_paths)
-
-            db_question.image_layouts = rewrite_image_layout_paths(
-                image_layouts if image_layouts is not None else db_question.image_layouts,
-                asset_path_map,
-            )
-            db_question.image_paths = parsed_img_paths
-            db_question.content_tikz_assets = parsed_content_tikz_assets
-            db_question.answer_tikz_assets = parsed_answer_tikz_assets
-
-            # Handle related question association updates (transitive relation)
-            related_id_int = int(related_question_id) if related_question_id and related_question_id.strip() else None
-            if related_id_int:
-                q_related = db.query(Question).filter(Question.id == related_id_int).first()
-                if q_related and q_related.id != db_question.id:
-                    _merge_association_groups(db, db_question, q_related)
-
-            # Update or create active QuestionCurriculum mapping
-            active_version = get_active_version_code()
-            curriculum_map = db.query(QuestionCurriculum).filter(
-                QuestionCurriculum.question_id == db_question.id,
-                QuestionCurriculum.version_code == active_version
-            ).first()
-            if not curriculum_map:
-                curriculum_map = QuestionCurriculum(
-                    question_id=db_question.id,
-                    version_code=active_version
-                )
-                db.add(curriculum_map)
-            curriculum_map.compulsory = category_compulsory
-            curriculum_map.chapter = category_chapter
-            curriculum_map.knowledge = category_knowledge
-            if parsed_sub_knowledge is not None:
-                curriculum_map.sub_knowledge = parsed_sub_knowledge
-            if parsed_knowledge_points is not None:
-                replace_question_points(db_question, parsed_knowledge_points, db)
-
-            db.flush()
-            try:
-                question_fingerprint = build_prepared_question_fingerprint(
-                    uploads_dir=assets.uploads_dir, url_prefix=assets.upload_url_prefix,
-                    content=content,
-                    answer_markdown=answer_markdown,
-                    question_type=question_type,
-                    image_paths=parsed_img_paths,
-                    content_tikz_assets=parsed_content_tikz_assets,
-                    answer_tikz_assets=parsed_answer_tikz_assets,
-                    tikz_code=parsed_tikz_code,
-                    tikz_reference_image_path=parsed_tikz_reference_image_path,
-                    review=review,
-                )
-            except Exception as fingerprint_exc:
-                question_fingerprint = None
-                duplicate_warning = "题目已更新，但本次查重指纹未生成；后台将尝试补建，失败时下次启动继续。"
-                db.query(StoredQuestionFingerprint).filter(
-                    StoredQuestionFingerprint.question_id == db_question.id
-                ).delete(synchronize_session=False)
-                print(
-                    "[Duplicate Index] Update fingerprint failed open "
-                    f"(type={type(fingerprint_exc).__name__}); background backfill will retry."
-                )
-            conflict = _duplicate_conflict(
-                db, db_question.id, question_fingerprint, duplicate_snapshot_hash, duplicate_override,
-                message="更新后的题目与题库已有题相同，请核对后再决定。",
+            old_images = set(db_question.image_paths)
+            _, duplicate_warning, conflict = _stage_question_write(
+                db, db_question, assets=assets, asset_promotions=asset_promotions, asset_path_map=asset_path_map,
+                active_version=get_active_version_code(), content=content, question_type=question_type,
+                category_compulsory=category_compulsory, category_chapter=category_chapter,
+                category_knowledge=category_knowledge, difficulty=difficulty, source=source,
+                answer_markdown=answer_markdown, review=review, image_paths=image_paths,
+                knowledge_points=knowledge_points, sub_knowledge=sub_knowledge, tikz_code=tikz_code,
+                content_tikz_assets=content_tikz_assets, tikz_reference_image_path=tikz_reference_image_path,
+                answer_tikz_assets=answer_tikz_assets, figure_align=figure_align, figure_align_custom=figure_align_custom,
+                figure_size=figure_size, image_layouts=image_layouts, tags=tags, related_question_id=related_question_id,
+                duplicate_snapshot_hash=duplicate_snapshot_hash, duplicate_override=duplicate_override,
             )
             if conflict is not None:
                 db.rollback()
                 rollback_question_asset_promotions(asset_promotions)
                 return conflict
-            if question_fingerprint is not None:
-                upsert_question_fingerprint(db, db_question, question_fingerprint)
-
-            sync_question_source_labels(db, db_question)
-            sync_question_references(db, db_question)
+            removed_images = old_images.difference(db_question.image_paths)
             db.commit()
         except Exception as e:
             db.rollback()

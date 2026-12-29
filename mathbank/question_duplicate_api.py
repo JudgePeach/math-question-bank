@@ -8,17 +8,15 @@ from sqlalchemy.orm import Session
 
 from mathbank.database import get_db
 from mathbank.fillin import normalize_fillin_macro
+from mathbank.question_assets import asset_reference_key, question_asset_references
 from mathbank.question_duplicate_service import (
     batch_local_matches,
+    duplicate_input_from_fields,
     find_indexed_candidates,
     index_status,
-    prompt_visible_image_paths,
-    select_answer_images,
-    select_visible_question_images,
-    tikz_signatures,
-    visible_image_signatures,
+    duplicate_candidate_preview,
 )
-from mathbank.question_duplicates import QuestionDuplicateInput, build_question_fingerprint
+from mathbank.question_duplicates import DUPLICATE_PRIORITY, QuestionDuplicateInput, build_question_fingerprint
 from mathbank.question_ordering import sequence_mapping
 
 
@@ -48,13 +46,7 @@ def _duplicate_input_from_payload(
     answer_markdown = str(item.get("answer_markdown") or "")
     if len(answer_markdown) > 500_000:
         raise ValueError("单题解析过长")
-    image_paths = [
-        str(path or "").strip()
-        for path in _duplicate_payload_list(
-            item.get("image_paths"), field_name="image_paths"
-        )
-        if str(path or "").strip()
-    ]
+    image_paths = _duplicate_payload_list(item.get("image_paths"), field_name="image_paths")
     content_assets = _duplicate_payload_list(
         item.get("content_tikz_assets"),
         field_name="content_tikz_assets",
@@ -64,47 +56,38 @@ def _duplicate_input_from_payload(
         field_name="answer_tikz_assets",
     )
     legacy_reference = str(item.get("tikz_reference_image_path") or "").strip()
-    hidden_references = {legacy_reference}
-    for asset in [*content_assets, *answer_assets]:
-        if isinstance(asset, dict):
-            hidden_references.add(str(asset.get("reference_image_path") or "").strip())
-    hidden_references.discard("")
-    evidence_image_paths = [
-        path for path in image_paths if path not in hidden_references
-    ]
-    visible_paths = select_visible_question_images(
-        content,
-        answer_markdown,
-        evidence_image_paths,
-        content_assets,
-        review=str(item.get("review") or ""),
+    review = str(item.get("review") or "")
+    # Mirror write order, including implicit paths, without promoting temporary files.
+    references = question_asset_references(
+        image_paths, content, answer_markdown, review=review, content_assets=content_assets,
+        answer_assets=answer_assets, legacy_reference=legacy_reference,
     )
-    return QuestionDuplicateInput(
-        content=content,
-        answer_markdown=answer_markdown,
-        question_type=str(item.get("question_type") or ""),
-        visible_image_signatures=visible_image_signatures(
-            visible_paths,
-            uploads_dir=uploads_dir,
-            url_prefix=upload_url_prefix,
-        ),
-        tikz_signatures=tikz_signatures(
-            content_assets,
-            str(item.get("tikz_code") or ""),
-        ),
-        answer_asset_signatures=(
-            visible_image_signatures(
-                select_answer_images(
-                    answer_markdown,
-                    evidence_image_paths,
-                    answer_assets,
-                ),
-                uploads_dir=uploads_dir,
-                url_prefix=upload_url_prefix,
-            )
-            + tikz_signatures(answer_assets)
-        ),
+    paths = {}
+    for path in references:
+        if not isinstance(path, str):
+            raise ValueError("插图路径必须是文本")
+        if not path.strip():
+            continue
+        paths.setdefault(asset_reference_key(path), path.strip())
+        if len(paths) > 50:
+            raise ValueError("单题插图数量不能超过 50 张。")
+    return duplicate_input_from_fields(
+        uploads_dir=uploads_dir, url_prefix=upload_url_prefix,
+        content=content, answer_markdown=answer_markdown, review=review,
+        question_type=str(item.get("question_type") or ""), image_paths=list(paths.values()),
+        content_tikz_assets=content_assets, answer_tikz_assets=answer_assets,
+        tikz_code=str(item.get("tikz_code") or ""), tikz_reference_image_path=legacy_reference,
     )
+
+
+def _integer_parameter(value, name):
+    # Older clients send decimal strings. Never silently coerce a boolean or
+    # floating-point ID into another question to exclude from the search.
+    if type(value) is int:
+        return value
+    if isinstance(value, str) and value.strip().isdecimal() and len(value.strip()) <= 19:
+        return int(value)
+    raise ValueError(f"{name} 必须是整数")
 
 
 def create_question_duplicate_router(
@@ -130,9 +113,10 @@ def inspect_question_duplicates(payload, db, *, uploads_dir, upload_url_prefix):
         raise HTTPException(status_code=400, detail="items 必须是非空题目数组")
     if len(items) > 500:
         raise HTTPException(status_code=400, detail="单次最多查重 500 道题")
-    max_candidates = max(1, min(int(payload.get("max_candidates") or 5), 10))
-
     try:
+        raw_limit = payload.get("max_candidates")
+        max_candidates = 5 if raw_limit in (None, "") else _integer_parameter(raw_limit, "max_candidates")
+        max_candidates = max(1, min(max_candidates, 10))
         prepared = []
         total_content_size = 0
         for index, raw_item in enumerate(items):
@@ -148,8 +132,8 @@ def inspect_question_duplicates(payload, db, *, uploads_dir, upload_url_prefix):
                 raise ValueError("本次查重内容总量过大")
             exclude_id = raw_item.get("exclude_id")
             if exclude_id not in (None, ""):
-                exclude_id = int(exclude_id)
-                if exclude_id <= 0:
+                exclude_id = _integer_parameter(exclude_id, "exclude_id")
+                if not 1 <= exclude_id <= 2**63 - 1:
                     raise ValueError("exclude_id 必须是正整数")
             else:
                 exclude_id = None
@@ -192,7 +176,6 @@ def inspect_question_duplicates(payload, db, *, uploads_dir, upload_url_prefix):
             all_candidate_ids.update(candidate.question.id for candidate in candidates)
             raw_results.append((index, item, candidates))
         seq_map = sequence_mapping(db, all_candidate_ids)
-        rank = {"exact": 3, "probable": 2, "possible_variant": 1, "none": 0}
         response_items = []
         for index, item, candidates in raw_results:
             candidate_payloads = []
@@ -205,23 +188,11 @@ def inspect_question_duplicates(payload, db, *, uploads_dir, upload_url_prefix):
                     needs_visual_review or comparison["needs_visual_review"]
                 )
                 question = candidate.question
-                content_preview = str(question.content or "")[:500]
-                candidate_images = prompt_visible_image_paths(question)
-                candidate_payloads.append(
-                    {
-                        "id": question.id,
-                        "seq_num": seq_map.get(question.id),
-                        "content": content_preview,
-                        "content_truncated": len(str(question.content or "")) > 500,
-                        "source": question.source or "",
-                        "question_type": question.question_type or "",
-                        "has_answer": bool((question.answer_markdown or "").strip()),
-                        "image_paths": candidate_images[:4],
-                        "image_count": len(candidate_images),
-                        "snapshot_hash": candidate.fingerprint.content_revision_hash,
-                        **comparison,
-                    }
-                )
+                candidate_payloads.append({
+                    **duplicate_candidate_preview(question, seq_map.get(question.id), include_counts=True),
+                    "snapshot_hash": candidate.fingerprint.content_revision_hash,
+                    **comparison,
+                })
             local_payloads = []
             for local_match in batch_matches.get(index, []):
                 other_index = int(local_match["other_index"])
@@ -235,7 +206,7 @@ def inspect_question_duplicates(payload, db, *, uploads_dir, upload_url_prefix):
                     needs_visual_review
                     or bool(local_match.get("needs_visual_review"))
                 )
-            level = max(levels, key=lambda value: rank.get(value, 0)) if levels else "none"
+            level = max(levels, key=DUPLICATE_PRIORITY.__getitem__, default="none")
             response_items.append(
                 {
                     "client_key": item["client_key"],

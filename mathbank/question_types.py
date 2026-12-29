@@ -28,6 +28,21 @@ def paper_type_order(present_types, paper_type: str, question_types=None, sectio
     return preferred + [value for value in order if value not in preferred]
 
 
+def numbered_paper_sections(typed_items, paper_type, question_types=None, section_order=None):
+    """Yield nonempty sections in print order, preserving cart order within each type."""
+    grouped = {}
+    for kind, item in typed_items:
+        grouped.setdefault(kind, []).append(item)
+    next_number = 1
+    for kind in paper_type_order(grouped, paper_type, question_types, section_order):
+        section = grouped.get(kind)
+        if not section:
+            continue
+        first = EXAM_19_STARTS[kind] if paper_type == "exam_19" else next_number
+        yield kind, section, first
+        next_number = first + len(section)
+
+
 def custom_type_labels(question_types=None) -> dict[str, str]:
     """Custom labels are plain text; each output format must escape them itself."""
     labels = {}
