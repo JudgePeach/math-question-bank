@@ -26,6 +26,7 @@ def get_settings():
     ds_key = os.getenv("DEEPSEEK_API_KEY", "")
     sf_key = os.getenv("SILICONFLOW_API_KEY", "")
     ali_key = os.getenv("ALI_BAILIAN_API_KEY", "")
+    atlas_key = os.getenv("ATLASCLOUD_API_KEY", "")
 
     # 兼容老版 ZHONGZHAN 环境变量
     zz_gpt_key = os.getenv("ZHONGZHAN_GPT_API_KEY") or os.getenv("ZHONGZHAN_API_KEY", "")
@@ -57,6 +58,10 @@ def get_settings():
     if ali_key:
         masked_ali = ali_key[:4] + "••••" + ali_key[-4:] if len(ali_key) > 8 else "••••••••"
 
+    masked_atlas = ""
+    if atlas_key:
+        masked_atlas = atlas_key[:4] + "••••" + atlas_key[-4:] if len(atlas_key) > 8 else "••••••••"
+
     masked_zz_gpt = ""
     if zz_gpt_key:
         masked_zz_gpt = zz_gpt_key[:4] + "••••" + zz_gpt_key[-4:] if len(zz_gpt_key) > 8 else "••••••••"
@@ -73,6 +78,7 @@ def get_settings():
         "mineru_api_docs": MINERU_API_DOCS,
         "siliconflow_key": masked_sf,
         "ali_bailian_key": masked_ali,
+        "atlascloud_key": masked_atlas,
         "zhongzhan_gpt_key": masked_zz_gpt,
         "zhongzhan_gpt_base_url": zz_gpt_base,
         "zhongzhan_gpt_api_protocol": _relay_protocol_setting("ZHONGZHAN_GPT_API_PROTOCOL"),
@@ -102,6 +108,7 @@ def save_settings(
     deepseek_key: str = Form(""),
     siliconflow_key: str = Form(""),
     ali_bailian_key: str = Form(""),
+    atlascloud_key: str = Form(""),
     zhongzhan_gpt_key: str = Form(""),
     zhongzhan_gpt_base_url: str = Form(""),
     zhongzhan_gpt_ocr_model: str = Form(""),
@@ -159,6 +166,7 @@ def save_settings(
             "deepseek_key": deepseek_key,
             "siliconflow_key": siliconflow_key,
             "ali_bailian_key": ali_bailian_key,
+            "atlascloud_key": atlascloud_key,
             "zhongzhan_gpt_key": zhongzhan_gpt_key,
             "zhongzhan_gpt_base_url": zhongzhan_gpt_base_url,
             "zhongzhan_gpt_ocr_model": zhongzhan_gpt_ocr_model,
@@ -185,6 +193,8 @@ def save_settings(
             siliconflow_key = os.getenv("SILICONFLOW_API_KEY", "")
         if "••••" in ali_bailian_key:
             ali_bailian_key = os.getenv("ALI_BAILIAN_API_KEY", "")
+        if "••••" in atlascloud_key:
+            atlascloud_key = os.getenv("ATLASCLOUD_API_KEY", "")
         if "••••" in zhongzhan_gpt_key:
             zhongzhan_gpt_key = os.getenv("ZHONGZHAN_GPT_API_KEY") or os.getenv("ZHONGZHAN_API_KEY", "")
         if "••••" in zhongzhan_claude_key:
@@ -201,6 +211,7 @@ def save_settings(
             "DEEPSEEK_OCR_MODEL": False,
             "SILICONFLOW_API_KEY": False,
             "ALI_BAILIAN_API_KEY": False,
+            "ATLASCLOUD_API_KEY": False,
             "ZHONGZHAN_GPT_API_KEY": False,
             "ZHONGZHAN_GPT_BASE_URL": False,
             "ZHONGZHAN_GPT_OCR_MODEL": False,
@@ -239,6 +250,9 @@ def save_settings(
             elif line_strip.startswith("ALI_BAILIAN_API_KEY="):
                 new_lines.append(f"ALI_BAILIAN_API_KEY={ali_bailian_key}\n")
                 keys_replaced["ALI_BAILIAN_API_KEY"] = True
+            elif line_strip.startswith("ATLASCLOUD_API_KEY="):
+                new_lines.append(f"ATLASCLOUD_API_KEY={atlascloud_key}\n")
+                keys_replaced["ATLASCLOUD_API_KEY"] = True
             elif line_strip.startswith("ZHONGZHAN_GPT_API_KEY="):
                 new_lines.append(f"ZHONGZHAN_GPT_API_KEY={zhongzhan_gpt_key}\n")
                 keys_replaced["ZHONGZHAN_GPT_API_KEY"] = True
@@ -293,6 +307,8 @@ def save_settings(
             new_lines.append(f"SILICONFLOW_API_KEY={siliconflow_key}\n")
         if not keys_replaced["ALI_BAILIAN_API_KEY"]:
             new_lines.append(f"ALI_BAILIAN_API_KEY={ali_bailian_key}\n")
+        if not keys_replaced["ATLASCLOUD_API_KEY"]:
+            new_lines.append(f"ATLASCLOUD_API_KEY={atlascloud_key}\n")
         if not keys_replaced["ZHONGZHAN_GPT_API_KEY"]:
             new_lines.append(f"ZHONGZHAN_GPT_API_KEY={zhongzhan_gpt_key}\n")
         if not keys_replaced["ZHONGZHAN_GPT_BASE_URL"]:
@@ -337,6 +353,7 @@ def save_settings(
         os.environ["DEEPSEEK_OCR_MODEL"] = deepseek_model
         os.environ["SILICONFLOW_API_KEY"] = siliconflow_key
         os.environ["ALI_BAILIAN_API_KEY"] = ali_bailian_key
+        os.environ["ATLASCLOUD_API_KEY"] = atlascloud_key
         os.environ["ZHONGZHAN_GPT_API_KEY"] = zhongzhan_gpt_key
         os.environ["ZHONGZHAN_GPT_BASE_URL"] = zhongzhan_gpt_base_url
         os.environ["ZHONGZHAN_GPT_OCR_MODEL"] = zhongzhan_gpt_ocr_model

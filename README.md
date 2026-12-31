@@ -68,7 +68,7 @@ MathBank 帮助中学数学教师把历年试卷整理成自己的题库。你�
 
 | 服务类型 | 服务入口 | 在「系统设置 → API 接口设置」中配置 |
 | --- | --- | --- |
-| 模型平台 | [硅基流动（推广）](https://cloud.siliconflow.cn/i/hkgjSWrg) · [DeepSeek](https://platform.deepseek.com/) · [阿里云百炼](https://bailian.console.aliyun.com/) | 在对应平台的 API Key 栏填写密钥，中转站可留空。 |
+| 模型平台 | [硅基流动（推广）](https://cloud.siliconflow.cn/i/hkgjSWrg) · [DeepSeek](https://platform.deepseek.com/) · [阿里云百炼](https://bailian.console.aliyun.com/) · [Atlas Cloud](https://www.atlascloud.ai/?utm_source=github&utm_medium=link&utm_campaign=math-question-bank) | 在对应平台的 API Key 栏填写密钥，中转站可留空。 |
 | 第三方中转站 | [RightCodes（推广）](https://www.rightapi.ai/register?aff=f7656b31) · [PackyAPI（推广）](https://www.packyapi.net/register?aff=5yyF) | 任选「中转站 A」或「中转站 B」，填写该站提供的 Key 和 Base URL，按该站说明选择 API 协议。 |
 | PDF 识别与配图定位 | [MinerU 文档](https://mineru.net/apiManage/docs) | 填写 MinerU API Token。启用后，符合条件的任务会上传**原 PDF 文件**，请先确认文件适合外发。 |
 

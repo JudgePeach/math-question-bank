@@ -1025,3 +1025,27 @@ def test_deepseek_ocr_model_rejects_env_line_injection(client, tmp_path, monkeyp
     assert response.status_code == 500
     assert '换行' in response.json()['message']
     assert env_path.read_text() == 'DEEPSEEK_OCR_MODEL=deepseek-flash\n'
+
+
+def test_atlascloud_key_is_masked_preserved_and_reloaded(client, tmp_path, monkeypatch):
+    from mathbank import settings_api
+    env_path = tmp_path / '.env'
+    env_path.write_text('OTHER=1\n')
+    monkeypatch.setattr(settings_api, 'ENV_FILE', env_path)
+    with patch.dict(os.environ, {'ATLASCLOUD_API_KEY': ''}):
+        response = client.post('/api/settings/save', data={
+            'atlascloud_key': 'atlas-test-key-1234',
+            'prefer_solve_model': 'ATLASCLOUD/deepseek-ai/deepseek-v4.1-flash',
+        }, headers={'X-Local-Token': LOCAL_TOKEN})
+        assert response.status_code == 200
+        assert os.environ['ATLASCLOUD_API_KEY'] == 'atlas-test-key-1234'
+        settings = client.get('/api/settings').json()
+        assert settings['atlascloud_key'] == 'atla\u2022\u2022\u2022\u20221234'
+        assert 'atlas-test-key-1234' not in str(settings)
+        assert settings['prefer_solve_model'] == 'ATLASCLOUD/deepseek-ai/deepseek-v4.1-flash'
+        response = client.post('/api/settings/save', data={
+            'atlascloud_key': settings['atlascloud_key'],
+        }, headers={'X-Local-Token': LOCAL_TOKEN})
+        assert response.status_code == 200
+        assert os.environ['ATLASCLOUD_API_KEY'] == 'atlas-test-key-1234'
+        assert env_path.read_text().count('ATLASCLOUD_API_KEY=atlas-test-key-1234') == 1

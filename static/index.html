@@ -1563,6 +1563,16 @@
                                        class="glass-input w-full px-3.5 py-2.5 rounded-xl text-xs font-mono">
                             </div>
 
+                            <!-- Atlas Cloud Key -->
+                            <div class="space-y-1">
+                                <label class="block text-xs font-semibold text-slate-500 flex items-center justify-between">
+                                    <span>Atlas Cloud API Key</span>
+                                    <a href="https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=math-question-bank" target="_blank" class="text-brand-500 hover:underline text-[10px]">获取 API Key</a>
+                                </label>
+                                <input type="password" id="settingsAtlasCloudKey" placeholder="输入您的 ATLASCLOUD_API_KEY"
+                                       class="glass-input w-full px-3.5 py-2.5 rounded-xl text-xs font-mono">
+                            </div>
+
                             <!-- Zhongzhan A Keys -->
                             <div class="grid grid-cols-2 gap-2">
                                 <div class="space-y-1">
@@ -1641,6 +1651,7 @@
                                             <option value="deepseek">DeepSeek</option>
                                             <option value="siliconflow">硅基流动</option>
                                             <option value="bailian">阿里百炼</option>
+                                            <option value="atlascloud">Atlas Cloud</option>
                                             <option value="zhongzhan_gpt">中转站 A</option>
                                             <option value="zhongzhan_claude">中转站 B</option>
                                         </select>
@@ -1658,6 +1669,7 @@
                                             <option value="deepseek">DeepSeek</option>
                                             <option value="siliconflow">硅基流动</option>
                                             <option value="bailian">阿里百炼</option>
+                                            <option value="atlascloud">Atlas Cloud</option>
                                             <option value="zhongzhan_gpt">中转站 A</option>
                                             <option value="zhongzhan_claude">中转站 B</option>
                                         </select>
@@ -1675,6 +1687,7 @@
                                             <option value="deepseek">DeepSeek</option>
                                             <option value="siliconflow">硅基流动</option>
                                             <option value="bailian">阿里百炼</option>
+                                            <option value="atlascloud">Atlas Cloud</option>
                                             <option value="zhongzhan_gpt">中转站 A</option>
                                             <option value="zhongzhan_claude">中转站 B</option>
                                         </select>
@@ -1716,6 +1729,7 @@
                                         <select id="drawModelProvider" aria-label="TikZ 绘图模型供应商" onchange="onModelProviderChange('draw')" class="glass-select w-[92px] shrink-0 px-2 py-1.5 rounded-lg text-xs">
                                             <option value="siliconflow">硅基流动</option>
                                             <option value="bailian">阿里百炼</option>
+                                            <option value="atlascloud">Atlas Cloud</option>
                                             <option value="zhongzhan_gpt">中转站 A</option>
                                             <option value="zhongzhan_claude">中转站 B</option>
                                             <option value="deepseek">DeepSeek</option>
@@ -2592,6 +2606,7 @@
                                     <option value="DEEPSEEK">DeepSeek</option>
                                     <option value="SILICONFLOW">硅基流动</option>
                                     <option value="BAILIAN">阿里百炼</option>
+                                    <option value="ATLASCLOUD">Atlas Cloud</option>
                                     <option value="ZHONGZHAN_GPT">中转站 A</option>
                                     <option value="ZHONGZHAN_CLAUDE">中转站 B</option>
                                 </select>
