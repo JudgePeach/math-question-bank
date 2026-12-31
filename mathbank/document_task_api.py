@@ -39,7 +39,7 @@ def _source_limit(document_type):
 
 def _valid_pdf_split_model(value):
     return isinstance(value, str) and (not value or bool(re.fullmatch(
-        r"(?:DEEPSEEK|SILICONFLOW|BAILIAN|ZHONGZHAN_GPT|ZHONGZHAN_CLAUDE)/[A-Za-z0-9_.:/()\-]{1,160}", value
+        r"(?:DEEPSEEK|SILICONFLOW|BAILIAN|ATLASCLOUD|ZHONGZHAN_GPT|ZHONGZHAN_CLAUDE)/[A-Za-z0-9_.:/()\-]{1,160}", value
     )))
 
 

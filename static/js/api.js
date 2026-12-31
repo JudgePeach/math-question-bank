@@ -1226,6 +1226,11 @@
                 "deepseek-ai/DeepSeek-V4.1-Flash"
             ],
             bailian: BAILIAN_MODEL_PRESETS_BY_TASK,
+            atlascloud: [
+                "deepseek-ai/deepseek-v4.1-flash",
+                "deepseek-ai/deepseek-v4-pro",
+                "qwen/qwen3.8-27b"
+            ],
             zhongzhan_gpt: [],
             zhongzhan_claude: []
         };
@@ -1376,7 +1381,7 @@
                 const prov = val.substring(0, idx).toLowerCase();
                 const name = val.substring(idx + 1);
                 // 校验前缀合理性
-                if (['deepseek', 'siliconflow', 'bailian', 'zhongzhan', 'zhongzhan_gpt', 'zhongzhan_claude'].includes(prov)) {
+                if (['deepseek', 'siliconflow', 'bailian', 'atlascloud', 'zhongzhan', 'zhongzhan_gpt', 'zhongzhan_claude'].includes(prov)) {
                     let targetProv = prov;
                     if (targetProv === 'zhongzhan') targetProv = 'zhongzhan_gpt'; // 兼容老数据
                     return { provider: targetProv, model: targetProv === 'deepseek' ? normalizeDeepseekModelName(name) : name };
@@ -1499,6 +1504,8 @@
                 defVal = typeKey === 'ocr' ? "Qwen/Qwen3-VL-8B-Instruct" : "deepseek-ai/DeepSeek-V4.1-Flash";
             } else if (provider === 'bailian') {
                 defVal = BAILIAN_MODEL_DEFAULTS_BY_TASK[typeKey] || "qwen3.7-flash";
+            } else if (provider === 'atlascloud') {
+                defVal = "deepseek-ai/deepseek-v4.1-flash";
             } else if (provider === 'zhongzhan_gpt') {
                 defVal = ""; // 默认空白，供用户填写
             } else if (provider === 'zhongzhan_claude') {
@@ -1579,6 +1586,7 @@
                     document.getElementById('settingsDeepseekKey').value = settings.deepseek_key || '';
                     document.getElementById('settingsSiliconflowKey').value = settings.siliconflow_key || '';
                     document.getElementById('settingsAliBailianKey').value = settings.ali_bailian_key || '';
+                    document.getElementById('settingsAtlasCloudKey').value = settings.atlascloud_key || '';
                     const mineruToken = document.getElementById('settingsMineruToken');
                     if (mineruToken) mineruToken.value = settings.mineru_api_token || '';
                     const mineruFigures = document.getElementById('settingsMineruPdfFigures');
@@ -1759,6 +1767,7 @@
             const key = document.getElementById('settingsDeepseekKey').value;
             const siliconflowKey = document.getElementById('settingsSiliconflowKey').value;
             const aliBailianKey = document.getElementById('settingsAliBailianKey').value;
+            const atlasCloudKey = document.getElementById('settingsAtlasCloudKey').value;
             
             const zhongzhanGptKey = document.getElementById('settingsZhongzhanGptKey').value;
             const zhongzhanGptBaseUrl = document.getElementById('settingsZhongzhanGptBaseUrl').value;
@@ -1826,6 +1835,7 @@
             formData.append('deepseek_key', key);
             formData.append('siliconflow_key', siliconflowKey);
             formData.append('ali_bailian_key', aliBailianKey);
+            formData.append('atlascloud_key', atlasCloudKey);
             const mineruToken = document.getElementById('settingsMineruToken');
             const mineruFigures = document.getElementById('settingsMineruPdfFigures');
             // A single space distinguishes a cleared token from an omitted form field.

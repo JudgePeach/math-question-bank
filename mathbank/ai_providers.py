@@ -417,6 +417,13 @@ _PROVIDER_SPECS = {
         api_base_env="DEEPSEEK_API_BASE",
         default_api_base="https://api.deepseek.com",
     ),
+    "ATLASCLOUD": _ProviderSpec(
+        code="atlascloud",
+        label="Atlas Cloud",
+        api_key_env="ATLASCLOUD_API_KEY",
+        api_base_env=None,
+        default_api_base="https://api.atlascloud.ai/v1",
+    ),
     "ZHONGZHAN_GPT": _ProviderSpec(
         code="zhongzhan_gpt",
         label="中转站 A",
@@ -667,6 +674,7 @@ def resolve_draw_provider(
         "DEEPSEEK",
         "BAILIAN",
         "SILICONFLOW",
+        "ATLASCLOUD",
         "ZHONGZHAN_GPT",
         "ZHONGZHAN_CLAUDE",
     }

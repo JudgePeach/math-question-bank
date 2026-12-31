@@ -1,6 +1,7 @@
 import pytest
 
 from mathbank.ai_providers import (
+    apply_model_thinking_policy,
     apply_bailian_thinking_policy,
     build_chat_completions_url,
     inject_reasoning_effort,
@@ -66,6 +67,12 @@ def test_parse_model_and_effort(configured, expected_model, expected_effort):
             "zhongzhan_claude",
             "ZHONGZHAN_CLAUDE_API_KEY",
             "https://api.openai.com/v1",
+        ),
+        (
+            "ATLASCLOUD/deepseek-ai/deepseek-v4.1-flash",
+            "atlascloud",
+            "ATLASCLOUD_API_KEY",
+            "https://api.atlascloud.ai/v1",
         ),
     ],
 )
@@ -464,3 +471,37 @@ def test_deepseek_flash_draw_provider_accepts_reference_images(name):
 def test_deepseek_pro_remains_text_only():
     assert not resolve_ocr_provider('deepseek', {'DEEPSEEK_OCR_MODEL':'deepseek-v4-pro'}).supports_image_input
     assert not resolve_draw_provider('DEEPSEEK/deepseek-v4-pro', {}).supports_image_input
+
+
+def test_atlascloud_keeps_vendor_model_id_and_reports_missing_key():
+    config = resolve_text_provider("ATLASCLOUD/deepseek-ai/deepseek-v4.1-flash:high", {})
+
+    assert config.provider_code == "atlascloud"
+    assert config.model_name == "deepseek-ai/deepseek-v4.1-flash"
+    assert config.reasoning_effort == "high"
+    assert config.api_key is None
+    assert "ATLASCLOUD_API_KEY" in config.credential_label
+
+
+def test_atlascloud_forwards_explicit_effort_without_vendor_specific_switches():
+    config = resolve_text_provider(
+        "ATLASCLOUD/deepseek-ai/deepseek-v4.1-flash:xhigh", {"ATLASCLOUD_API_KEY": "k"}
+    )
+
+    payload = apply_model_thinking_policy({"model": config.model_name}, provider=config, task="solve")
+
+    assert payload["reasoning_effort"] == "xhigh"
+    assert not {"enable_thinking", "thinking", "thinking_budget"} & set(payload)
+    plain = resolve_text_provider("ATLASCLOUD/qwen/qwen3.8-27b", {"ATLASCLOUD_API_KEY": "k"})
+    assert "reasoning_effort" not in apply_model_thinking_policy({}, provider=plain, task="parse")
+
+
+def test_atlascloud_draw_provider_is_resolved_from_its_prefix():
+    config = resolve_draw_provider(
+        "ATLASCLOUD/deepseek-ai/deepseek-v4.1-flash", {"ATLASCLOUD_API_KEY": "k"}
+    )
+
+    assert config.provider_code == "atlascloud"
+    assert config.model_name == "deepseek-ai/deepseek-v4.1-flash"
+    assert config.api_base == "https://api.atlascloud.ai/v1"
+    assert config.api_key == "k"

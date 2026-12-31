@@ -68,7 +68,7 @@ The screenshot shows a sample library with the Deep Sea Blue theme (深海蓝) a
 
 | Service type | Provider links | What to enter under **系统设置 → API 接口设置** |
 | --- | --- | --- |
-| Model providers | [SiliconFlow (referral)](https://cloud.siliconflow.cn/i/hkgjSWrg) · [DeepSeek](https://platform.deepseek.com/) · [Alibaba Cloud Model Studio](https://bailian.console.aliyun.com/) | Enter the key in the provider’s API Key field. You can leave the relay fields blank. |
+| Model providers | [SiliconFlow (referral)](https://cloud.siliconflow.cn/i/hkgjSWrg) · [DeepSeek](https://platform.deepseek.com/) · [Alibaba Cloud Model Studio](https://bailian.console.aliyun.com/) · [Atlas Cloud](https://www.atlascloud.ai/?utm_source=github&utm_medium=link&utm_campaign=math-question-bank) | Enter the key in the provider’s API Key field. You can leave the relay fields blank. |
 | Third-party relays | [RightCodes (referral)](https://www.rightapi.ai/register?aff=f7656b31) · [PackyAPI (referral)](https://www.packyapi.net/register?aff=5yyF) | Choose **中转站 A** or **中转站 B**. Enter the relay’s key and Base URL, then select the API protocol it specifies. |
 | PDF recognition and figure detection | [MinerU documentation](https://mineru.net/apiManage/docs) | Enter the MinerU API Token. Once enabled, eligible tasks upload the **original PDF**. Make sure you can share it first. |
 
